@@ -9,7 +9,7 @@ This document is two things at once:
 - The **N4 review note** ([pg19-dev-plan](pg19-dev-plan.md) §3.2): every change to WAL records, the control file, and on-disk data-directory layout between PostgreSQL 17 and 19 that the `neon` code (decoder, pageserver, basebackup, `pgxn/` C code) must follow.
 - The **design for ledger group C** (WAL format) of `../neon-postgres`: how each Neon WAL-format patch lands on PG 19, and how the pageserver handles the new visibility-map block references.
 
-Status: **signed off** on 2026-12-07 by two reviewers for §3 and §4.3, at `ca50b3f` (§9). The §4.3 sign-off covers the design; byte-for-byte equality is shown by the implementation and Q2. The `../neon-postgres` side of group C (§5) was ported on 2026-12-07 and needs no rework from the review; the `../neon` side (§6) is not implemented yet.
+Status: **signed off** on 2026-12-07 by two reviewers for §3 and §4.3, at `ca50b3f` (§9). The §4.3 sign-off covers the design; byte-for-byte equality is shown by the implementation and Q2. The `../neon-postgres` side of group C (§5) was ported on 2026-12-07 and needs no rework from the review; the `../neon` side (§6) is in progress on `wal/v19`: `pg_control`, 64-bit multixact offsets, and the 16-byte `xl_xact_stats_item` landed on 2026-12-07 (`455eb7927`, `42da8f53a`; pg19-dev-plan §7).
 
 ## 1. Scope & Sources
 

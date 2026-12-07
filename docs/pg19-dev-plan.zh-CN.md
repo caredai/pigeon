@@ -58,7 +58,7 @@
 | N1 | **裁剪到只剩 v17**：从以下位置删除 v14/v15/v16：`Makefile` 的 `POSTGRES_VERSIONS`、`.gitmodules`、`vendor/revisions.json`、`postgres_ffi` 版本宏、`pg_constants_v1[456].rs`、`walrecord.rs` / `decoder.rs` / `walingest.rs` 的对应分支、`compute-node.Dockerfile` 的 case、`compute/patches/*v1[456]*`、`test_runner` 的 `PgVersion` 枚举与 skip 标记，以及 CI 矩阵。把 `use postgres_ffi::v14::…` 改指向 v17；在 v17 上重新生成基于 v14 的 pageserver 测试夹具（`short_v14_redo.page` 等） | — | 1–2 | `make` 与 `cargo test` 通过；`test_runner` 回归在 v17 上通过 |
 | N2 | **v19 脚手架**：添加 `vendor/postgres-v19` 子模块（指向我们的 `REL_19_STABLE_neon`），并设 `POSTGRES_VERSIONS = v19 v17`。让 `walproposer-lib`、`neon-pgindent` 和 `libs/walproposer/build.rs` 从变量读取版本，不再写死 v17。放宽 `PgVersionId`，使其接受 `190000..200000` | N1、P3（基础设施组） | 0.5–1 | v19 内核和 Rust workspace 能编译（C 扩展暂时可以失败） |
 | N3 | **`postgres_ffi` v19**：添加 bindgen 目标、`pg_constants_v19.rs`、版本列表宏，以及 `XLOG_PAGE_MAGIC` / 控制文件校验 | N2 | 1 | `postgres_ffi` 的单元测试在 v19 上通过 |
-| N4 | **WAL 格式审查（17 → 19）**：对比 `src/include/access/*_xlog.h`、`xlogrecord.h`、`rmgrlist.h`、`catalog/pg_control.h` 以及 `storage/` 下的 standby 与锁定义，写一份列出每处记录变更的审查说明。据此更新 `walrecord.rs`、`wal_decoder/decoder.rs`、pageserver 的 `walingest.rs`（`PG14..=PG17` 范围和 `>= PG17` 分支），以及处理数据目录布局变化的 `basebackup.rs` | N3 | 2–4 | 审查说明由两人签字确认；每种变更过的记录都有解码单元测试覆盖 |
+| N4 | **WAL 格式审查（17 → 19）**（记录：[pg19-wal-format](pg19-wal-format.zh-CN.md)）：对比 `src/include/access/*_xlog.h`、`xlogrecord.h`、`rmgrlist.h`、`catalog/pg_control.h` 以及 `storage/` 下的 standby 与锁定义，写一份列出每处记录变更的审查说明。据此更新 `walrecord.rs`、`wal_decoder/decoder.rs`、pageserver 的 `walingest.rs`（`PG14..=PG17` 范围和 `>= PG17` 分支），以及处理数据目录布局变化的 `basebackup.rs` | N3 | 2–4 | 审查说明由两人签字确认；每种变更过的记录都有解码单元测试覆盖 |
 | N5 | **`pgxn` 编译与兼容修复**：在 `neon_pgversioncompat.h` 中给 `INT64_HEX_FORMAT` 加条件保护；把 `neon_rmgr_decode.c` 的 `== 16`/`== 17` 改成经过审查的 `>=` 判断；逐一过一遍全部 123 处 `PG_VERSION_NUM` 条件 | N2 | 1 | `pgxn/*` 全部能在 v17 和 v19 上以 `-Werror` 构建通过 |
 | N6 | **PG 19 上的同步 smgr**：使用 P3 提供的内核钩子，在 `io_method=sync`、不启用 AIO 的前提下，把 `pagestore_smgr.c` 适配到 PG 18+ 的 smgr 接口；同时适配 `neon_walredo` 的 `inmem_smgr.c`/`walredoproc.c` 和 `walproposer_pg.c` | N5、P3（smgr 组） | 3–5 | v19 Compute 能启动并从 pageserver 读页；`pgbench -i` 和一次短时压测成功 |
 | N7 | **`compute_tools` 与 spec**：`extension_server.rs` 能解析 `"19"`；`compute_ctl` 输出 PG 19 的 GUC（`io_method`、预加载 `pg_plan_advice` 等）；PG 19 的 `max_connections` / `shared_buffers` 按 Neon 公式设置 | N2 | 0.5–1 | `compute_ctl` 能根据 Pigeon 的 ComputeSpec 拉起 v19 Compute |
@@ -165,7 +165,7 @@
        - PG 19 的堆 INSERT、MULTI_INSERT、DELETE、UPDATE、LOCK 记录把可见性映射（VM）页登记为块引用（`heapam_xlog.h` 中的 `HEAP_*_BLKREF_VM`）。DELETE 还新增了 `XLH_DELETE_NO_LOGICAL`。
        - Neon 携带 `t_cid` 的自定义记录（`554334aa3e7`，`RM_NEON_ID`）要按这一布局重新设计。
        - pageserver 的 `libs/wal_decoder` 目前根据 `*_ALL_VISIBLE_CLEARED` 标志合成 VM 更新；对 v19 要改为读取块引用，并且不能重复应用。
-       - C 组和 N4 要一起设计，然后再前移。
+       - C 组和 N4 要一起设计，然后再前移。**2026-12-07 已完成草案**：[pg19-wal-format](pg19-wal-format.zh-CN.md) 既是 N4 评审记录，也是 C 组设计。主要决策：VM 采用混合路由；重写 `554334aa3e7`；在 `log_heap_prune_and_freeze` 中重新实现 `89dd2766e15`；v19 使用 `--no-data-checksums`；丢弃 `beb7b53c59b`。文档还列出了 64 位 multixact offset、16 字节的 `xl_xact_stats_item` 和重新编号的 XLP 标志位。等待双人签核。
 2. **N1** 已于 2026-12-07 在 `neon` 的 `trim/v17-only` 分支上完成（基于 `fa504217c` 的 7 个提交，head 为 `7c57ffd25`；尚未合并或推送）。已在本地构建容器中验证（见 AGENTS.md）：
    - Rust 工作区、构建、镜像、CI 矩阵和 `test_runner` 都只支持 PG 17。
    - `make` 构建通过。`cargo nextest` 863/863 通过，排除了需要真实 GCS bucket 的 `test_real_gcs`。

@@ -28,7 +28,7 @@ Line numbers below refer to these revisions.
 
 ## 2. Summary of Decisions
 
-1. **Visibility map: hybrid routing** (§4.3). For v19, the pageserver routes VM updates by the VM block reference that PG 19 now registers. A VM block reference without an image to apply is stored as the cheap `NeonWalRecord::ClearVisibilityMapFlags`, not as the heap record. A VM block reference with an image is stored as an image if the image is uncompressed and not empty, and otherwise as the WAL record for walredo. The flag-based `ClearVmBits` synthesis stays for v17 only.
+1. **Visibility map: hybrid routing** (§4.3). For v19, the pageserver routes VM updates by the VM block reference that PG 19 now registers. A VM block reference without an image to apply is stored as the cheap `NeonWalRecord::ClearVisibilityMapFlags`, not as the heap record. A VM block reference with an image is stored as an image if the image is uncompressed and not empty, and otherwise as the WAL record for walredo. The flag-based `ClearVmBits` synthesis stays for v17; on v19 it covers only a cleared flag that no VM block reference covers (§4.3 item 4, amended 2026-12-07).
 2. **Neon `t_cid` records** (`554334aa3e7`) are rewritten to mirror PG 19's heap records: same block-reference layout (including `HEAP_*_BLKREF_VM`), `XLH_DELETE_NO_LOGICAL`, and the `heap_xlog_vm_clear` redo pattern. Their `RM_NEON_ID` info codes and struct layouts stay as in v17, so the decoder needs no new record parser.
 3. **Heap page LSN on VM set** (`89dd2766e15`) is re-applied by intent in `log_heap_prune_and_freeze` and its redo, because `visibilitymap_set` no longer writes WAL in PG 19.
 4. **Data checksums: off** for v19 (`initdb --no-data-checksums`), the same as Neon on v17. PG 18 made checksums the `initdb` default. Neon's `e2b9b66f581` and the pageserver do not support them (§5, §8).
@@ -109,7 +109,7 @@ In PG 17 the heap records do not reference the VM page. They only carry `XLH_*_A
 
 ### 4.2 Options
 
-In PG 19 every VM change has a block ref. Keeping the v17 path unchanged would **apply the clear twice**: once from the synthesized `ClearVmBits`, once from the generic block-ref path storing the heap record on the VM key. One of the two must go.
+In PG 19 every VM change the compute makes has a block ref (but see the amendment to §4.3 item 4: a cleared flag can come without one). Keeping the v17 path unchanged would **apply the clear twice**: once from the synthesized `ClearVmBits`, once from the generic block-ref path storing the heap record on the VM key. One of the two must go.
 
 | Option | How | Pros | Cons |
 | :--- | :--- | :--- | :--- |
@@ -130,7 +130,9 @@ The decoder needs each block's `block_id`, because PG 19's UPDATE block refs are
    - UPDATE `VM_OLD` (ref 3): `old_heap_blkno` only. The old heap block is ref 1 if present, otherwise ref 0 (same-page UPDATE and every HOT_UPDATE), as `heap_xlog_update` does.
    - Other records: the heap block of ref 0.
    - `flags`: `VISIBILITYMAP_VALID_BITS`, except LOCK / LOCK_UPDATED, which clear only `VISIBILITYMAP_ALL_FROZEN`.
-4. `decode_heapam_record` / `decode_neonmgr_record` do not synthesize `ClearVmBits` for v19.
+4. `decode_heapam_record` / `decode_neonmgr_record` do not synthesize `ClearVmBits` for a v19 VM bit that a VM block ref covers.
+   - **Amended on 2026-12-07 (N8, `../neon` `ea90ba87f`).** PG 19 registers the VM page only when `visibilitymap_clear()` changed the compute's copy, so a record can carry `*_ALL_VISIBLE_CLEARED` or `ALL_FROZEN_CLEARED` without a VM ref. In Neon, the compute's VM page and the pageserver's can differ. For example, `CREATE DATABASE` logs the copied VM page with `log_newpage_buffer(..., page_std = true)`, which leaves the map out of the image. The pageserver then never clears the bit: `test_pg_regress` warned `page is not marked all-visible but visibility map bit is set` on `pg_namespace`.
+   - So for v19 the decoder synthesizes `ClearVmBits` for each flagged heap block whose VM page no VM ref of the record covers. `VM_NEW` covers the old heap block only when it is on the same VM page. `walingest` stores the result as `ClearVisibilityMapFlagsV2`. A covered bit is never cleared twice, and clearing a VM bit is always safe.
 
 PRUNE records (`XLHP_VM_*`) are not touched: the VM block goes through the generic walredo path, like v17's `XLOG_HEAP2_VISIBLE`.
 
@@ -189,7 +191,7 @@ Each item lands in `../neon` on a `<topic>/v19` branch after N2/N3 add the v19 b
 | Bindings | `libs/postgres_ffi/build.rs`, `src/lib.rs`, new `pg_constants_v19.rs` | `ReplOriginId`; stop re-exporting `CheckPoint` / `ControlFileData` / `MultiXactOffset` from v17 as version-neutral; v19 constants (`MULTIXACT_OFFSETS_PER_PAGE`, RM_XLOG codes, `XLHP_VM_*`, `XLH_DELETE_NO_LOGICAL`) |
 | WAL generator | `xlog_utils.rs`, `wal_generator.rs` | No `XLP_BKP_REMOVABLE` on v19; page-header flag validation |
 | Record parsers | `libs/postgres_ffi/src/walrecord.rs` | v19 `xl_heap_prune`; multixact create/truncate; `xl_xact_stats_item` 16 B (`XlXactParsedRecord::decode` takes `pg_version`); `DecodedBkpBlock.block_id` |
-| Decoder | `libs/wal_decoder/src/decoder.rs`, `serialized_batch.rs`, `models/record.rs` | §4.3 VM routing with its three image cases; no `ClearVmBits` for v19; new `NeonWalRecord` multixact variants with u64 offsets; u64 SLRU page numbers with checked `segno` conversion |
+| Decoder | `libs/wal_decoder/src/decoder.rs`, `serialized_batch.rs`, `models/record.rs` | §4.3 VM routing with its three image cases; on v19, `ClearVmBits` only for cleared flags without a VM ref; new `NeonWalRecord` multixact variants with u64 offsets; u64 SLRU page numbers with checked `segno` conversion |
 | Ingest | `pageserver/src/walingest.rs` | Multixact create (offset entries grouped by target page, never two records for one page), truncate (enumerate segments, step back one entry), `update_next_multixid` u64; `XLOG_LOGICAL_DECODING_STATUS_CHANGE` |
 | Rust apply | `pageserver/src/walredo/apply_neon.rs` | `ClearVisibilityMapFlagsV2` sets the LSN only when a bit changes (v19; §4.3); u64 multixact offsets / members |
 | Basebackup & import | `basebackup.rs`, `import_datadir.rs`, `import_pgdata/*`, `pageserver/ctl` | 15-digit members segment names; 5-digit offsets segment names; PG 19 `ControlFileData` and catversion |

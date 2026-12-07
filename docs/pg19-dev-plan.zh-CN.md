@@ -228,5 +228,12 @@
      - 已在 v19 和 v17 的 `neon_local` 上验证：脚本在七个步骤（初始 freeze、UPDATE、DELETE、`FOR UPDATE`、COPY FREEZE、checkpoint 后的 INSERT、跨页 UPDATE）之后分别记录 VM 摘要和 LSN，在每个 LSN 创建分支，比较分支上的 VM 和 `pg_check_visible()`。两个版本上七步全部一致；去掉 `neon_rmgr` 修复后，v19 上 COPY FREEZE 和 checkpoint 后的 INSERT 两步不一致。Neon 的 `test_vm_bits.py` 在 v17 上通过。
      - v19 fixture（`7c3e6ae0f`、`d57f76d93`）：`short_v19_redo`（两条 heap 插入的 walredo 结果与 PG 19 写出的页一致，包括 `pd_prune_xid`）和 `sk_wal_segment_from_pgbench_v19`（解码并摄取一个 pgbench WAL 段）。
      - 待完成：Q2 页面比较，以及在 v19 上运行 `test_runner`（N8）。
+   - **N8** 正在 `../neon` 的 `wal/v19` 分支上进行（`ded33d1ea` … `ea90ba87f`，2026-12-07，未推送）。Python fixture 中已有 `PgVersion.V19`，设置 `DEFAULT_PG_VERSION=19` 即在 v19 上运行测试。N8 的核心测试集（`regress`、`test_branching`、`test_pitr`、`test_replica`、`test_logical_replication`）已在构建容器中于 v19 上运行：124 个通过，3 个跳过。`test_pg_regress` 组（对 Neon compute 运行 `pg_regress`、isolation 和 `sql_regress`）通过；同一组在 v17 上也通过。发现并修复的缺陷：
+     - `pg_regress`（`box.sql`）中的零 LSN PANIC：在 Neon 的 PG 18 smgr API 下，`FlushBuffer()` 把持久缓冲区按 `RELPERSISTENCE_PERMANENT` 打开，于是另一个后端淘汰正在无 WAL 构建的索引（GiST、SP-GiST、GIN 的 unlogged build）的页面时，走了 pageserver 路径并发现页面没有 LSN。`FlushBuffer()` 恢复为与 v17 相同地传入持久性 0，由 `neon_writev()` 检查本地文件（`../neon-postgres` `2ac419f48ab`，合并于 `7f85bd79afc`；neon 子模块指针 `daefa090f`）。
+     - `tablespace_1.out`（Neon 版本的 `tablespace` 期望输出）按 PG 19 重新生成（`c054382467b`，合并于 `73d7db5a794`；指针 `bd066e4d9`）。
+     - 启用 `rel_size_v2` 时，`drop_dbdir` 只删除 v1 的关系目录，所以用相同 OID 重新创建数据库时会报 `relation ... already exists` 警告。现在会为 v2 条目写入 `RelDirExists::Removed` 墓碑（`e150b414e`）。该缺陷继承自 Neon。
+     - pageserver 永远清不掉的 VM 位（`ea90ba87f`）：PG 19 只在 compute 内存中的 VM 页被改动时才登记该页，而 compute 的副本可能与 pageserver 的不一致，所以大约每四次 `test_pg_regress` 就有一次报出 `page is not marked all-visible but visibility map bit is set`。decoder 现在会清除没有 VM 块引用覆盖的带标志位（[pg19-wal-format](pg19-wal-format.zh-CN.md) §4.3 第 4 项，已修订）。修复后，`test_pg_regress` 的四个变体循环运行三轮，12/12 通过，没有再出现该警告。
+     - 两个测试按 PG 19 的行为调整。`test_subscriber_synchronous_commit` 曾经挂起，因为 PG 19 的访问时剪枝会在 `SELECT` 时弄脏 FSM 和 VM 页，而它们的淘汰 FPI 是在 safekeeper 停止期间写入的；现在订阅端把页面留在 `shared_buffers` 中（`ded33d1ea`）。`too_many_known_xids` 在副本上设置 `autovacuum_worker_slots=1`，因为 PG 18 把这些槽位计入了 `MaxBackends`（`676377f0e`）。
+     - 待完成：约 31 个跳过标记的分类和 v19 兼容性快照；完整运行 `test_runner` 属于 Q3。
 3. **X4**：在 `pg_graphql` 和 `pg_jsonschema` 中建 `pg19` 分支，应用 PR #667 和 #111。
 4. **Q1**：在第一次推送前，禁用 `neon` 中需要自托管 runner 或 Neon secrets 的 workflow，避免任务一直排队。~~建好本地回归容器~~ 已于 2026-12-07 完成：使用 Neon 的 `build-tools` 镜像，构建产物放在 Docker volume 中，命令写在 AGENTS.md。M3 时再评估自建服务器。

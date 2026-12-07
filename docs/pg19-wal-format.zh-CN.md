@@ -34,7 +34,7 @@
 1. **可见性映射采用混合路由**（§4.3）。v19 上，pageserver 按 PG 19 新登记的 VM 块引用来路由 VM 更新：
    - 不带待应用页镜像的 VM 块引用，存为开销很小的 `NeonWalRecord::ClearVisibilityMapFlags`，而不是整条 heap 记录。
    - 带页镜像的 VM 块引用：页镜像未压缩且非空时存为页镜像，否则存 WAL 记录交给 walredo。
-   - 基于标志位合成 `ClearVmBits` 的做法只保留给 v17。
+   - 基于标志位合成 `ClearVmBits` 的做法保留给 v17；v19 上只用于没有 VM 块引用覆盖的已清除标志（§4.3 第 4 项，2026-12-07 修订）。
 2. **Neon `t_cid` 记录**（`554334aa3e7`）按 PG 19 的 heap 记录重写：块引用布局相同（含 `HEAP_*_BLKREF_VM`），支持 `XLH_DELETE_NO_LOGICAL`，redo 采用 `heap_xlog_vm_clear` 模式。`RM_NEON_ID` 的 info 码和结构体布局与 v17 保持一致，所以 decoder 不需要新的记录解析器。
 3. **设置 VM 位时打 heap 页 LSN**（`89dd2766e15`）：PG 19 的 `visibilitymap_set` 不再写 WAL，所以要按原意图在 `log_heap_prune_and_freeze` 及其 redo 中重新实现。
 4. **v19 关闭数据校验和**（`initdb --no-data-checksums`），与 Neon 在 v17 上的做法相同。PG 18 起 `initdb` 默认开启校验和，而 Neon 的 `e2b9b66f581` 和 pageserver 都不支持（§5、§8）。
@@ -115,7 +115,7 @@ PG 17 的 heap 记录不引用 VM 页，只带 `XLH_*_ALL_VISIBLE_CLEARED` / `XL
 
 ### 4.2 方案
 
-PG 19 中每次 VM 变化都有块引用。如果 v17 的路径原样保留，清位会**执行两次**：一次来自合成的 `ClearVmBits`，一次来自通用块引用路径（把 heap 记录存到 VM key 上）。两者必须去掉一个。
+PG 19 中 compute 做的每次 VM 变化都有块引用（但见 §4.3 第 4 项的修订：已清除标志可能不带块引用）。如果 v17 的路径原样保留，清位会**执行两次**：一次来自合成的 `ClearVmBits`，一次来自通用块引用路径（把 heap 记录存到 VM key 上）。两者必须去掉一个。
 
 | 方案 | 做法 | 优点 | 缺点 |
 | :--- | :--- | :--- | :--- |
@@ -136,7 +136,9 @@ decoder 需要知道每个块的 `block_id`，因为 PG 19 的 UPDATE 块引用�
    - UPDATE 的 `VM_OLD`（引用 3）：只带 `old_heap_blkno`。旧 heap 块有引用 1 时取引用 1，否则取引用 0（同页 UPDATE 和所有 HOT_UPDATE），与 `heap_xlog_update` 一致。
    - 其他记录：取引用 0 的 heap 块。
    - `flags`：一般是 `VISIBILITYMAP_VALID_BITS`；LOCK / LOCK_UPDATED 只清 `VISIBILITYMAP_ALL_FROZEN`。
-4. v19 上 `decode_heapam_record` / `decode_neonmgr_record` 不再合成 `ClearVmBits`。
+4. 对于已有 VM 块引用覆盖的 v19 VM 位，`decode_heapam_record` / `decode_neonmgr_record` 不合成 `ClearVmBits`。
+   - **2026-12-07 修订（N8，`../neon` `ea90ba87f`）。** PG 19 只在 `visibilitymap_clear()` 改动了 compute 内存中的 VM 页时才登记该页，所以记录可能带有 `*_ALL_VISIBLE_CLEARED` 或 `ALL_FROZEN_CLEARED` 标志，却没有 VM 块引用。在 Neon 中，compute 的 VM 页和 pageserver 的可能不一致。例如，`CREATE DATABASE` 用 `log_newpage_buffer(..., page_std = true)` 记录复制的 VM 页，页镜像中不含位图。于是 pageserver 永远不会清掉该位：`test_pg_regress` 在 `pg_namespace` 上报出 `page is not marked all-visible but visibility map bit is set`。
+   - 因此在 v19 上，对每个带标志、且其 VM 页未被本记录任何 VM 块引用覆盖的 heap 块，decoder 合成 `ClearVmBits`。只有当旧 heap 块位于同一 VM 页时，`VM_NEW` 才覆盖它。`walingest` 把结果存为 `ClearVisibilityMapFlagsV2`。被覆盖的位不会清两次，而清 VM 位总是安全的。
 
 PRUNE 记录（`XLHP_VM_*`）不在此列：它的 VM 块走通用 walredo 路径，与 v17 的 `XLOG_HEAP2_VISIBLE` 相同。
 
@@ -204,7 +206,7 @@ PG 18 起 `initdb` 默认开启数据校验和。原生 PG 在开启校验和时
 | 绑定 | `libs/postgres_ffi/build.rs`、`src/lib.rs`、新增 `pg_constants_v19.rs` | `ReplOriginId`；不再把 v17 的 `CheckPoint` / `ControlFileData` / `MultiXactOffset` 当作版本无关类型再导出；新增 v19 常量（`MULTIXACT_OFFSETS_PER_PAGE`、RM_XLOG 码、`XLHP_VM_*`、`XLH_DELETE_NO_LOGICAL`） |
 | WAL 生成器 | `xlog_utils.rs`、`wal_generator.rs` | v19 不设 `XLP_BKP_REMOVABLE`；校验页头标志位 |
 | 记录解析 | `libs/postgres_ffi/src/walrecord.rs` | v19 的 `xl_heap_prune`；multixact create/truncate；16 B 的 `xl_xact_stats_item`（`XlXactParsedRecord::decode` 增加 `pg_version` 参数）；`DecodedBkpBlock.block_id` |
-| Decoder | `libs/wal_decoder/src/decoder.rs`、`serialized_batch.rs`、`models/record.rs` | §4.3 的 VM 路由及其三种页镜像情况；v19 不合成 `ClearVmBits`；新增 u64 offset 的 `NeonWalRecord` multixact 变体；SLRU 页号用 u64，`segno` 做带检查的转换 |
+| Decoder | `libs/wal_decoder/src/decoder.rs`、`serialized_batch.rs`、`models/record.rs` | §4.3 的 VM 路由及其三种页镜像情况；v19 上只对没有 VM 块引用的已清除标志合成 `ClearVmBits`；新增 u64 offset 的 `NeonWalRecord` multixact 变体；SLRU 页号用 u64，`segno` 做带检查的转换 |
 | 摄取 | `pageserver/src/walingest.rs` | multixact create（offset 项按目标页分组，同一页绝不发两条记录）、truncate（枚举段，回退一项）、`update_next_multixid` 改 u64；处理 `XLOG_LOGICAL_DECODING_STATUS_CHANGE` |
 | Rust apply | `pageserver/src/walredo/apply_neon.rs` | `ClearVisibilityMapFlagsV2` 只在有位变化时设 LSN（v19；§4.3）；multixact offsets / members 改 u64 |
 | Basebackup 与导入 | `basebackup.rs`、`import_datadir.rs`、`import_pgdata/*`、`pageserver/ctl` | members 段名改为 15 位；offsets 段名可为 5 位；支持 PG 19 的 `ControlFileData` 和 catversion |

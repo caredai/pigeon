@@ -127,14 +127,14 @@ On the N1 branch `trim/v17-only` (2026-12-07, `7c57ffd25`), the whole workspace 
 ```bash
 docker exec -u nonroot pigeon-pg19-dev bash -lc \
   'ln -sfn /build/neon /work/neon/build && ln -sfn /build/neon/pg_install /work/neon/pg_install &&
-   mkdir -p /build/neon/build && ln -sfn ../v17 /build/neon/build/v17'
+   mkdir -p /build/neon/build && ln -sfn ../v17 /build/neon/build/v17 && ln -sfn ../v19 /build/neon/build/v19'
 docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
   'export POSTGRES_INSTALL_DIR=/build/neon/pg_install CARGO_HOME=/build/cargo-home \
           LD_LIBRARY_PATH=/build/neon/pg_install/v17/lib &&
    cargo nextest run --workspace --features testing -E "not binary(test_real_gcs)"'
 ```
 
-The Python regression suite (`test_runner/regress`) needs the release binaries built with `CARGO_BUILD_FLAGS="--locked --features testing"` added to the `make` command above (failpoints, the proxy's `postgres` auth backend, and the `test_helper_*` binaries exist only with that feature). CI also enables `rest_broker`, which does not compile from the public repo: it needs the closed-source `subzero_core`. `test_pg_regress` looks for `pg_regress` under `pg_install/../build/v17`, so add that link once. Keep the Poetry virtualenv in the volume so it survives a new container:
+The Python regression suite (`test_runner/regress`) needs the release binaries built with `CARGO_BUILD_FLAGS="--locked --features testing"` added to the `make` command above (failpoints, the proxy's `postgres` auth backend, and the `test_helper_*` binaries exist only with that feature). CI also enables `rest_broker`, which does not compile from the public repo: it needs the closed-source `subzero_core`. `test_pg_regress` looks for `pg_regress` under `pg_install/../build/v<N>` (`v17`, `v19`), so add those links once. Keep the Poetry virtualenv in the volume so it survives a new container:
 
 ```bash
 docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \

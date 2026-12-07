@@ -76,13 +76,13 @@ git clone https://github.com/caredai/<repo>.git ../<repo>
 
 ### 本地构建容器
 
-原本需要大规格 CI runner 的构建和测试，改在工作站上的 Linux 容器里运行（pg19-dev-plan Q1）。容器使用 Neon 自己的 `build-tools` 镜像，把上一层目录 `../` 挂载到 `/work`，所有构建产物写入 Docker volume `pigeon-pg19-build`，不会落到各仓库里。以下命令在本仓库根目录执行。x86 主机改用 `linux/amd64`。Docker 虚拟机至少分配 16 GB 内存。必须加 `--security-opt seccomp=unconfined`：Docker 25 起默认 seccomp 策略禁止 `io_uring`，而 pageserver 依赖它（否则其单元测试会直接 abort）。同样必须加 `--init`：它让 `tini` 成为 PID 1，负责回收孤儿进程。不加的话，退出的 PostgreSQL 和存储进程会变成僵尸进程，`neon_local` 报告它们“did not stop”，下一个测试因端口仍被占用而失败。
+原本需要大规格 CI runner 的构建和测试，改在工作站上的 Linux 容器里运行（pg19-dev-plan Q1）。容器使用 Neon 自己的 `build-tools` 镜像，把上一层目录 `../` 挂载到 `/work`，所有构建产物写入 Docker volume `pigeon-pg19-build`，不会落到各仓库里。以下命令在本仓库根目录执行。x86 主机改用 `linux/amd64`。Docker 虚拟机至少分配 16 GB 内存。必须加 `--security-opt seccomp=unconfined`：Docker 25 起默认 seccomp 策略禁止 `io_uring`，而 pageserver 依赖它（否则其单元测试会直接 abort）。同样必须加 `--init`：它让 `tini` 成为 PID 1，负责回收孤儿进程。不加的话，退出的 PostgreSQL 和存储进程会变成僵尸进程，`neon_local` 报告它们“did not stop”，下一个测试因端口仍被占用而失败。`--dns 1.1.1.1` 用于主机上运行带 fake-IP DNS 的代理工具时：这类工具会把 `*.local.neon.build`（公网 DNS 解析为 `127.0.0.1`）解析到 `198.18.0.0/15` 网段，测试连接因此到不了本地 proxy。
 
 ```bash
 docker pull --platform linux/arm64 ghcr.io/neondatabase/build-tools:pinned-bookworm
 docker volume create pigeon-pg19-build
 docker run -d --name pigeon-pg19-dev --platform linux/arm64 --init \
-  --security-opt seccomp=unconfined \
+  --security-opt seccomp=unconfined --dns 1.1.1.1 \
   -v "$(cd .. && pwd)":/work -v pigeon-pg19-build:/build \
   -e CARGO_TARGET_DIR=/build/cargo-target -w /work \
   --user root --entrypoint sleep \
@@ -116,7 +116,7 @@ docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
 
 `POSTGRES_INSTALL_DIR` 必须 export，因为 Rust 构建脚本从环境变量读取它。`NEON_CARGO_ARTIFACT_TARGET_DIR` 必须与 `CARGO_TARGET_DIR` 一致，否则 `neon.so` 找不到 `libcommunicator.a`。截至 2026-12-07（`fa504217c`），这样只能构建 C 部分：PostgreSQL 和 `pgxn` 扩展。Rust 工作区仍写死了 v14–v17（`libs/postgres_ffi/build.rs`），要等任务 N1 完成后才能构建。
 
-在 N1 分支 `trim/v17-only` 上（2026-12-07，`7d3fb0d2e`），整个工作区都能构建并运行测试。有两个 crate 要求构建产物位于仓库目录内：`libs/walproposer/build.rs` 从 `<repo>/build/walproposer-lib` 链接，部分单元测试查找 `<repo>/pg_install`。先建两个符号链接（两个路径都在 `.gitignore` 中），再运行 Rust 测试。`test_real_gcs` 需要真实的 bucket（`GCS_TEST_BUCKET`），因此排除：
+在 N1 分支 `trim/v17-only` 上（2026-12-07，`7c57ffd25`），整个工作区都能构建并运行测试。有两个 crate 要求构建产物位于仓库目录内：`libs/walproposer/build.rs` 从 `<repo>/build/walproposer-lib` 链接，部分单元测试查找 `<repo>/pg_install`。先建两个符号链接（两个路径都在 `.gitignore` 中），再运行 Rust 测试。`test_real_gcs` 需要真实的 bucket（`GCS_TEST_BUCKET`），因此排除：
 
 ```bash
 docker exec -u nonroot pigeon-pg19-dev bash -lc \

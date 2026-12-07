@@ -74,13 +74,13 @@ Rules for sibling repositories:
 
 ### Local Build Container
 
-Builds and test suites that would need a large CI runner run in a Linux container on a workstation (pg19-dev-plan Q1). The container uses Neon's own `build-tools` image. It mounts the parent directory `../` at `/work` and writes all build output to the Docker volume `pigeon-pg19-build`, so nothing lands in the repositories. Run these commands from the root of this repo. On an x86 host, use `linux/amd64`. Give the Docker VM at least 16 GB of memory. `--security-opt seccomp=unconfined` is required: since Docker 25 the default seccomp profile blocks `io_uring`, which the pageserver uses (its unit tests abort without it). `--init` is required too: it makes `tini` PID 1, which reaps orphaned processes. Without it, exited PostgreSQL and storage processes stay as zombies, `neon_local` reports that they "did not stop", and the next test fails because their ports are still taken.
+Builds and test suites that would need a large CI runner run in a Linux container on a workstation (pg19-dev-plan Q1). The container uses Neon's own `build-tools` image. It mounts the parent directory `../` at `/work` and writes all build output to the Docker volume `pigeon-pg19-build`, so nothing lands in the repositories. Run these commands from the root of this repo. On an x86 host, use `linux/amd64`. Give the Docker VM at least 16 GB of memory. `--security-opt seccomp=unconfined` is required: since Docker 25 the default seccomp profile blocks `io_uring`, which the pageserver uses (its unit tests abort without it). `--init` is required too: it makes `tini` PID 1, which reaps orphaned processes. Without it, exited PostgreSQL and storage processes stay as zombies, `neon_local` reports that they "did not stop", and the next test fails because their ports are still taken. `--dns 1.1.1.1` keeps the proxy tests working when the host runs a proxy tool with fake-IP DNS: such tools resolve `*.local.neon.build` (public DNS: `127.0.0.1`) into the `198.18.0.0/15` range, so test connections never reach the local proxy.
 
 ```bash
 docker pull --platform linux/arm64 ghcr.io/neondatabase/build-tools:pinned-bookworm
 docker volume create pigeon-pg19-build
 docker run -d --name pigeon-pg19-dev --platform linux/arm64 --init \
-  --security-opt seccomp=unconfined \
+  --security-opt seccomp=unconfined --dns 1.1.1.1 \
   -v "$(cd .. && pwd)":/work -v pigeon-pg19-build:/build \
   -e CARGO_TARGET_DIR=/build/cargo-target -w /work \
   --user root --entrypoint sleep \
@@ -114,7 +114,7 @@ docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
 
 `POSTGRES_INSTALL_DIR` must be exported, because the Rust build scripts read it from the environment. `NEON_CARGO_ARTIFACT_TARGET_DIR` must match `CARGO_TARGET_DIR`, otherwise `neon.so` cannot find `libcommunicator.a`. As of 2026-12-07 (`fa504217c`), only the C side builds this way: PostgreSQL and the `pgxn` extensions. The Rust workspace still hard-codes v14–v17 (`libs/postgres_ffi/build.rs`), so it builds only after task N1.
 
-On the N1 branch `trim/v17-only` (2026-12-07, `7d3fb0d2e`), the whole workspace builds and its tests run. Two crates expect build output inside the checkout: `libs/walproposer/build.rs` links from `<repo>/build/walproposer-lib`, and some unit tests look for `<repo>/pg_install`. Create two symlinks (both paths are in `.gitignore`), then run the Rust tests. `test_real_gcs` needs a real bucket (`GCS_TEST_BUCKET`), so it is excluded:
+On the N1 branch `trim/v17-only` (2026-12-07, `7c57ffd25`), the whole workspace builds and its tests run. Two crates expect build output inside the checkout: `libs/walproposer/build.rs` links from `<repo>/build/walproposer-lib`, and some unit tests look for `<repo>/pg_install`. Create two symlinks (both paths are in `.gitignore`), then run the Rust tests. `test_real_gcs` needs a real bucket (`GCS_TEST_BUCKET`), so it is excluded:
 
 ```bash
 docker exec -u nonroot pigeon-pg19-dev bash -lc \

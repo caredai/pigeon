@@ -120,14 +120,15 @@ docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
 
 ```bash
 docker exec -u nonroot pigeon-pg19-dev bash -lc \
-  'ln -sfn /build/neon /work/neon/build && ln -sfn /build/neon/pg_install /work/neon/pg_install'
+  'ln -sfn /build/neon /work/neon/build && ln -sfn /build/neon/pg_install /work/neon/pg_install &&
+   mkdir -p /build/neon/build && ln -sfn ../v17 /build/neon/build/v17'
 docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
   'export POSTGRES_INSTALL_DIR=/build/neon/pg_install CARGO_HOME=/build/cargo-home \
           LD_LIBRARY_PATH=/build/neon/pg_install/v17/lib &&
    cargo nextest run --workspace --features testing -E "not binary(test_real_gcs)"'
 ```
 
-Python 回归测试（`test_runner/regress`）针对 release 二进制运行。Poetry 虚拟环境放在 volume 里，换新容器后仍可复用：
+Python 回归测试（`test_runner/regress`）需要用带 `testing` feature 的 release 二进制：在上面的 `make` 命令中加上 `CARGO_BUILD_FLAGS="--locked --features testing"`（failpoint、proxy 的 `postgres` 认证后端和 `test_helper_*` 二进制都只在该 feature 下存在）。CI 还启用了 `rest_broker`，但它依赖闭源的 `subzero_core`，在公开仓库中无法编译。`test_pg_regress` 会在 `pg_install/../build/v17` 下查找 `pg_regress`，所以要一次性建好这个链接。Poetry 虚拟环境放在 volume 里，换新容器后仍可复用：
 
 ```bash
 docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \

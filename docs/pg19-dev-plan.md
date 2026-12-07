@@ -180,7 +180,11 @@ Risks specific to execution (the technical risks are in postgres-fork §4.4):
        - 15 ledger rows in 9 commits. The lag-tracker and backpressure GUCs moved to `guc_parameters.dat`, and the commit fits PG 19's rewritten `ProcessStandbyReplyMessage()`. `fc06a1b1349` and `da2327f3bec` are squashed into `f65daf0c359` (background worker as WAL sender).
        - The walreceiver password chain (`500b89213e1`, `cc08987e6ef`, `6b9dc831e96`, `32149dda85e`, `5b3a00f93d2`) is ported in one commit as its REL_18_STABLE_neon end state, `GetWalRcvPassword_hook`. The intermediate environment variable and `neon_storage_token` GUC were removed again upstream; the GUC now lives in the neon extension.
        - `336121278e0` keeps Neon's write-LSN comparison in `WalSndWaitForWal()`, where PG 19 uses flush-or-write.
-     - Next: group F (extensions/roles).
+     - Group F (extensions/roles) ported and merged on 2026-12-07 (`ext/v19`, merge `27cb62dc40e`, ledger `09986c08869`). It builds with `-Werror`, and `make check` passes 243/243. A smoke run shows that `pg_dump --no-event-triggers` leaves out event triggers and their functions. The pg_dump TAP tests need a build with `--enable-tap-tests`, so they run with P4.
+       - 11 ledger rows in 10 commits; `f911638a094` is squashed into `902cc694fa2`. Every file except `publicationcmds.c` now matches the REL_18_STABLE_neon end state.
+       - `422cc0d090a`: PG 19 checks FOR ALL TABLES and the new FOR ALL SEQUENCES together in `CreatePublication()`, and the privileged role passes the combined check. ALTER PUBLICATION stays superuser-only, as on REL_18_STABLE_neon.
+       - `2faae8ab330`: the `pg_signal_backend_hook` type is declared `(void)`, because PG 19 builds with `-Wstrict-prototypes`.
+     - Next: group G (tools), the last 7 rows.
 2. **N1** done on 2026-12-07 on the `trim/v17-only` branch of `neon` (7 commits on `fa504217c`, head `7c57ffd25`; not merged or pushed). Verified in the local build container (AGENTS.md):
    - The Rust workspace, build, images, CI matrices, and `test_runner` support PG 17 only.
    - `make` builds. `cargo nextest` passes 863/863, excluding `test_real_gcs`, which needs a real GCS bucket.

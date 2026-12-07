@@ -180,7 +180,11 @@
        - 台账 15 行，落成 9 个提交。lag tracker 和背压的 GUC 移到 `guc_parameters.dat`，并适配了 PG 19 重写的 `ProcessStandbyReplyMessage()`。`fc06a1b1349` 和 `da2327f3bec` 压入 `f65daf0c359`（后台 worker 作为 WAL sender）。
        - walreceiver 密码这条链（`500b89213e1`、`cc08987e6ef`、`6b9dc831e96`、`32149dda85e`、`5b3a00f93d2`）按其在 REL_18_STABLE_neon 上的最终状态 `GetWalRcvPassword_hook` 合成一个提交前移。中间引入的环境变量和 `neon_storage_token` GUC 在上游已被删掉；这个 GUC 现在定义在 neon 扩展里。
        - `336121278e0` 在 `WalSndWaitForWal()` 中保留 Neon 用 write LSN 比较的写法，PG 19 原本用 flush 或 write。
-     - 下一步：F 组（扩展/角色）。
+     - F 组（扩展/角色）已于 2026-12-07 前移并合入（`ext/v19`，合并提交 `27cb62dc40e`，台账提交 `09986c08869`）。能以 `-Werror` 编译，`make check` 243/243 通过。冒烟测试确认 `pg_dump --no-event-triggers` 会略去事件触发器及其函数。pg_dump 的 TAP 测试需要用 `--enable-tap-tests` 构建，留到 P4 运行。
+       - 台账 11 行，落成 10 个提交；`f911638a094` 压入 `902cc694fa2`。除 `publicationcmds.c` 外，所有文件都与 REL_18_STABLE_neon 的最终状态一致。
+       - `422cc0d090a`：PG 19 在 `CreatePublication()` 中把 FOR ALL TABLES 与新增的 FOR ALL SEQUENCES 放在一起检查，特权角色可以通过这一合并后的检查。ALTER PUBLICATION 仍只允许超级用户，与 REL_18_STABLE_neon 相同。
+       - `2faae8ab330`：`pg_signal_backend_hook` 的类型声明为 `(void)`，因为 PG 19 用 `-Wstrict-prototypes` 编译。
+     - 下一步：G 组（工具），剩下的最后 7 行。
 2. **N1** 已于 2026-12-07 在 `neon` 的 `trim/v17-only` 分支上完成（基于 `fa504217c` 的 7 个提交，head 为 `7c57ffd25`；尚未合并或推送）。已在本地构建容器中验证（见 AGENTS.md）：
    - Rust 工作区、构建、镜像、CI 矩阵和 `test_runner` 都只支持 PG 17。
    - `make` 构建通过。`cargo nextest` 863/863 通过，排除了需要真实 GCS bucket 的 `test_real_gcs`。

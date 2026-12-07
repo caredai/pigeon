@@ -9,7 +9,7 @@
 - **N4 评审记录**（[pg19-dev-plan](pg19-dev-plan.zh-CN.md) §3.2）：列出 PostgreSQL 17 到 19 之间 WAL 记录、控制文件、磁盘数据目录布局的全部变化，`neon` 代码（decoder、pageserver、basebackup、`pgxn/` C 代码）都必须跟进。
 - **台账 C 组**（WAL 格式）的设计，对象是 `../neon-postgres`：每个 Neon WAL 格式补丁如何落到 PG 19 上，以及 pageserver 如何处理新增的可见性映射（VM）块引用。
 
-状态：§3 和 §4.3 已于 2026-12-07 由两位评审人基于 `ca50b3f` **签核**（§9）。§4.3 的签核针对设计；逐字节一致由实现和 Q2 验证。C 组在 `../neon-postgres` 一侧的改动（§5）已于 2026-12-07 前移，评审没有要求返工；`../neon` 一侧（§6）正在 `wal/v19` 上进行：`pg_control`、64 位 multixact 偏移和 16 字节的 `xl_xact_stats_item` 已于 2026-12-07 落地（`455eb7927`、`42da8f53a`；pg19-dev-plan §7）。
+状态：§3 和 §4.3 已于 2026-12-07 由两位评审人基于 `ca50b3f` **签核**（§9）。§4.3 的签核针对设计；逐字节一致由实现和 Q2 验证。C 组在 `../neon-postgres` 一侧的改动（§5）已于 2026-12-07 前移，评审没有要求返工；`../neon` 一侧（§6）正在 `wal/v19` 上进行：`pg_control`、64 位 multixact 偏移、16 字节的 `xl_xact_stats_item`、`XLOG_LOGICAL_DECODING_STATUS_CHANGE`、`neon_rmgr` 的 VM redo（§5.1）以及 §4.3 的混合 VM 路由已于 2026-12-07 落地（`455eb7927`、`42da8f53a`、`65a308800`、`86103e8f7`、`fc1f2da75`；pg19-dev-plan §7）。
 
 ## 1. 范围与来源
 
@@ -142,6 +142,8 @@ PRUNE 记录（`XLHP_VM_*`）不在此列：它的 VM 块走通用 walredo 路�
 
 `ClearVisibilityMapFlags` 已经会设置页 LSN，但总是设；PG 的 `heap_xlog_vm_clear` 只在确实有位翻转时才设。决策（§8 第 4 项，评审人 2 同意）：v19 的 apply 先处理完两个 heap 块，只要任一掩码确实清掉了位就设 LSN；都没变化时保留原 LSN。这样 Q2 可以逐字节比较 VM 页，包括 LSN。
 
+实现（`../neon` `fc1f2da75`，2026-12-07）：情况 3 写入新变体 `NeonWalRecord::ClearVisibilityMapFlagsV2 { new_heap_blkno, old_heap_blkno, flags }`，采用上述 LSN 规则。v17 仍用 `ClearVisibilityMapFlags`，LSN 照旧总是设置，因此 v17 timeline 已有的 layer 回放结果不变。分类时还会检查所依赖的块布局：VM 引用编号（1，UPDATE 为 2 / 3）、同一关系在引用 0 上有 heap 块、每个 heap 块都映射到这个 VM 页。任一项不满足的记录走 walredo（与情况 2 相同的路径），绝不按猜测去清位。PRUNE 不需要改 decoder：通用路径已经能重放它的 VM 引用，因为 redo 从块标签中取 heap 块号。
+
 ## 5. C 组在 PG 19 上的处置
 
 试 cherry-pick 到 `REL_19_STABLE_neon` 的结果（2026-12-07）：
@@ -204,7 +206,7 @@ PG 18 起 `initdb` 默认开启数据校验和。原生 PG 在开启校验和时
 | 记录解析 | `libs/postgres_ffi/src/walrecord.rs` | v19 的 `xl_heap_prune`；multixact create/truncate；16 B 的 `xl_xact_stats_item`（`XlXactParsedRecord::decode` 增加 `pg_version` 参数）；`DecodedBkpBlock.block_id` |
 | Decoder | `libs/wal_decoder/src/decoder.rs`、`serialized_batch.rs`、`models/record.rs` | §4.3 的 VM 路由及其三种页镜像情况；v19 不合成 `ClearVmBits`；新增 u64 offset 的 `NeonWalRecord` multixact 变体；SLRU 页号用 u64，`segno` 做带检查的转换 |
 | 摄取 | `pageserver/src/walingest.rs` | multixact create（offset 项按目标页分组，同一页绝不发两条记录）、truncate（枚举段，回退一项）、`update_next_multixid` 改 u64；处理 `XLOG_LOGICAL_DECODING_STATUS_CHANGE` |
-| Rust apply | `pageserver/src/walredo/apply_neon.rs` | `ClearVisibilityMapFlags` 只在有位变化时设 LSN（v19）；multixact offsets / members 改 u64 |
+| Rust apply | `pageserver/src/walredo/apply_neon.rs` | `ClearVisibilityMapFlagsV2` 只在有位变化时设 LSN（v19；§4.3）；multixact offsets / members 改 u64 |
 | Basebackup 与导入 | `basebackup.rs`、`import_datadir.rs`、`import_pgdata/*`、`pageserver/ctl` | members 段名改为 15 位；offsets 段名可为 5 位；支持 PG 19 的 `ControlFileData` 和 catversion |
 | initdb | `libs/postgres_initdb/src/lib.rs`，以及其他所有生成 pageserver 数据的 `initdb` 调用 | v19 加 `--no-data-checksums`。还要检查 `compute_tools/src/compute.rs`、`libs/postgres_ffi/wal_craft` 和测试 fixture（`neon_fixtures.py`、`test_wal_acceptor.py`） |
 | C 扩展 | `pgxn/neon_rmgr/*.c`、`pgxn/neon_walredo` | v19 的 redo（先清 VM 位、`pd_prune_xid`、COPY FREEZE 设置 VM 位）与解码（§5.1）；`ReplOriginId`；`sequence_xlog.h` |
@@ -222,7 +224,7 @@ PG 18 起 `initdb` 默认开启数据校验和。原生 PG 在开启校验和时
   - 删除了统计信息的 commit（16 字节项），后面跟 twophase xid 和 origin。
   - §3.3–§3.4 中的核心记录和 AM 记录。
 - **Apply 测试**（`apply_neon.rs`）：
-  - 同一 VM 页上两个 heap 块的 `ClearVisibilityMapFlags`。
+  - 同一 VM 页上两个 heap 块的 `ClearVisibilityMapFlagsV2`。
   - 只有位变化时才设 LSN；两个掩码都没清掉位时保留原 LSN。
   - `MultixactOffsetCreateV2` 分别带一项和两项。
 - **Multixact 摄取测试**（pageserver，走真实的摄取、layer 写入和页重建；覆盖发生在 layer 索引中，只测 `apply_neon.rs` 会绕过它）：从 `mid` 和 `next_mid` 两项都为零的 offsets 页开始，摄取一个两项都在这一页上的 create，检查两项；再覆盖跨页，以及 `mid = u32::MAX` 回绕到 1。

@@ -9,7 +9,7 @@ This document is two things at once:
 - The **N4 review note** ([pg19-dev-plan](pg19-dev-plan.md) §3.2): every change to WAL records, the control file, and on-disk data-directory layout between PostgreSQL 17 and 19 that the `neon` code (decoder, pageserver, basebackup, `pgxn/` C code) must follow.
 - The **design for ledger group C** (WAL format) of `../neon-postgres`: how each Neon WAL-format patch lands on PG 19, and how the pageserver handles the new visibility-map block references.
 
-Status: **signed off** on 2026-12-07 by two reviewers for §3 and §4.3, at `ca50b3f` (§9). The §4.3 sign-off covers the design; byte-for-byte equality is shown by the implementation and Q2. The `../neon-postgres` side of group C (§5) was ported on 2026-12-07 and needs no rework from the review; the `../neon` side (§6) is in progress on `wal/v19`: `pg_control`, 64-bit multixact offsets, and the 16-byte `xl_xact_stats_item` landed on 2026-12-07 (`455eb7927`, `42da8f53a`; pg19-dev-plan §7).
+Status: **signed off** on 2026-12-07 by two reviewers for §3 and §4.3, at `ca50b3f` (§9). The §4.3 sign-off covers the design; byte-for-byte equality is shown by the implementation and Q2. The `../neon-postgres` side of group C (§5) was ported on 2026-12-07 and needs no rework from the review; the `../neon` side (§6) is in progress on `wal/v19`: `pg_control`, 64-bit multixact offsets, the 16-byte `xl_xact_stats_item`, `XLOG_LOGICAL_DECODING_STATUS_CHANGE`, the `neon_rmgr` VM redo (§5.1), and the §4.3 hybrid VM routing landed on 2026-12-07 (`455eb7927`, `42da8f53a`, `65a308800`, `86103e8f7`, `fc1f2da75`; pg19-dev-plan §7).
 
 ## 1. Scope & Sources
 
@@ -136,6 +136,8 @@ PRUNE records (`XLHP_VM_*`) are not touched: the VM block goes through the gener
 
 `ClearVisibilityMapFlags` already sets the page LSN, but always; PG's `heap_xlog_vm_clear` sets it only if a bit actually flipped. Decision (§8 item 4, with reviewer 2): for v19 the apply handles both heap blocks first and sets the LSN if either mask cleared a bit; if nothing changed, the page keeps its LSN. Then Q2 can compare the VM page byte for byte, LSN included.
 
+Implementation (`../neon` `fc1f2da75`, 2026-12-07): case 3 writes a new variant, `NeonWalRecord::ClearVisibilityMapFlagsV2 { new_heap_blkno, old_heap_blkno, flags }`, with the LSN rule above. v17 keeps `ClearVisibilityMapFlags` and its always-set LSN unchanged, so layers that v17 timelines already hold replay as before. The classifier also checks the block layout it relies on: the VM ref id (1, or 2 / 3 for UPDATE), a heap block on ref 0 of the same relation, and that each heap block maps to this VM page. A record that fails any of these goes to walredo (case 2's path), never to a guessed clear. PRUNE needs no decoder change: the generic path already replays its VM ref, because redo takes the heap block number from the block tag.
+
 ## 5. Group C Disposition on PG 19
 
 Trial cherry-pick onto `REL_19_STABLE_neon` (2026-12-07):
@@ -189,7 +191,7 @@ Each item lands in `../neon` on a `<topic>/v19` branch after N2/N3 add the v19 b
 | Record parsers | `libs/postgres_ffi/src/walrecord.rs` | v19 `xl_heap_prune`; multixact create/truncate; `xl_xact_stats_item` 16 B (`XlXactParsedRecord::decode` takes `pg_version`); `DecodedBkpBlock.block_id` |
 | Decoder | `libs/wal_decoder/src/decoder.rs`, `serialized_batch.rs`, `models/record.rs` | §4.3 VM routing with its three image cases; no `ClearVmBits` for v19; new `NeonWalRecord` multixact variants with u64 offsets; u64 SLRU page numbers with checked `segno` conversion |
 | Ingest | `pageserver/src/walingest.rs` | Multixact create (offset entries grouped by target page, never two records for one page), truncate (enumerate segments, step back one entry), `update_next_multixid` u64; `XLOG_LOGICAL_DECODING_STATUS_CHANGE` |
-| Rust apply | `pageserver/src/walredo/apply_neon.rs` | `ClearVisibilityMapFlags` sets the LSN only when a bit changes (v19); u64 multixact offsets / members |
+| Rust apply | `pageserver/src/walredo/apply_neon.rs` | `ClearVisibilityMapFlagsV2` sets the LSN only when a bit changes (v19; §4.3); u64 multixact offsets / members |
 | Basebackup & import | `basebackup.rs`, `import_datadir.rs`, `import_pgdata/*`, `pageserver/ctl` | 15-digit members segment names; 5-digit offsets segment names; PG 19 `ControlFileData` and catversion |
 | initdb | `libs/postgres_initdb/src/lib.rs` and every other `initdb` call that creates data the pageserver serves | `--no-data-checksums` for v19. Check `compute_tools/src/compute.rs`, `libs/postgres_ffi/wal_craft`, and the test fixtures (`neon_fixtures.py`, `test_wal_acceptor.py`) too |
 | C extensions | `pgxn/neon_rmgr/*.c`, `pgxn/neon_walredo` | v19 redo (VM clear first, `pd_prune_xid`, COPY FREEZE VM set) and decode (§5.1); `ReplOriginId`; `sequence_xlog.h` |
@@ -204,7 +206,7 @@ Each item lands in `../neon` on a `<topic>/v19` branch after N2/N3 add the v19 b
   - multixact create (u64 `moff`), truncate (16 B, `oldestOffset` at the start of a segment), offset entry across a page boundary, `ZERO_*_PAGE` with a page number above `u32::MAX`.
   - commit with dropped stats (16-byte items) followed by twophase xid and origin.
   - the core and AM records in §3.3–§3.4.
-- **Apply tests** (`apply_neon.rs`): `ClearVisibilityMapFlags` for two heap blocks on one VM page; LSN set only when a bit changed, and kept when neither mask cleared a bit; `MultixactOffsetCreateV2` with one and with two entries.
+- **Apply tests** (`apply_neon.rs`): `ClearVisibilityMapFlagsV2` for two heap blocks on one VM page; LSN set only when a bit changed, and kept when neither mask cleared a bit; `MultixactOffsetCreateV2` with one and with two entries.
 - **Multixact ingest test** (pageserver, through real ingest, layer writes and page reconstruction, because the overwrite happens in the layer index, which an `apply_neon.rs` test bypasses): start from an offsets page where the entries for `mid` and `next_mid` are both zero, ingest a create whose two entries are on that page, and check both entries; then the cross-page case and `mid = u32::MAX` wrapping to 1.
 - **SLRU name test**: a data directory with a 5-digit `pg_multixact/offsets` segment survives import and basebackup with the same name and content.
 - **Regression** (`test_runner/regress` on v19): a check of `pg_control` in compute's basebackup (§5.3); a COPY FREEZE test that restarts compute and checks the VM through the pageserver; `test_vm_bits.py`, `test_multixact.py`, `test_logical_replication.py`, `test_subxacts.py`, `test_twophase.py`; plus a new test that runs `DROP TABLE` with stats, then restarts compute and reads from the pageserver.

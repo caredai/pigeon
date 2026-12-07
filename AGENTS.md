@@ -95,13 +95,21 @@ docker exec -u nonroot pigeon-pg19-dev bash -lc '
   mkdir -p /build/pg19 && cd /build/pg19 &&
   /work/neon-postgres/configure --prefix=/build/pg_install/v19 \
     CFLAGS="-fsigned-char -O2 -g3" \
-    --enable-debug --enable-depend --with-openssl --with-libseccomp --with-icu \
+    --enable-debug --enable-depend --enable-tap-tests --with-openssl --with-libseccomp --with-icu \
     ICU_CFLAGS="-I/usr/local/icu/include -DU_STATIC_IMPLEMENTATION" \
     ICU_LIBS="-L/usr/local/icu/lib -L/usr/local/icu/lib64 -licui18n -licuuc -licudata -lstdc++ -Wl,-Bdynamic -lm" &&
   make -j"$(nproc)" -s COPT=-Werror world-bin && make -s install-world-bin && make -s check'
 ```
 
 Always pass `--enable-depend`. Neon's release flags leave it out. Without it, an incremental build after a header change links objects compiled against different struct layouts, and the regression suite then crashes in ways that look like real bugs.
+
+The TAP tests (`--enable-tap-tests`, run by `make check-world`) need the Perl module `IPC::Run`, which the `build-tools` image lacks. Install it once per container:
+
+```bash
+docker exec pigeon-pg19-dev bash -lc 'apt-get update -qq && apt-get install -y -qq libipc-run-perl'
+```
+
+The full suite runs with `make -k -j8 -Otarget check-world` in `/build/pg19`.
 
 `neon` with v17 only, until task N2 adds v19. It needs the v17 submodule set up as described above:
 

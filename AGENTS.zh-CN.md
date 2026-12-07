@@ -97,13 +97,21 @@ docker exec -u nonroot pigeon-pg19-dev bash -lc '
   mkdir -p /build/pg19 && cd /build/pg19 &&
   /work/neon-postgres/configure --prefix=/build/pg_install/v19 \
     CFLAGS="-fsigned-char -O2 -g3" \
-    --enable-debug --enable-depend --with-openssl --with-libseccomp --with-icu \
+    --enable-debug --enable-depend --enable-tap-tests --with-openssl --with-libseccomp --with-icu \
     ICU_CFLAGS="-I/usr/local/icu/include -DU_STATIC_IMPLEMENTATION" \
     ICU_LIBS="-L/usr/local/icu/lib -L/usr/local/icu/lib64 -licui18n -licuuc -licudata -lstdc++ -Wl,-Bdynamic -lm" &&
   make -j"$(nproc)" -s COPT=-Werror world-bin && make -s install-world-bin && make -s check'
 ```
 
 必须加 `--enable-depend`。Neon 的 release 参数里没有它；不加的话，改了头文件之后增量构建会把按不同结构体布局编译的目标文件链接在一起，回归测试随之崩溃，看起来却像真正的 bug。
+
+TAP 测试（`--enable-tap-tests`，由 `make check-world` 运行）需要 Perl 模块 `IPC::Run`，`build-tools` 镜像里没有。每个容器装一次：
+
+```bash
+docker exec pigeon-pg19-dev bash -lc 'apt-get update -qq && apt-get install -y -qq libipc-run-perl'
+```
+
+完整测试在 `/build/pg19` 中用 `make -k -j8 -Otarget check-world` 运行。
 
 在任务 N2 加入 v19 之前，`neon` 只构建 v17。需要先按上文初始化 v17 子模块：
 

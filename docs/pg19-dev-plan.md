@@ -29,7 +29,7 @@ Extensions that **need no fork** are pinned by version in `neon/compute/compute-
 
 ## 2. Working Principles
 
-- **v17 remains the development baseline until M3.** Pigeon Phase 0–1b develops against v17, so `neon` must keep building and passing tests on v17 throughout the port. v17 is dropped only at M4.
+- **v17 stays as the verification baseline, also after M4.** Pigeon Phase 0–1b develops against v17, so `neon` must keep building and passing tests on v17 throughout the port. After M4, v17 stays in `neon` (build, CI, `test_runner`) as an internal reference: when v19 misbehaves, the same scenario runs on v17 to tell a v19 regression from inherited Neon behavior. v17 is never offered to users (decided on 2026-12-07).
 - **Trim before adding.** Remove v14–v16 from `neon` *first* (task N1). This avoids fetching three PG trees we will never ship, and it shrinks every later diff, CI matrix, and test run.
 - **Correctness before performance.** Bring up v19 with `io_method=sync` and a synchronous smgr read path. AIO and prefetch come in a separate stage (N9), behind the WAL page-comparison safety net (Q2).
 - **Keep provenance.** Forward-port Neon's commits with `git cherry-pick -x`, keeping the original author. Our own changes carry the `[pigeon]` prefix and get a ledger entry (postgres-fork §3.3).
@@ -64,7 +64,7 @@ Task IDs: **P** = `neon-postgres`, **N** = `neon` core, **X** = compute image an
 | N7 | **`compute_tools` and spec.** Parse `"19"` in `extension_server.rs`. Have `compute_ctl` emit PG 19 GUCs (`io_method`, `pg_plan_advice` preload, etc.). Set PG 19 `max_connections` / `shared_buffers` per Neon's formulas | N2 | 0.5–1 | `compute_ctl` brings up a v19 compute from a Pigeon ComputeSpec |
 | N8 | **`test_runner` v19.** Add `PgVersion.V19`, make `DEFAULT_PG_VERSION` configurable, triage the ~31 skip markers, and add v19 compatibility snapshots | N1, N6 | 1–2 | Core suites (`regress`, `test_branching`, `test_pitr`, `test_replica`, `test_logical_replication`) pass on v19 → **M2** |
 | N9 | **AIO and prefetch.** Implement `smgr_startreadv` on top of the communicator/prefetch path and validate `io_method=worker`. Re-tune LFC and prefetch | N8, Q2 | 3–5 | Q4 benchmarks no worse than v17, with zero diffs in the Q2 comparison |
-| N10 | **v19 only.** Remove v17 the same way N1 removed v14–v16. Set v19 as the only default | M3 | 0.5–1 | **M4** |
+| N10 | **v19 as the default.** Make v19 the default in `neon` (`DEFAULT_PG_VERSION`, compute image, `compute_ctl`). Keep v17 building and tested in CI as the verification baseline; do not remove it | M3 | 0.5 | **M4** |
 
 ### 3.3 X — Compute Image & Extensions
 
@@ -120,7 +120,7 @@ Week n starts on 2026-12-14 + 7(n−1). The plan does not account for holidays.
 | W3–W6 | P3, P4, P5 | N2, N3, Q2 (on v17) | N5, X4 | **M1 — core branch builds** (2027-01-22) |
 | W7–W12 | N6 (sync smgr), P6 (19.1 ≈ 2027-02-11) | N4, N7, N8 | X1, X2, X3 | **M2 — `neon` v17 + v19, core tests green** (2027-03-05) |
 | W13–W16 | N9 (AIO/prefetch) | Q3, Q4 | X5, X6, X7, A2 | **M3 — image & performance** (2027-04-02) |
-| W17–W18 | Hardening | N10, I3 | I2 | **M4 — v19 only** (2027-04-16) |
+| W17–W18 | Hardening | N10, I3 | I2 | **M4 — v19 for users** (2027-04-16) |
 
 Notes on the schedule:
 
@@ -137,7 +137,7 @@ Notes on the schedule:
 | M1 | `REL_19_0_neon` tagged. `make world -Werror` and `check-world` pass (with documented expected diffs). `PATCHES.md` is complete. `neon` runs v17-only in CI |
 | M2 | `neon` builds v17 and v19. Core `test_runner` suites are green on v19 with `io_method=sync`. Q2 shows zero diffs on v19. The N4 WAL review is signed off. 19.1 is merged |
 | M3 | The v19 compute image ships the Tier-1 and Phase 3 extensions. The remote extension bundles are published. NeonVM autoscaling works on v19. Q3 is green and Q4 meets its threshold |
-| M4 | v17 is removed. Pigeon accepts only `pg_version = 19`. The Phase 1b end-to-end suite passes on v19. The roadmap workstream exit criteria are met |
+| M4 | v19 is the default. Pigeon accepts only `pg_version = 19`; v17 stays in `neon` and its CI as an internal verification baseline. The Phase 1b end-to-end suite passes on v19. The roadmap workstream exit criteria are met |
 
 ## 6. Risks & Contingencies
 

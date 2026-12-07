@@ -29,7 +29,7 @@
 
 ## 2. 工作原则
 
-- **M3 之前 v17 一直是开发基线。** Pigeon Phase 0–1b 基于 v17 开发，所以移植期间 `neon` 必须始终能在 v17 上构建并通过测试。v17 到 M4 才移除。
+- **v17 作为验证基线长期保留，M4 之后也不删除。** Pigeon Phase 0–1b 基于 v17 开发，所以移植期间 `neon` 必须始终能在 v17 上构建并通过测试。M4 之后 v17 仍保留在 `neon` 中（构建、CI、`test_runner`），作为内部参照：v19 出现问题时，在 v17 上运行同一场景，区分 v19 的回归与继承自 Neon 的行为。v17 不对外提供（2026-12-07 决定）。
 - **先删再加。** **先**把 v14–v16 从 `neon` 里删掉（任务 N1）。这样就不必抓取三棵永远不会发布的 PG 源码树，之后的每份 diff、每个 CI 矩阵和每次测试也都会变小。
 - **先正确，后性能。** v19 先用 `io_method=sync` 和同步的 smgr 读路径跑通。AIO 和预取放到单独阶段（N9），并且要在 WAL 逐页比对（Q2）这道安全网就位之后做。
 - **保留来源。** 前移 Neon 的提交时用 `git cherry-pick -x`，保留原作者。我们自己的修改加 `[pigeon]` 前缀，并登记到台账（postgres-fork §3.3）。
@@ -64,7 +64,7 @@
 | N7 | **`compute_tools` 与 spec**：`extension_server.rs` 能解析 `"19"`；`compute_ctl` 输出 PG 19 的 GUC（`io_method`、预加载 `pg_plan_advice` 等）；PG 19 的 `max_connections` / `shared_buffers` 按 Neon 公式设置 | N2 | 0.5–1 | `compute_ctl` 能根据 Pigeon 的 ComputeSpec 拉起 v19 Compute |
 | N8 | **`test_runner` 支持 v19**：添加 `PgVersion.V19`，让 `DEFAULT_PG_VERSION` 可配置，逐一处理约 31 处 skip 标记，并补充 v19 兼容性快照 | N1、N6 | 1–2 | 核心测试套件（`regress`、`test_branching`、`test_pitr`、`test_replica`、`test_logical_replication`）在 v19 上通过 → **M2** |
 | N9 | **AIO 与预取**：在 communicator/预取路径上实现 `smgr_startreadv`，验证 `io_method=worker`，并重新调优 LFC 和预取 | N8、Q2 | 3–5 | Q4 基准不低于 v17，Q2 比对差异为零 |
-| N10 | **只保留 v19**：用 N1 的方式删掉 v17，把 v19 设为唯一默认版本 | M3 | 0.5–1 | **M4** |
+| N10 | **v19 设为默认版本**：在 `neon` 中把 v19 设为默认（`DEFAULT_PG_VERSION`、Compute 镜像、`compute_ctl`）。v17 作为验证基线继续构建并在 CI 中测试，不删除 | M3 | 0.5 | **M4** |
 
 ### 3.3 X — Compute 镜像与扩展
 
@@ -120,7 +120,7 @@
 | W3–W6 | P3、P4、P5 | N2、N3、Q2（在 v17 上） | N5、X4 | **M1 — 内核分支可构建**（2027-01-22） |
 | W7–W12 | N6（同步 smgr）、P6（19.1 ≈ 2027-02-11） | N4、N7、N8 | X1、X2、X3 | **M2 — `neon` 同时支持 v17 和 v19，核心测试全绿**（2027-03-05） |
 | W13–W16 | N9（AIO/预取） | Q3、Q4 | X5、X6、X7、A2 | **M3 — 镜像与性能**（2027-04-02） |
-| W17–W18 | 加固 | N10、I3 | I2 | **M4 — 只保留 v19**（2027-04-16） |
+| W17–W18 | 加固 | N10、I3 | I2 | **M4 — 对外只提供 v19**（2027-04-16） |
 
 排期说明：
 
@@ -137,7 +137,7 @@
 | M1 | 已打 tag `REL_19_0_neon`；`make world -Werror` 和 `check-world` 通过（预期差异有文档记录）；`PATCHES.md` 完整；`neon` 的 CI 只跑 v17 |
 | M2 | `neon` 能构建 v17 和 v19；在 `io_method=sync` 下，核心 `test_runner` 套件在 v19 上全绿；Q2 在 v19 上零差异；N4 的 WAL 审查已签字；19.1 已合并 |
 | M3 | v19 Compute 镜像包含一级扩展和 Phase 3 所需扩展；远程扩展包已发布；NeonVM 自动扩缩容在 v19 上工作；Q3 全绿，Q4 达标 |
-| M4 | 已删除 v17；Pigeon 只接受 `pg_version = 19`；Phase 1b 端到端套件在 v19 上通过；满足路线图工作流的退出条件 |
+| M4 | v19 为默认版本；Pigeon 只接受 `pg_version = 19`；v17 作为内部验证基线保留在 `neon` 及其 CI 中；Phase 1b 端到端套件在 v19 上通过；满足路线图工作流的退出条件 |
 
 ## 6. 风险与应对
 

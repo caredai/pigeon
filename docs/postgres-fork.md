@@ -12,7 +12,7 @@ Sources: `neon/docs/core_changes.md` (Neon's own list of core changes), the actu
 
 ## 1. Decision & Scope
 
-- **Only PostgreSQL 19 is supported.** `caredai/neon-postgres` gets a new, maintained `REL_19_STABLE_neon` branch; `caredai/neon` keeps a single `vendor/postgres-v19` submodule and drops v14–v17.
+- **Only PostgreSQL 19 is offered to users.** `caredai/neon-postgres` gets a new, maintained `REL_19_STABLE_neon` branch. `caredai/neon` carries the `vendor/postgres-v19` submodule and drops v14–v16. It keeps `vendor/postgres-v17` as an internal verification baseline, never offered to users (decided on 2026-12-07).
 - **The project `pg_version` field stays** and currently accepts only `19`. This leaves room for PG 20: Pigeon will then have to run two majors side by side (Neon has no in-place major upgrades; upgrading means a new project plus data migration). So neon's per-version dispatch machinery (macros, enums, build matrices) **keeps its skeleton with only v19 enabled**, rather than being rewritten to hardcode 19.
 - **We maintain both forks ourselves.** Verified: the public `neondatabase/neon` is frozen at `fa504217c` (the same commit as our fork) and never integrated PG 18; `neondatabase/postgres` stops at `REL_18_STABLE_neon` from 2026-04 (PG 18.2) with no PG 19 branch. Neon's cloud shipped PG 19.0 on 2026-11-19, but that code is not public. All PG 18/19 adaptation on the `neon` side is therefore ours; we cannot expect to merge it from upstream.
 - **The `neon` fork is no longer a "thin fork".** It will carry the PG 19 port, a large change (see §4). The architecture's thin-fork policy changes accordingly to "PG version adaptation plus necessary defect fixes".
@@ -213,10 +213,10 @@ About 134 files explicitly reference v14–v17. By category:
 | B. Rust FFI & decoding | v19 bindings and `pg_constants_v19.rs`; review every PG 18 and 19 WAL record format change (heap, xact, dbase, checkpoint, SLRU, neon rmgr) and update `walrecord.rs` / `decoder.rs` / `walingest.rs`; widen `PgVersionId` | High | 3–6 |
 | C. C extensions | Adapt `pagestore_smgr.c` to the PG 18+ smgr interface (including AIO `smgr_startreadv`) and its interplay with prefetch / communicator; walproposer, `neon_walredo` `inmem_smgr`, `neon_rmgr` decoding, compat header fixes | **Highest** | 4–8 |
 | D. Compute image | A v19 branch in `compute-node.Dockerfile`, extension version selection and patch ports; extensions missing on PG 19 wait for upstream or get ported by us | Medium | 2–4 |
-| E. Drop v14–v17 | Re-point `v14::` / `v16::` / `v17::` references to v19, replace test fixtures, trim CI matrices | Low | 1–2 |
+| E. Drop v14–v16 | Re-point `v14::` / `v16::` references to v17, replace test fixtures, trim CI matrices (done in pg19-dev-plan N1). v17 stays as the verification baseline | Low | 1–2 |
 | F. Testing & hardening | Full `test_runner`, WAL replay consistency, branching / PITR / replicas / logical replication, performance benchmarks | Medium | 4–6 |
 
-Total: roughly **17–31 engineer-weeks**. With 2–3 engineers in parallel, about **3–5 months** to reach "functionally correct, ready for internal testing"; performance (AIO prefetch) and extension coverage need ongoing work. Dropping v14–v17 creates no data compatibility issue: we have no existing tenants, so old version numbers never appear in pageserver / safekeeper persisted state.
+Total: roughly **17–31 engineer-weeks**. With 2–3 engineers in parallel, about **3–5 months** to reach "functionally correct, ready for internal testing"; performance (AIO prefetch) and extension coverage need ongoing work. Dropping v14–v16 creates no data compatibility issue: we have no existing tenants, so old version numbers never appear in pageserver / safekeeper persisted state.
 
 ### 4.4 Key Risks
 
@@ -232,11 +232,11 @@ Total: roughly **17–31 engineer-weeks**. With 2–3 engineers in parallel, abo
 
 Recommended milestones, **without blocking Pigeon control-plane development on the port**:
 
-1. **Use v17 as the development baseline.** Pigeon Phase 1a/1b first wires the full path on the existing v17 (development and CI only, never offered to users), in parallel with the PG 19 port.
+1. **Use v17 as the development baseline.** Pigeon Phase 1a/1b first wires the full path on the existing v17 (development and CI only, never offered to users), in parallel with the PG 19 port. v17 stays afterwards as the verification baseline.
 2. **M1 — core branch builds**: fetch upstream `REL_19_STABLE` and finish work package A; `neon-postgres` passes native regression on PG 19 (except Neon's expected differences).
 3. **M2 — `neon` with v17 + v19 side by side**: finish work packages B and C (synchronous I/O); core `test_runner` cases pass on v19, and the page-by-page WAL comparison test passes.
 4. **M3 — image & performance**: finish work package D and AIO / prefetch performance, with benchmarks no worse than v17.
-5. **M4 — v19 only**: finish work package E; before GA, Pigeon switches to accepting only `pg_version = 19`.
+5. **M4 — v19 for users**: finish work package E and make v19 the default, keeping v17 as the internal verification baseline; before GA, Pigeon switches to accepting only `pg_version = 19`.
 
 The task-level breakdown, schedule, and owners are in the [PG 19 development plan](pg19-dev-plan.md).
 

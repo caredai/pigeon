@@ -12,7 +12,7 @@
 
 ## 1. 决策与范围
 
-- **只支持 PostgreSQL 19 一个大版本。** `caredai/neon-postgres` 新建并维护 `REL_19_STABLE_neon` 分支；`caredai/neon` 的 `vendor/` 下只保留 `postgres-v19` 一个 submodule，删除 v14–v17。
+- **对外只提供 PostgreSQL 19 一个大版本。** `caredai/neon-postgres` 新建并维护 `REL_19_STABLE_neon` 分支。`caredai/neon` 的 `vendor/` 下有 `postgres-v19` submodule，删除 v14–v16；`postgres-v17` 作为内部验证基线保留，不对外提供（2026-12-07 决定）。
 - **项目的 `pg_version` 字段仍然保留**，当前只接受 `19`。这为将来引入 PG 20 留出余地：届时 Pigeon 需要同时运行两个大版本（Neon 不支持原地大版本升级，升级 = 新建项目 + 迁移数据），所以 neon 内部按版本分派的机制（宏、枚举、构建矩阵）**保留骨架、只启用 v19**，而不是把代码改写成“写死 19”。
 - **两个 fork 都由我们自主维护。** 已核实：公开的 `neondatabase/neon` 停在 `fa504217c`（与我们的 fork 相同），从未集成 PG 18；`neondatabase/postgres` 的 `REL_18_STABLE_neon` 停在 2026-04（PG 18.2），没有 PG 19 分支。Neon 云上已于 2026-11-19 上线 PG 19.0，但相应代码没有公开。因此 PG 18/19 在 `neon` 一侧的适配全部需要我们自己完成，不能指望上游合并。
 - **`neon` fork 不再是“极薄 fork”。** 它将承载 PG 19 适配这一大块改动（见 §4），架构文档中的 Thin-Fork 原则相应调整为“PG 版本适配 + 必要缺陷修复”。
@@ -213,10 +213,10 @@ PostgreSQL 至少每季度发布一次小版本（2 月 / 5 月 / 8 月 / 11 月
 | B. Rust FFI 与解码 | 新增 v19 绑定与 `pg_constants_v19.rs`；逐条核对 PG 18、19 的 WAL 记录格式变化（heap、xact、dbase、checkpoint、SLRU、neon rmgr）并更新 `walrecord.rs` / `decoder.rs` / `walingest.rs`；放宽 `PgVersionId` | 高 | 3–6 |
 | C. C 扩展 | `pagestore_smgr.c` 适配 PG 18+ 的 smgr 接口（含 AIO 的 `smgr_startreadv`）及预取 / communicator 协作；walproposer、`neon_walredo` 的 `inmem_smgr`、`neon_rmgr` 解码、兼容头修复 | **最高** | 4–8 |
 | D. Compute 镜像 | `compute-node.Dockerfile` 新增 v19 分支、各扩展版本选择与补丁移植；PG 19 上缺失的扩展需等待上游或自行移植 | 中 | 2–4 |
-| E. 删除 v14–v17 | 把 `v14::` / `v16::` / `v17::` 引用改指 v19、替换测试夹具、精简 CI 矩阵 | 低 | 1–2 |
+| E. 删除 v14–v16 | 把 `v14::` / `v16::` 引用改指 v17、替换测试夹具、精简 CI 矩阵（已在 pg19-dev-plan N1 完成）。v17 作为验证基线保留 | 低 | 1–2 |
 | F. 测试与稳定 | `test_runner` 全量、WAL 回放一致性、分支 / PITR / 副本 / 逻辑复制、性能基准 | 中 | 4–6 |
 
-合计约 **17–31 人周**。按 2–3 名工程师并行，约 **3–5 个月**可以达到“功能正确、可内测”的状态，性能（AIO 预取）与扩展覆盖还需持续投入。删除 v14–v17 不会带来数据兼容问题：我们没有存量租户，pageserver / safekeeper 持久化状态中的旧版本号不会出现。
+合计约 **17–31 人周**。按 2–3 名工程师并行，约 **3–5 个月**可以达到“功能正确、可内测”的状态，性能（AIO 预取）与扩展覆盖还需持续投入。删除 v14–v16 不会带来数据兼容问题：我们没有存量租户，pageserver / safekeeper 持久化状态中的旧版本号不会出现。
 
 ### 4.4 主要风险
 
@@ -232,11 +232,11 @@ PostgreSQL 至少每季度发布一次小版本（2 月 / 5 月 / 8 月 / 11 月
 
 建议按以下里程碑推进，并且**不让 Pigeon 控制面开发阻塞在移植上**：
 
-1. **开发期基线用 v17。** Pigeon Phase 1a/1b 先在现有 v17 上打通全链路（v17 仅作开发与 CI 基线，不对外提供），与 PG 19 移植并行。
+1. **开发期基线用 v17。** Pigeon Phase 1a/1b 先在现有 v17 上打通全链路（v17 仅作开发与 CI 基线，不对外提供），与 PG 19 移植并行。之后 v17 继续作为验证基线保留。
 2. **M1 — 内核分支可编译**：获取上游 `REL_19_STABLE`，完成工作包 A；`neon-postgres` 在 PG 19 上通过原生回归测试（Neon 预期差异除外）。
 3. **M2 — `neon` 双版本并存（v17 + v19）**：完成工作包 B、C（同步 I/O），`test_runner` 核心用例在 v19 上通过，WAL 逐页比对测试通过。
 4. **M3 — 镜像与性能**：完成工作包 D 与 AIO / 预取性能，基准不低于 v17。
-5. **M4 — 只保留 v19**：完成工作包 E，Pigeon 在 GA 前切换为只接受 `pg_version = 19`。
+5. **M4 — 对外只提供 v19**：完成工作包 E，把 v19 设为默认版本，v17 作为内部验证基线保留；Pigeon 在 GA 前切换为只接受 `pg_version = 19`。
 
 任务级拆解、排期和负责人见 [PG 19 开发计划](pg19-dev-plan.zh-CN.md)。
 

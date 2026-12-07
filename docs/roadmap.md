@@ -111,6 +111,6 @@ Runs in parallel with Phases 0–2; the full assessment is in the [PostgreSQL fo
 - **M1 — Core branch builds**: fetch upstream `REL_19_STABLE`, forward-port the ~100 commits of `REL_18_STABLE_neon` into `REL_19_STABLE_neon`, and pass native PG regression.
 - **M2 — `neon` supports v19 (alongside v17)**: review PG 18 and 19 WAL format changes in `postgres_ffi` / `wal_decoder` / pageserver `walingest`; adapt `pgxn/neon` to the PG 18+ smgr (starting with `io_method=sync`); fix the exact-version checks in `neon_rmgr` and the compat-header clash; core `test_runner` cases and the page-by-page WAL comparison test pass.
 - **M3 — Image & performance**: PG 19 compute image and extension set; AIO / prefetch performance no worse than v17.
-- **M4 — v19 only**: drop v14–v17 and their CI matrices; before GA, Pigeon switches to accepting only `pg_version = 19`.
+- **M4 — v19 for users**: v19 becomes the default. v14–v16 are already dropped (N1); v17 stays in `neon` and its CI as an internal verification baseline and is never offered to users (decided on 2026-12-07). Before GA, Pigeon switches to accepting only `pg_version = 19`.
 
 **Exit criteria**: all Pigeon Phase 1b end-to-end tests pass on v19; zero differences in the page-by-page WAL comparison; one upstream minor merge rehearsed through the workflow (fork doc §3.4) within 7 days.

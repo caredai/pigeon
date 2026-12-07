@@ -111,6 +111,6 @@
 - **M1 — 内核分支可编译**：获取上游 `REL_19_STABLE`，把 `REL_18_STABLE_neon` 的约 100 个提交前移为 `REL_19_STABLE_neon`，通过 PG 原生回归测试。
 - **M2 — `neon` 支持 v19（与 v17 并存）**：`postgres_ffi` / `wal_decoder` / pageserver `walingest` 核对 PG 18、19 的 WAL 格式变化；`pgxn/neon` 适配 PG 18+ smgr（先 `io_method=sync`）；修复 `neon_rmgr` 精确版本匹配与兼容头冲突；`test_runner` 核心用例与 WAL 逐页比对测试通过。
 - **M3 — 镜像与性能**：PG 19 compute 镜像与扩展集；AIO / 预取性能不低于 v17。
-- **M4 — 只保留 v19**：删除 v14–v17 与相关 CI 矩阵；Pigeon 在 GA 前切换为只接受 `pg_version = 19`。
+- **M4 — 对外只提供 v19**：v19 成为默认版本。v14–v16 已删除（N1）；v17 作为内部验证基线保留在 `neon` 及其 CI 中，不对外提供（2026-12-07 决定）。Pigeon 在 GA 前切换为只接受 `pg_version = 19`。
 
 **退出标准**：Pigeon Phase 1b 的端到端测试在 v19 上全部通过；WAL 逐页比对零差异；一次上游小版本合并按工作流（内核分支文档 §3.4）在 7 天内完成演练。

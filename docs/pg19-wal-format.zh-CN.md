@@ -9,7 +9,7 @@
 - **N4 评审记录**（[pg19-dev-plan](pg19-dev-plan.zh-CN.md) §3.2）：列出 PostgreSQL 17 到 19 之间 WAL 记录、控制文件、磁盘数据目录布局的全部变化，`neon` 代码（decoder、pageserver、basebackup、`pgxn/` C 代码）都必须跟进。
 - **台账 C 组**（WAL 格式）的设计，对象是 `../neon-postgres`：每个 Neon WAL 格式补丁如何落到 PG 19 上，以及 pageserver 如何处理新增的可见性映射（VM）块引用。
 
-状态：草案，待 N4 双人签核。本文内容尚未实现。
+状态：草案，待 N4 双人签核。C 组在 `../neon-postgres` 一侧的改动（§5）已于 2026-12-07 先行前移，若评审改动决策可能需要返工；`../neon` 一侧（§6）尚未实现。
 
 ## 1. 范围与来源
 

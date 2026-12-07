@@ -18,7 +18,7 @@ State as of 2026-12-07. All repos are expected as sibling checkouts in the paren
 | Repo | Origin / upstream | Role | Current state | Working branch |
 | :--- | :--- | :--- | :--- | :--- |
 | `neon-postgres` | `caredai/neon-postgres` ← `neondatabase/postgres` + postgresql.org | Neon-patched PostgreSQL core | `main` at `0061a6b2d20`. The newest pushed branch is `REL_18_STABLE_neon` (18.2). Remotes `upstream-pg` and `neon-upstream` are added, and upstream `REL_19_STABLE` plus the `REL_19_*` tags are fetched. `REL_19_STABLE_neon` exists locally, based on `REL_19_0` (`5c839a2a08b`), with ledger groups A and B merged as of 2026-12-07. It is not pushed yet | `REL_19_STABLE_neon` |
-| `neon` | `caredai/neon` ← `neondatabase/neon` (frozen at `fa504217c`) | pageserver, safekeeper, proxy, `compute_ctl`, `pgxn/*`, compute image | Supports only v14–v17. `vendor/` is not checked out | `main` (topic branches `<topic>/v19`) |
+| `neon` | `caredai/neon` ← `neondatabase/neon` (frozen at `fa504217c`) | pageserver, safekeeper, proxy, `compute_ctl`, `pgxn/*`, compute image | `main` supports v14–v17. Branch `trim/v17-only` (N1, 2026-12-07, not pushed) supports only v17. Only the v17 submodule is initialized, from the sibling `../neon-postgres` | `main` (topic branches `<topic>/v19`) |
 | `neon-autoscaling` | `caredai/neon-autoscaling` ← `neondatabase/autoscaling` | NeonVM, autoscaler-agent, scheduler plugin | `main` at `a4bce09e` (2025-09-23); upstream has newer commits (2025-12-16) | `main` |
 | `pg_graphql` | `caredai/pg_graphql` ← `supabase/pg_graphql` | GraphQL extension | `master` = upstream v1.6.3 (PG ≤ 18). PG 19 support is in upstream PR #667, not yet merged | `pg19` |
 | `pg_jsonschema` | `caredai/pg_jsonschema` ← `supabase/pg_jsonschema` | JSON Schema extension | `master` = upstream (PG ≤ 18). PG 19 support is in upstream PR #111, not yet merged | `pg19` |
@@ -166,6 +166,13 @@ Risks specific to execution (the technical risks are in postgres-fork §4.4):
        - Neon's `t_cid` records (`554334aa3e7`, `RM_NEON_ID`) must be redesigned to mirror that layout.
        - The pageserver's `libs/wal_decoder`, which today synthesizes VM updates from the `*_ALL_VISIBLE_CLEARED` flags, must take the block reference for v19 and must not apply the change twice.
        - Design C and N4 together before porting.
-2. **N1**: start trimming `neon` to v17-only on the `trim/v17-only` branch. This needs the v17 submodule only, i.e. `REL_17_STABLE_neon` from `caredai/neon-postgres`.
+2. **N1** done on 2026-12-07 on the `trim/v17-only` branch of `neon` (7 commits on `fa504217c`, head `7c57ffd25`; not merged or pushed). Verified in the local build container (AGENTS.md):
+   - The Rust workspace, build, images, CI matrices, and `test_runner` support PG 17 only.
+   - `make` builds. `cargo nextest` passes 863/863, excluding `test_real_gcs`, which needs a real GCS bucket.
+   - The `test_runner/regress` failures on v17 were triaged one by one. All failures not caused by the workstation pass on rerun. The one left is environmental and was not rerun: when the disk holding the pageserver is more than 80% full, the pageserver's disk-usage eviction logs a warning, which the tests treat as an error.
+   - Fixtures regenerated on PG 17: the walredo short records and page, the walingest pgbench WAL segment with its `initdb.tar.zst`, and the serialized `pg_version` in metadata and `index_part.json` test data.
+   - Two tests changed beyond the version bump. `test_historic_storage_formats` is skipped: its datasets are in Neon's S3 bucket, which returns 403, and Pigeon has no pre-fork data to stay compatible with. `test_stderr` used to rely on PG 16 crashing on PG 14 records; it now corrupts `xl_rmid` to force the failure.
+   - Kept on purpose: the `#if PG_MAJORVERSION_NUM` guards in the `pgxn/` C code, which mark where the v19 port must look, and the benchmark workflows that target Neon's cloud (still v16; Q1 disables them).
+   - Regression runs need the release binaries built with `--features testing`. CI also enables `rest_broker`, which does not build from the public repo (it needs the closed-source `subzero_core`).
 3. **X4**: create `pg19` branches in `pg_graphql` and `pg_jsonschema` and apply PRs #667 and #111.
 4. **Q1**: disable the `neon` workflows that need self-hosted runners or Neon secrets before the first push, so nothing queues forever. ~~Set up the local regression container~~ done on 2026-12-07: Neon's `build-tools` image, build output in a Docker volume, and commands in AGENTS.md. Revisit the self-hosted server at M3.

@@ -18,7 +18,7 @@
 | 仓库 | Origin / 上游 | 角色 | 当前状态 | 工作分支 |
 | :--- | :--- | :--- | :--- | :--- |
 | `neon-postgres` | `caredai/neon-postgres` ← `neondatabase/postgres` + postgresql.org | 带 Neon 补丁的 PostgreSQL 内核 | `main` 在 `0061a6b2d20`；已推送的最新分支是 `REL_18_STABLE_neon`（18.2）。已添加 `upstream-pg` 和 `neon-upstream` 两个 remote，并抓取了上游 `REL_19_STABLE` 和 `REL_19_*` 系列 tag。`REL_19_STABLE_neon` 已在本地基于 `REL_19_0`（`5c839a2a08b`）建立，截至 2026-12-07 已合入台账 A、B 两组，尚未推送 | `REL_19_STABLE_neon` |
-| `neon` | `caredai/neon` ← `neondatabase/neon`（冻结在 `fa504217c`） | pageserver、safekeeper、proxy、`compute_ctl`、`pgxn/*`、Compute 镜像 | 只支持 v14–v17；`vendor/` 未检出 | `main`（专题分支命名为 `<topic>/v19`） |
+| `neon` | `caredai/neon` ← `neondatabase/neon`（冻结在 `fa504217c`） | pageserver、safekeeper、proxy、`compute_ctl`、`pgxn/*`、Compute 镜像 | `main` 支持 v14–v17；`trim/v17-only` 分支（N1，2026-12-07，未推送）只支持 v17。只初始化了 v17 子模块，来源是同级目录 `../neon-postgres` | `main`（专题分支命名为 `<topic>/v19`） |
 | `neon-autoscaling` | `caredai/neon-autoscaling` ← `neondatabase/autoscaling` | NeonVM、autoscaler-agent、调度器插件 | `main` 在 `a4bce09e`（2025-09-23）；上游有更新的提交（2025-12-16） | `main` |
 | `pg_graphql` | `caredai/pg_graphql` ← `supabase/pg_graphql` | GraphQL 扩展 | `master` 同上游 v1.6.3，最多支持 PG 18；PG 19 支持在上游 PR #667 中，尚未合并 | `pg19` |
 | `pg_jsonschema` | `caredai/pg_jsonschema` ← `supabase/pg_jsonschema` | JSON Schema 扩展 | `master` 同上游，最多支持 PG 18；PG 19 支持在上游 PR #111 中，尚未合并 | `pg19` |
@@ -166,6 +166,13 @@
        - Neon 携带 `t_cid` 的自定义记录（`554334aa3e7`，`RM_NEON_ID`）要按这一布局重新设计。
        - pageserver 的 `libs/wal_decoder` 目前根据 `*_ALL_VISIBLE_CLEARED` 标志合成 VM 更新；对 v19 要改为读取块引用，并且不能重复应用。
        - C 组和 N4 要一起设计，然后再前移。
-2. **N1**：在 `trim/v17-only` 分支上开始把 `neon` 裁剪到只剩 v17。只需要 v17 子模块，也就是 `caredai/neon-postgres` 的 `REL_17_STABLE_neon`。
+2. **N1** 已于 2026-12-07 在 `neon` 的 `trim/v17-only` 分支上完成（基于 `fa504217c` 的 7 个提交，head 为 `7c57ffd25`；尚未合并或推送）。已在本地构建容器中验证（见 AGENTS.md）：
+   - Rust 工作区、构建、镜像、CI 矩阵和 `test_runner` 都只支持 PG 17。
+   - `make` 构建通过。`cargo nextest` 863/863 通过，排除了需要真实 GCS bucket 的 `test_real_gcs`。
+   - v17 上 `test_runner/regress` 的失败已逐个排查，所有非工作站原因的失败重跑后都通过。剩下一类属于环境问题，未重跑：pageserver 所在磁盘使用率超过 80% 时，磁盘用量驱逐会记一条 warning，而测试把它当作错误。
+   - 在 PG 17 上重新生成的测试数据：walredo 的短记录和页面、walingest 的 pgbench WAL 段及其 `initdb.tar.zst`，以及 metadata 和 `index_part.json` 测试数据中序列化的 `pg_version`。
+   - 除版本号外改动了两个测试。`test_historic_storage_formats` 改为跳过：它的数据集放在 Neon 的 S3 bucket 中，现在返回 403，而 Pigeon 没有 fork 之前的数据需要兼容。`test_stderr` 原本依赖 PG 16 处理 PG 14 记录时崩溃，现在改为篡改 `xl_rmid` 来制造失败。
+   - 有意保留：`pgxn/` C 代码中的 `#if PG_MAJORVERSION_NUM` 条件编译，它们标出了 v19 移植要看的位置；以及面向 Neon 云的 benchmark workflow（仍为 v16，由 Q1 禁用）。
+   - 跑回归测试需要用 `--features testing` 构建 release 二进制。CI 还启用了 `rest_broker`，它在公开仓库中无法构建（依赖闭源的 `subzero_core`）。
 3. **X4**：在 `pg_graphql` 和 `pg_jsonschema` 中建 `pg19` 分支，应用 PR #667 和 #111。
 4. **Q1**：在第一次推送前，禁用 `neon` 中需要自托管 runner 或 Neon secrets 的 workflow，避免任务一直排队。~~建好本地回归容器~~ 已于 2026-12-07 完成：使用 Neon 的 `build-tools` 镜像，构建产物放在 Docker volume 中，命令写在 AGENTS.md。M3 时再评估自建服务器。

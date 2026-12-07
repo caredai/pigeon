@@ -176,7 +176,11 @@
        - `3750bd51f7a` 在 heap redo 中加的 VM 保护没有带过来。PG 19 通过块引用读取 VM 页，`redo_read_buffer_filter` 已经会跳过它们；加上这些保护反而会让 wal-redo 无法为 PRUNE 和 COPY FREEZE 记录设置 VM 位。只保护 FSM 更新。init fork 的保护移到 `XLogFlushBufferForRedoIfInit()`，PG 19 的 hash 和 sequence redo 都用它。
        - 移动：`85c677f72e2` 的 `pg_waldump.c` 部分（`--ignore`、单文件模式、`-o`）随 `cf7506a0a89` 归入 G 组，因为 PG 19 为支持 tar 归档重写了 `pg_waldump`。`a6533834676` 是 `33aa70825be` 的 fixup，而不是 `85c677f72e2` 的。
        - 留给 P4：`tablespace_1.out` 仍是 PG 18 的内容，需要对照 PG 19 重新生成。
-     - 下一步：E 组（复制）。
+     - E 组（复制）已于 2026-12-07 前移并合入（`repl/v19`，合并提交 `123fac5c5da`，台账提交 `84cfe29e4bd`）。能以 `-Werror` 编译，`make check` 243/243 通过。walsender 和 walreceiver 路径留到 N5/N6 与 safekeeper 一起测试。
+       - 台账 15 行，落成 9 个提交。lag tracker 和背压的 GUC 移到 `guc_parameters.dat`，并适配了 PG 19 重写的 `ProcessStandbyReplyMessage()`。`fc06a1b1349` 和 `da2327f3bec` 压入 `f65daf0c359`（后台 worker 作为 WAL sender）。
+       - walreceiver 密码这条链（`500b89213e1`、`cc08987e6ef`、`6b9dc831e96`、`32149dda85e`、`5b3a00f93d2`）按其在 REL_18_STABLE_neon 上的最终状态 `GetWalRcvPassword_hook` 合成一个提交前移。中间引入的环境变量和 `neon_storage_token` GUC 在上游已被删掉；这个 GUC 现在定义在 neon 扩展里。
+       - `336121278e0` 在 `WalSndWaitForWal()` 中保留 Neon 用 write LSN 比较的写法，PG 19 原本用 flush 或 write。
+     - 下一步：F 组（扩展/角色）。
 2. **N1** 已于 2026-12-07 在 `neon` 的 `trim/v17-only` 分支上完成（基于 `fa504217c` 的 7 个提交，head 为 `7c57ffd25`；尚未合并或推送）。已在本地构建容器中验证（见 AGENTS.md）：
    - Rust 工作区、构建、镜像、CI 矩阵和 `test_runner` 都只支持 PG 17。
    - `make` 构建通过。`cargo nextest` 863/863 通过，排除了需要真实 GCS bucket 的 `test_real_gcs`。

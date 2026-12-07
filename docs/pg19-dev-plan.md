@@ -176,7 +176,11 @@ Risks specific to execution (the technical risks are in postgres-fork §4.4):
        - The VM guards that `3750bd51f7a` added to heap redo are not carried. PG 19 reads the VM page through block references, which `redo_read_buffer_filter` already skips, and the guards would stop wal-redo from setting VM bits for PRUNE and COPY FREEZE records. Only the FSM updates are guarded. The init-fork guard moves to `XLogFlushBufferForRedoIfInit()`, which PG 19 uses for hash and sequence redo.
        - Moved: the `pg_waldump.c` part of `85c677f72e2` (`--ignore`, single-file mode, `-o`) goes to group G with `cf7506a0a89`, because PG 19 rewrote `pg_waldump` for tar archives. `a6533834676` is a fixup of `33aa70825be`, not of `85c677f72e2`.
        - Open for P4: `tablespace_1.out` follows PG 18 and must be regenerated against PG 19.
-     - Next: group E (replication).
+     - Group E (replication) ported and merged on 2026-12-07 (`repl/v19`, merge `123fac5c5da`, ledger `84cfe29e4bd`). It builds with `-Werror`, and `make check` passes 243/243. The walsender and walreceiver paths are exercised with safekeepers in N5/N6.
+       - 15 ledger rows in 9 commits. The lag-tracker and backpressure GUCs moved to `guc_parameters.dat`, and the commit fits PG 19's rewritten `ProcessStandbyReplyMessage()`. `fc06a1b1349` and `da2327f3bec` are squashed into `f65daf0c359` (background worker as WAL sender).
+       - The walreceiver password chain (`500b89213e1`, `cc08987e6ef`, `6b9dc831e96`, `32149dda85e`, `5b3a00f93d2`) is ported in one commit as its REL_18_STABLE_neon end state, `GetWalRcvPassword_hook`. The intermediate environment variable and `neon_storage_token` GUC were removed again upstream; the GUC now lives in the neon extension.
+       - `336121278e0` keeps Neon's write-LSN comparison in `WalSndWaitForWal()`, where PG 19 uses flush-or-write.
+     - Next: group F (extensions/roles).
 2. **N1** done on 2026-12-07 on the `trim/v17-only` branch of `neon` (7 commits on `fa504217c`, head `7c57ffd25`; not merged or pushed). Verified in the local build container (AGENTS.md):
    - The Rust workspace, build, images, CI matrices, and `test_runner` support PG 17 only.
    - `make` builds. `cargo nextest` passes 863/863, excluding `test_real_gcs`, which needs a real GCS bucket.

@@ -106,8 +106,12 @@ Always pass `--enable-depend`. Neon's release flags leave it out. Without it, an
 
 ```bash
 docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
-  'make -j"$(nproc)" -s BUILD_TYPE=release POSTGRES_VERSIONS=v17 BUILD_DIR=/build/neon POSTGRES_INSTALL_DIR=/build/neon/pg_install'
+  'export POSTGRES_INSTALL_DIR=/build/neon/pg_install &&
+   make -j"$(nproc)" -s BUILD_TYPE=release POSTGRES_VERSIONS=v17 BUILD_DIR=/build/neon \
+     NEON_CARGO_ARTIFACT_TARGET_DIR=/build/cargo-target/release'
 ```
+
+`POSTGRES_INSTALL_DIR` must be exported, because the Rust build scripts read it from the environment. `NEON_CARGO_ARTIFACT_TARGET_DIR` must match `CARGO_TARGET_DIR`, otherwise `neon.so` cannot find `libcommunicator.a`. As of 2026-12-07 (`fa504217c`), only the C side builds this way: PostgreSQL and the `pgxn` extensions. The Rust workspace still hard-codes v14–v17 (`libs/postgres_ffi/build.rs`), so it builds only after task N1.
 
 ## Engineering Rules (for the Go code, once scaffolded)
 

@@ -108,8 +108,12 @@ docker exec -u nonroot pigeon-pg19-dev bash -lc '
 
 ```bash
 docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
-  'make -j"$(nproc)" -s BUILD_TYPE=release POSTGRES_VERSIONS=v17 BUILD_DIR=/build/neon POSTGRES_INSTALL_DIR=/build/neon/pg_install'
+  'export POSTGRES_INSTALL_DIR=/build/neon/pg_install &&
+   make -j"$(nproc)" -s BUILD_TYPE=release POSTGRES_VERSIONS=v17 BUILD_DIR=/build/neon \
+     NEON_CARGO_ARTIFACT_TARGET_DIR=/build/cargo-target/release'
 ```
+
+`POSTGRES_INSTALL_DIR` 必须 export，因为 Rust 构建脚本从环境变量读取它。`NEON_CARGO_ARTIFACT_TARGET_DIR` 必须与 `CARGO_TARGET_DIR` 一致，否则 `neon.so` 找不到 `libcommunicator.a`。截至 2026-12-07（`fa504217c`），这样只能构建 C 部分：PostgreSQL 和 `pgxn` 扩展。Rust 工作区仍写死了 v14–v17（`libs/postgres_ffi/build.rs`），要等任务 N1 完成后才能构建。
 
 ## 工程规则（适用于搭建后的 Go 代码）
 

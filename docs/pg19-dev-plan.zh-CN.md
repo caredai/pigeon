@@ -155,7 +155,7 @@
 
 1. **P1**：~~抓取上游 `REL_19_STABLE`~~ 已于 2026-12-07 完成（增量约 66 MB）。`REL_19_STABLE_neon` 已在本地基于 `REL_19_0` 建立。剩余工作：把该分支推送到 `caredai/neon-postgres` 并设为保护分支。
    - **P2** 已于 2026-12-07 完成：台账是 `REL_19_STABLE_neon` 上的 `PATCHES.md`。103 个提交中，port 72 个、squash 15 个、drop 15 个、defer 1 个（C 组前移时丢弃 2 个后为 70 / 15 / 17 / 1）。
-   - **P3** 截至 2026-12-07 的进展：
+   - **P3** 已于 2026-12-07 完成：A–G 各组都已合入 `REL_19_STABLE_neon`。台账中已没有 `todo` 行：已前移 85 行、丢弃 17 行、推迟 1 行。
      - A 组（基础设施）和 B 组（smgr）已前移并合入。两组都能以 `-Werror` 编译；在不加载 `neon` 扩展、Neon 补丁不生效的情况下，`make check` 243/243 全部通过。
      - `a6f2a366616`（nbtree/hash 索引扫描预取）推迟到 M1 之后。它只是性能特性，而 PG 19 重写了 `nbtsearch.c`。
      - `81d4dd1ea1f` 移到 D 组，因为它依赖 `am_wal_redo_postgres`。
@@ -184,7 +184,10 @@
        - 台账 11 行，落成 10 个提交；`f911638a094` 压入 `902cc694fa2`。除 `publicationcmds.c` 外，所有文件都与 REL_18_STABLE_neon 的最终状态一致。
        - `422cc0d090a`：PG 19 在 `CreatePublication()` 中把 FOR ALL TABLES 与新增的 FOR ALL SEQUENCES 放在一起检查，特权角色可以通过这一合并后的检查。ALTER PUBLICATION 仍只允许超级用户，与 REL_18_STABLE_neon 相同。
        - `2faae8ab330`：`pg_signal_backend_hook` 的类型声明为 `(void)`，因为 PG 19 用 `-Wstrict-prototypes` 编译。
-     - 下一步：G 组（工具），剩下的最后 7 行。
+     - G 组（工具）已于 2026-12-07 前移并合入（`tools/v19`，合并提交 `590ee6c6ac9`，台账提交 `8958851759c`）。能以 `-Werror` 编译，`make check` 243/243 通过。
+       - `d436a03bd95`、`2902d8873fc`、`cf7506a0a89` 以及 `85c677f72e2` 的 `pg_waldump.c` 部分，按它们在 REL_18_STABLE_neon 上的最终状态合成一个提交（`5058ed423d6`）前移。这几个提交改的是同一批 hunk，而且 PG 19 为支持 tar 归档重写了 `pg_waldump`：段大小移到 `XLogDumpPrivate.segsize`，`XLogFindNextRecord()` 会返回错误信息。单文件模式（`-N`）不能与 tar 归档同时使用。冒烟测试覆盖普通模式、`-N --ignore -o`、针对单个块的 `--save-records`，以及 `--load-records`（能把 `RM_NEON_ID` 记录解码为 `neon`）。
+       - pgbench：PG 19 已把长选项编号 18 用于 `--continue-on-error`，所以 `--percentile`、`--debug-latency-multiplier`、`--init-batch-size` 改用 19、20、21。两个告警修复提交都压入 `2a95a1a3784`。冒烟测试覆盖 `--init-batch-size`、`--percentile` 和 `--continue-on-error`。
+     - 下一步：P4。`pg_dump`、`pg_waldump`、`pgbench` 的 TAP 测试需要 `--enable-tap-tests` 和 Perl 模块 `IPC::Run`，构建容器里目前还没有这个模块。
 2. **N1** 已于 2026-12-07 在 `neon` 的 `trim/v17-only` 分支上完成（基于 `fa504217c` 的 7 个提交，head 为 `7c57ffd25`；尚未合并或推送）。已在本地构建容器中验证（见 AGENTS.md）：
    - Rust 工作区、构建、镜像、CI 矩阵和 `test_runner` 都只支持 PG 17。
    - `make` 构建通过。`cargo nextest` 863/863 通过，排除了需要真实 GCS bucket 的 `test_real_gcs`。

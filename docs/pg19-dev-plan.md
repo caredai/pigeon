@@ -155,7 +155,7 @@ Risks specific to execution (the technical risks are in postgres-fork §4.4):
 
 1. **P1**: ~~fetch upstream `REL_19_STABLE`~~ done on 2026-12-07 (about 66 MB incremental). `REL_19_STABLE_neon` exists locally at `REL_19_0`. Remaining: push the branch to `caredai/neon-postgres` and protect it.
    - **P2** done on 2026-12-07: the ledger is `PATCHES.md` on `REL_19_STABLE_neon`. Of the 103 commits: 72 port, 15 squash, 15 drop, 1 defer (70 / 15 / 17 / 1 after the group C port dropped two).
-   - **P3** status on 2026-12-07:
+   - **P3** done on 2026-12-07: groups A–G are merged into `REL_19_STABLE_neon`. The ledger has no `todo` rows left: 85 ported, 17 dropped, 1 deferred.
      - Groups A (infra) and B (smgr) are ported and merged. They build with `-Werror`, and `make check` passes 243/243 with the Neon patches inactive (no `neon` extension loaded).
      - `a6f2a366616` (nbtree/hash index-scan prefetch) is deferred until after M1. It is a performance feature, and PG 19 rewrote `nbtsearch.c`.
      - `81d4dd1ea1f` moved to group D, because it needs `am_wal_redo_postgres`.
@@ -184,7 +184,10 @@ Risks specific to execution (the technical risks are in postgres-fork §4.4):
        - 11 ledger rows in 10 commits; `f911638a094` is squashed into `902cc694fa2`. Every file except `publicationcmds.c` now matches the REL_18_STABLE_neon end state.
        - `422cc0d090a`: PG 19 checks FOR ALL TABLES and the new FOR ALL SEQUENCES together in `CreatePublication()`, and the privileged role passes the combined check. ALTER PUBLICATION stays superuser-only, as on REL_18_STABLE_neon.
        - `2faae8ab330`: the `pg_signal_backend_hook` type is declared `(void)`, because PG 19 builds with `-Wstrict-prototypes`.
-     - Next: group G (tools), the last 7 rows.
+     - Group G (tools) ported and merged on 2026-12-07 (`tools/v19`, merge `590ee6c6ac9`, ledger `8958851759c`). It builds with `-Werror`, and `make check` passes 243/243.
+       - `d436a03bd95`, `2902d8873fc`, `cf7506a0a89`, and the `pg_waldump.c` part of `85c677f72e2` are ported as one commit (`5058ed423d6`) at their REL_18_STABLE_neon end state. These commits interleave in the same hunks, and PG 19 rewrote `pg_waldump` for tar archives: the segment size moved into `XLogDumpPrivate.segsize`, and `XLogFindNextRecord()` reports an error message. Single-file mode (`-N`) cannot be combined with a tar archive. A smoke run covers normal mode, `-N --ignore -o`, `--save-records` for one block, and `--load-records`, which decodes `RM_NEON_ID` records as `neon`.
+       - pgbench: PG 19 took long-option id 18 for `--continue-on-error`, so `--percentile`, `--debug-latency-multiplier`, and `--init-batch-size` use 19, 20, and 21. Both warning fixups are squashed into `2a95a1a3784`. A smoke run covers `--init-batch-size`, `--percentile`, and `--continue-on-error`.
+     - Next: P4. The `pg_dump`, `pg_waldump`, and `pgbench` TAP tests need `--enable-tap-tests` and the Perl module `IPC::Run`, which the build container does not have yet.
 2. **N1** done on 2026-12-07 on the `trim/v17-only` branch of `neon` (7 commits on `fa504217c`, head `7c57ffd25`; not merged or pushed). Verified in the local build container (AGENTS.md):
    - The Rust workspace, build, images, CI matrices, and `test_runner` support PG 17 only.
    - `make` builds. `cargo nextest` passes 863/863, excluding `test_real_gcs`, which needs a real GCS bucket.

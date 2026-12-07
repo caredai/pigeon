@@ -74,12 +74,13 @@ Rules for sibling repositories:
 
 ### Local Build Container
 
-Builds and test suites that would need a large CI runner run in a Linux container on a workstation (pg19-dev-plan Q1). The container uses Neon's own `build-tools` image. It mounts the parent directory `../` at `/work` and writes all build output to the Docker volume `pigeon-pg19-build`, so nothing lands in the repositories. Run these commands from the root of this repo. On an x86 host, use `linux/amd64`. Give the Docker VM at least 16 GB of memory.
+Builds and test suites that would need a large CI runner run in a Linux container on a workstation (pg19-dev-plan Q1). The container uses Neon's own `build-tools` image. It mounts the parent directory `../` at `/work` and writes all build output to the Docker volume `pigeon-pg19-build`, so nothing lands in the repositories. Run these commands from the root of this repo. On an x86 host, use `linux/amd64`. Give the Docker VM at least 16 GB of memory. `--security-opt seccomp=unconfined` is required: since Docker 25 the default seccomp profile blocks `io_uring`, which the pageserver uses (its unit tests abort without it).
 
 ```bash
 docker pull --platform linux/arm64 ghcr.io/neondatabase/build-tools:pinned-bookworm
 docker volume create pigeon-pg19-build
 docker run -d --name pigeon-pg19-dev --platform linux/arm64 \
+  --security-opt seccomp=unconfined \
   -v "$(cd .. && pwd)":/work -v pigeon-pg19-build:/build \
   -e CARGO_TARGET_DIR=/build/cargo-target -w /work \
   --user root --entrypoint sleep \

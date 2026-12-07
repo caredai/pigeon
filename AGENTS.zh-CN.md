@@ -76,12 +76,13 @@ git clone https://github.com/caredai/<repo>.git ../<repo>
 
 ### 本地构建容器
 
-原本需要大规格 CI runner 的构建和测试，改在工作站上的 Linux 容器里运行（pg19-dev-plan Q1）。容器使用 Neon 自己的 `build-tools` 镜像，把上一层目录 `../` 挂载到 `/work`，所有构建产物写入 Docker volume `pigeon-pg19-build`，不会落到各仓库里。以下命令在本仓库根目录执行。x86 主机改用 `linux/amd64`。Docker 虚拟机至少分配 16 GB 内存。
+原本需要大规格 CI runner 的构建和测试，改在工作站上的 Linux 容器里运行（pg19-dev-plan Q1）。容器使用 Neon 自己的 `build-tools` 镜像，把上一层目录 `../` 挂载到 `/work`，所有构建产物写入 Docker volume `pigeon-pg19-build`，不会落到各仓库里。以下命令在本仓库根目录执行。x86 主机改用 `linux/amd64`。Docker 虚拟机至少分配 16 GB 内存。必须加 `--security-opt seccomp=unconfined`：Docker 25 起默认 seccomp 策略禁止 `io_uring`，而 pageserver 依赖它（否则其单元测试会直接 abort）。
 
 ```bash
 docker pull --platform linux/arm64 ghcr.io/neondatabase/build-tools:pinned-bookworm
 docker volume create pigeon-pg19-build
 docker run -d --name pigeon-pg19-dev --platform linux/arm64 \
+  --security-opt seccomp=unconfined \
   -v "$(cd .. && pwd)":/work -v pigeon-pg19-build:/build \
   -e CARGO_TARGET_DIR=/build/cargo-target -w /work \
   --user root --entrypoint sleep \

@@ -171,7 +171,12 @@ Risks specific to execution (the technical risks are in postgres-fork §4.4):
        - Dropped: `78d4f7bde7b`, a backport of upstream `85e0ff62b68`, which is already in `REL_19_0`; and `beb7b53c59b`.
        - Moved: the `xlogreader.c` null-page hole check of `85c677f72e2` (group D) now goes with `e43d163e3a4`, because the stock reader rejects the all-zero-page FPIs without it.
        - Design correction: MULTI_INSERT with `XLH_INSERT_ALL_FROZEN_SET` (COPY FREEZE) uses the VM block reference to set bits, not to clear them, so it goes through generic walredo ([pg19-wal-format](pg19-wal-format.md) §4.3).
-     - Next: group D (startup/redo).
+     - Group D (startup/redo) ported and merged on 2026-12-07 (`startup/v19`, merge `f8b97ac0ab7`, ledger `756e56dc88f`). It builds with `-Werror`, and `make check` passes 243/243. `initdb --sysid` sets the system identifier, and `postgres --wal-redo` dispatches to `neon_walredo`; the wal-redo process itself is tested with N5/N6.
+       - 12 commits ported and 4 fixups squashed. `81d4dd1ea1f` was re-applied by intent: every local-buffer decision on the PG 19 read path also takes `am_wal_redo_postgres`. The WAL-redo half of `3750bd51f7a` is ported, so that commit is complete.
+       - The VM guards that `3750bd51f7a` added to heap redo are not carried. PG 19 reads the VM page through block references, which `redo_read_buffer_filter` already skips, and the guards would stop wal-redo from setting VM bits for PRUNE and COPY FREEZE records. Only the FSM updates are guarded. The init-fork guard moves to `XLogFlushBufferForRedoIfInit()`, which PG 19 uses for hash and sequence redo.
+       - Moved: the `pg_waldump.c` part of `85c677f72e2` (`--ignore`, single-file mode, `-o`) goes to group G with `cf7506a0a89`, because PG 19 rewrote `pg_waldump` for tar archives. `a6533834676` is a fixup of `33aa70825be`, not of `85c677f72e2`.
+       - Open for P4: `tablespace_1.out` follows PG 18 and must be regenerated against PG 19.
+     - Next: group E (replication).
 2. **N1** done on 2026-12-07 on the `trim/v17-only` branch of `neon` (7 commits on `fa504217c`, head `7c57ffd25`; not merged or pushed). Verified in the local build container (AGENTS.md):
    - The Rust workspace, build, images, CI matrices, and `test_runner` support PG 17 only.
    - `make` builds. `cargo nextest` passes 863/863, excluding `test_real_gcs`, which needs a real GCS bucket.

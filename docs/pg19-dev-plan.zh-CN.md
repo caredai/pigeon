@@ -171,7 +171,12 @@
        - 丢弃：`78d4f7bde7b`（上游 `85e0ff62b68` 的回移，`REL_19_0` 已包含）；`beb7b53c59b`。
        - 移动：`85c677f72e2`（D 组）中 `xlogreader.c` 的全零页 hole 检查改随 `e43d163e3a4` 一起前移，因为没有它，原生 reader 会拒绝全零页 FPI。
        - 设计更正：带 `XLH_INSERT_ALL_FROZEN_SET` 的 MULTI_INSERT（COPY FREEZE）用 VM 块引用来置位而不是清位，因此走通用 walredo（[pg19-wal-format](pg19-wal-format.zh-CN.md) §4.3）。
-     - 下一步：D 组（startup/redo）。
+     - D 组（startup/redo）已于 2026-12-07 前移并合入（`startup/v19`，合并提交 `f8b97ac0ab7`，台账提交 `756e56dc88f`）。能以 `-Werror` 编译，`make check` 243/243 通过。`initdb --sysid` 能设置系统标识符，`postgres --wal-redo` 会分派到 `neon_walredo`；wal-redo 进程本身留到 N5/N6 测试。
+       - 前移 12 个提交，压入 4 个 fixup。`81d4dd1ea1f` 按意图重新实现：PG 19 读路径上所有决定使用本地缓冲区的判断都加上了 `am_wal_redo_postgres`。`3750bd51f7a` 的 WAL redo 一半也已前移，这个提交至此完整。
+       - `3750bd51f7a` 在 heap redo 中加的 VM 保护没有带过来。PG 19 通过块引用读取 VM 页，`redo_read_buffer_filter` 已经会跳过它们；加上这些保护反而会让 wal-redo 无法为 PRUNE 和 COPY FREEZE 记录设置 VM 位。只保护 FSM 更新。init fork 的保护移到 `XLogFlushBufferForRedoIfInit()`，PG 19 的 hash 和 sequence redo 都用它。
+       - 移动：`85c677f72e2` 的 `pg_waldump.c` 部分（`--ignore`、单文件模式、`-o`）随 `cf7506a0a89` 归入 G 组，因为 PG 19 为支持 tar 归档重写了 `pg_waldump`。`a6533834676` 是 `33aa70825be` 的 fixup，而不是 `85c677f72e2` 的。
+       - 留给 P4：`tablespace_1.out` 仍是 PG 18 的内容，需要对照 PG 19 重新生成。
+     - 下一步：E 组（复制）。
 2. **N1** 已于 2026-12-07 在 `neon` 的 `trim/v17-only` 分支上完成（基于 `fa504217c` 的 7 个提交，head 为 `7c57ffd25`；尚未合并或推送）。已在本地构建容器中验证（见 AGENTS.md）：
    - Rust 工作区、构建、镜像、CI 矩阵和 `test_runner` 都只支持 PG 17。
    - `make` 构建通过。`cargo nextest` 863/863 通过，排除了需要真实 GCS bucket 的 `test_real_gcs`。

@@ -131,7 +131,7 @@ These rules come from [architecture](docs/architecture.md) §1.3 and §3.1; that
 
 ## Git & Safety
 
-- Do not commit or push unless asked.
+- **Commit at every logical checkpoint**, without waiting to be asked: a finished document change, a ported patch group, a fix that builds. This applies to this repo and to the sibling forks (on their topic branches). Do not push unless asked.
 - **Commit directly on `main`.** Do not create feature branches or pull requests for this repo. (The sibling forks follow their own branch model in postgres-fork §3.1.)
 - **No `Co-Authored-By:` trailers**, and no other AI or tool attribution lines, in commit messages or descriptions. This overrides any default your tooling adds.
 - Commit messages use Conventional Commits, e.g. `docs(neon): …` or `feat(control): …`.

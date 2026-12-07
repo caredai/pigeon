@@ -136,7 +136,7 @@ docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
 
 ## Git 与安全
 
-- 未经要求不要提交或推送。
+- **每到一个合适的节点就提交**，不必等待要求：例如完成一处文档修改、前移完一组补丁、修好一个能编译通过的问题。本仓库和同级的 fork 仓库（在各自的专题分支上）都适用。未经要求不要推送。
 - **直接在 `main` 上提交。** 本仓库不建功能分支，也不开 PR。（同级的 fork 仓库按 postgres-fork §3.1 的分支模型工作。）
 - **不加 `Co-Authored-By:` 行**，提交信息和说明中也不加任何 AI 或工具署名行。此规则优先于工具的默认行为。
 - 提交信息遵循 Conventional Commits，例如 `docs(neon): …`、`feat(control): …`。

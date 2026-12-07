@@ -165,7 +165,7 @@
        - PG 19 的堆 INSERT、MULTI_INSERT、DELETE、UPDATE、LOCK 记录把可见性映射（VM）页登记为块引用（`heapam_xlog.h` 中的 `HEAP_*_BLKREF_VM`）。DELETE 还新增了 `XLH_DELETE_NO_LOGICAL`。
        - Neon 携带 `t_cid` 的自定义记录（`554334aa3e7`，`RM_NEON_ID`）要按这一布局重新设计。
        - pageserver 的 `libs/wal_decoder` 目前根据 `*_ALL_VISIBLE_CLEARED` 标志合成 VM 更新；对 v19 要改为读取块引用，并且不能重复应用。
-       - C 组和 N4 要一起设计，然后再前移。**2026-12-07 已完成草案**：[pg19-wal-format](pg19-wal-format.zh-CN.md) 既是 N4 评审记录，也是 C 组设计。主要决策：VM 采用混合路由；重写 `554334aa3e7`；在 `log_heap_prune_and_freeze` 中重新实现 `89dd2766e15`；v19 使用 `--no-data-checksums`；丢弃 `beb7b53c59b`。文档还列出了 64 位 multixact offset、16 字节的 `xl_xact_stats_item` 和重新编号的 XLP 标志位。等待双人签核。
+       - C 组和 N4 要一起设计，然后再前移。**2026-12-07 已完成草案**：[pg19-wal-format](pg19-wal-format.zh-CN.md) 既是 N4 评审记录，也是 C 组设计。主要决策：VM 采用混合路由；重写 `554334aa3e7`；在 `log_heap_prune_and_freeze` 中重新实现 `89dd2766e15`；v19 使用 `--no-data-checksums`；丢弃 `beb7b53c59b`。文档还列出了 64 位 multixact offset、16 字节的 `xl_xact_stats_item` 和重新编号的 XLP 标志位。等待双人签核。第 1 轮评审（2026-12-07）：评审人 1 未签核 §3 和 §4.3；文档已按全部意见修订，交回评审人 1 复核，第二位评审人尚未评审（pg19-wal-format §9）。
      - C 组已于 2026-12-07 前移并合入（`wal/v19`，合并提交 `69b0783bcd3`，台账提交 `29714321cbb`）。能以 `-Werror` 编译，`make check` 243/243 通过。用 `pg_waldump` 做的冒烟测试能无错解码 `RM_NEON_ID`（134）的 INSERT、DELETE、UPDATE、LOCK、MULTI_INSERT 记录，以及全零页 FPI。重放这些 WAL 需要 `neon_rmgr`，与 v17 相同，所以留到 N5 一起测。
        - 前移 9 个提交。`554334aa3e7` 按 PG 19 的 VM 块引用重写；`89dd2766e15` 在 `log_heap_prune_and_freeze()` 及其 redo 中重新实现。
        - 丢弃：`78d4f7bde7b`（上游 `85e0ff62b68` 的回移，`REL_19_0` 已包含）；`beb7b53c59b`。

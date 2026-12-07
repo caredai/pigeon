@@ -187,7 +187,7 @@
      - G 组（工具）已于 2026-12-07 前移并合入（`tools/v19`，合并提交 `590ee6c6ac9`，台账提交 `8958851759c`）。能以 `-Werror` 编译，`make check` 243/243 通过。
        - `d436a03bd95`、`2902d8873fc`、`cf7506a0a89` 以及 `85c677f72e2` 的 `pg_waldump.c` 部分，按它们在 REL_18_STABLE_neon 上的最终状态合成一个提交（`5058ed423d6`）前移。这几个提交改的是同一批 hunk，而且 PG 19 为支持 tar 归档重写了 `pg_waldump`：段大小移到 `XLogDumpPrivate.segsize`，`XLogFindNextRecord()` 会返回错误信息。单文件模式（`-N`）不能与 tar 归档同时使用。冒烟测试覆盖普通模式、`-N --ignore -o`、针对单个块的 `--save-records`，以及 `--load-records`（能把 `RM_NEON_ID` 记录解码为 `neon`）。
        - pgbench：PG 19 已把长选项编号 18 用于 `--continue-on-error`，所以 `--percentile`、`--debug-latency-multiplier`、`--init-batch-size` 改用 19、20、21。两个告警修复提交都压入 `2a95a1a3784`。冒烟测试覆盖 `--init-batch-size`、`--percentile` 和 `--continue-on-error`。
-     - 下一步：P4。`pg_dump`、`pg_waldump`、`pgbench` 的 TAP 测试需要 `--enable-tap-tests` 和 Perl 模块 `IPC::Run`，构建容器里目前还没有这个模块。
+     - 下一步：P4。`pg_dump`、`pg_waldump`、`pgbench` 的 TAP 测试需要 `--enable-tap-tests` 和 Perl 模块 `IPC::Run`。两者已于 2026-12-07 加入构建容器（见 AGENTS.md），`make check-world` 在容器中运行。
 2. **N1** 已于 2026-12-07 在 `neon` 的 `trim/v17-only` 分支上完成（基于 `fa504217c` 的 7 个提交，head 为 `7c57ffd25`；尚未合并或推送）。已在本地构建容器中验证（见 AGENTS.md）：
    - Rust 工作区、构建、镜像、CI 矩阵和 `test_runner` 都只支持 PG 17。
    - `make` 构建通过。`cargo nextest` 863/863 通过，排除了需要真实 GCS bucket 的 `test_real_gcs`。
@@ -196,5 +196,11 @@
    - 除版本号外改动了两个测试。`test_historic_storage_formats` 改为跳过：它的数据集放在 Neon 的 S3 bucket 中，现在返回 403，而 Pigeon 没有 fork 之前的数据需要兼容。`test_stderr` 原本依赖 PG 16 处理 PG 14 记录时崩溃，现在改为篡改 `xl_rmid` 来制造失败。
    - 有意保留：`pgxn/` C 代码中的 `#if PG_MAJORVERSION_NUM` 条件编译，它们标出了 v19 移植要看的位置；以及面向 Neon 云的 benchmark workflow（仍为 v16，由 Q1 禁用）。
    - 跑回归测试需要用 `--features testing` 构建 release 二进制。CI 还启用了 `rest_broker`，它在公开仓库中无法构建（依赖闭源的 `subzero_core`）。
+   - **N2** 已于 2026-12-07 完成（`scaffold/v19`，`8a22e7296`，基于 `trim/v17-only`；尚未合并或推送）。`vendor/postgres-v19` 子模块跟踪 `REL_19_STABLE_neon` 的 `35eb5ff259f`，`make` 能构建 v19 和 v17。`.gitmodules` 的 URL 改为 `../neon-postgres.git`，与我们的 fork 名一致。walproposer-lib 暂时仍针对 v17 构建（`WALPROPOSER_PG_VERSION`），等在 v19 上验证后再切换。
+   - **N3** 已于 2026-12-07 完成（`scaffold/v19`，`4dedda7c0`）。`postgres_ffi` 生成 v19 的 bindings 和常量，包括 64 位 multixact offset 和重新编号的 XLP 标志（pg19-wal-format §3）。pageserver 和 `wal_decoder` 能为 v19 编译；在 N4 的混合 VM 路由落地前，v19 的 heap 记录走通用 walredo。PG 19 把 VM 页作为块引用携带，所以解码器不为 v19 合成 `ClearVmBits`。工作区的 `cargo nextest` 通过，v19 的三个 `wal_craft` 测试自 N5 起通过。
+   - **N5** 已于 2026-12-07 完成（`compat/v19`，`3e256af30`，基于 `scaffold/v19`）。`pgxn/*` 全部能在 v17 和 v19 上以 `-Werror` 构建，v19 的库中没有未解析的符号。不配置 pageserver、设置 `shared_preload_libraries = 'neon,neon_rmgr'` 的 v19 集群能启动，`CREATE EXTENSION neon` 可用。
+     - v19 核心沿用 Neon PG 18 的 smgr API：带 `smgr_owns` 的 `smgrregister()`、unlogged build 和 SLRU 下载的钩子、没有 block 级 lwlsn 钩子、核心中没有 `LastWrittenLsnLock`。公开的 `pgxn` 从未实现这套 API，所以 N5 把 neon 和 walredo 的 smgr 适配到它上面，SLRU 下载钩子现在自己写 segment 文件。
+     - `neon_rmgr_decode.c` 原本没有 v19 分支，`neon_rmgr` 根本无法加载。现在 v17 的解码器同时覆盖 v19，并带上 PG 19 `decode.c` 的改动（`XLH_DELETE_NO_LOGICAL`、不含新元组的 update）。
+     - 留给 N6：PG 19 的缓冲区管理器通过 AIO 读取（`smgr_startreadv`）。`neon_startreadv()` 和 `inmem_startreadv()` 对 pageserver 上的读取直接报错，所以 v19 compute 目前还不能读页面。walredo 的共享内存初始化还需要一处核心改动：wal-redo 时跳过 `AsyncShmemInit()` 中对 `pg_notify` 的扫描。
 3. **X4**：在 `pg_graphql` 和 `pg_jsonschema` 中建 `pg19` 分支，应用 PR #667 和 #111。
 4. **Q1**：在第一次推送前，禁用 `neon` 中需要自托管 runner 或 Neon secrets 的 workflow，避免任务一直排队。~~建好本地回归容器~~ 已于 2026-12-07 完成：使用 Neon 的 `build-tools` 镜像，构建产物放在 Docker volume 中，命令写在 AGENTS.md。M3 时再评估自建服务器。

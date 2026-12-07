@@ -211,6 +211,11 @@
    - **N5** 已于 2026-12-07 完成（`compat/v19`，`3e256af30`，基于 `scaffold/v19`）。`pgxn/*` 全部能在 v17 和 v19 上以 `-Werror` 构建，v19 的库中没有未解析的符号。不配置 pageserver、设置 `shared_preload_libraries = 'neon,neon_rmgr'` 的 v19 集群能启动，`CREATE EXTENSION neon` 可用。
      - v19 核心沿用 Neon PG 18 的 smgr API：带 `smgr_owns` 的 `smgrregister()`、unlogged build 和 SLRU 下载的钩子、没有 block 级 lwlsn 钩子、核心中没有 `LastWrittenLsnLock`。公开的 `pgxn` 从未实现这套 API，所以 N5 把 neon 和 walredo 的 smgr 适配到它上面，SLRU 下载钩子现在自己写 segment 文件。
      - `neon_rmgr_decode.c` 原本没有 v19 分支，`neon_rmgr` 根本无法加载。现在 v17 的解码器同时覆盖 v19，并带上 PG 19 `decode.c` 的改动（`XLH_DELETE_NO_LOGICAL`、不含新元组的 update）。
-     - 留给 N6：PG 19 的缓冲区管理器通过 AIO 读取（`smgr_startreadv`）。`neon_startreadv()` 和 `inmem_startreadv()` 对 pageserver 上的读取直接报错，所以 v19 compute 目前还不能读页面。walredo 的共享内存初始化还需要一处核心改动：wal-redo 时跳过 `AsyncShmemInit()` 中对 `pg_notify` 的扫描。
+     - 当时留给 N6 的：PG 19 的缓冲区管理器通过 AIO 读取（`smgr_startreadv`）；walredo 的共享内存初始化需要一处核心改动（wal-redo 时跳过 `AsyncShmemInit()` 中对 `pg_notify` 的扫描）。两项都已完成，见 N6。
+   - **N6** 已于 2026-12-07 完成（`../neon` `c718cf8f2` 和 `35baf740c`；`../neon-postgres` `b95e25eb10f`，合并提交 `7d4b881c3f1`；均未推送）。验收达成：在 `neon_local` 下，v19 的 tenant 和 endpoint 能启动，`pgbench -i -s 10` 和 4 个客户端、30 秒的压测无失败事务；关闭 LFC 并重启 endpoint 后，从 pageserver 读回的总额一致。pageserver 日志无错误。同样的流程在 v17 上仍然通过。
+     - 读路径：新增核心函数 `pgaio_io_complete_readv()`，用于完成一个数据已由 smgr 填好的 AIO 句柄（fd 为 -1，同步完成）。`neon_startreadv()` 和 `inmem_startreadv()` 通过 `neon_readv()`（LFC、预取环、pageserver）读取，然后完成句柄，并注册 md 的 READV 回调把字节数换算成块数。限制：核心在 `smgrstartreadv()` 期间屏蔽中断，所以取消操作打断不了对 pageserver 的等待。真正的异步预取留到以后。
+     - v19 的 walredo：重置 inmem smgr 时不再调用 `smgrinit()`（它每次调用都会注册一个 `on_proc_exit` 回调），并调用 `pgaio_init_backend()` 和 `InitLockManagerAccess()`。
+     - 另外修复：`compute_ctl` 能识别 PostgreSQL 19；v19 的 `initdb` 带 `--no-data-checksums`（pg19-wal-format §6）；非 lakebase 模式下 walproposer 会通过空指针写 Databricks 损坏计数器（继承自上游，v17 同样存在）。
+     - 顺带推进的 N4 工作（`455eb7927`）：`postgres_ffi::PgControl` 按 `pg_control_version` 解码 `pg_control`，pageserver 的导入路径、`pagectl` 和图层转储都改用它，所以创建 v19 timeline 时不再按 v17 的布局解码。pg19-wal-format §6 清单中的其余项（混合 VM 路由、`walingest` 中的 64 位 multixact 偏移）仍未完成。
 3. **X4**：在 `pg_graphql` 和 `pg_jsonschema` 中建 `pg19` 分支，应用 PR #667 和 #111。
 4. **Q1**：在第一次推送前，禁用 `neon` 中需要自托管 runner 或 Neon secrets 的 workflow，避免任务一直排队。~~建好本地回归容器~~ 已于 2026-12-07 完成：使用 Neon 的 `build-tools` 镜像，构建产物放在 Docker volume 中，命令写在 AGENTS.md。M3 时再评估自建服务器。

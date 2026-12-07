@@ -1,0 +1,140 @@
+# AGENTS.md
+
+> **English** | [简体中文](AGENTS.zh-CN.md)
+
+Guidance for AI coding agents (and humans) working in this repository.
+
+## Project
+
+Pigeon is a single-region, multi-tenant **serverless PostgreSQL control plane** written in Go, on top of the Neon data plane (pageserver, safekeeper, storage_controller, proxy, `compute_ctl`, NeonVM). Pigeon owns everything multi-tenant: projects, branches, endpoints, operations, metering, and the open APIs for upstream cloud platforms. Neon owns storage and the wire protocol. Pigeon supports **only PostgreSQL 19**.
+
+Current state (2026-12): the repository contains **design documents only**; no Go code is scaffolded yet. Read these before changing anything:
+
+| Document | What it is for |
+| :--- | :--- |
+| [docs/architecture.md](docs/architecture.md) | Goals, engineering rules, tech stack, repository layout, domain model, and the Neon integration contracts (§5.1) |
+| [docs/roadmap.md](docs/roadmap.md) | Phases 0–3 and the parallel PG 19 workstream |
+| [docs/postgres-fork.md](docs/postgres-fork.md) | Why and how we fork PostgreSQL and Neon: patch inventory, modification workflow, verification gates, extension sources |
+| [docs/pg19-dev-plan.md](docs/pg19-dev-plan.md) | Task-level PG 19 port plan (P/N/X/A/I/Q tasks, milestones M1–M4) |
+| [docs/neon/](docs/neon/) | Summaries of Neon's public docs (`postgres/`, `manage/`), with sources in `SOURCES.md` |
+
+## Workspace Layout: Sibling Repositories
+
+Pigeon depends on several other repositories. Agents and tools working on Pigeon expect them **checked out next to this repo, in its parent directory `../`**, under exactly these directory names. Documents and commands refer to them by these relative paths (`../neon`, `../neon-postgres`, ...). When a task involves Neon, PostgreSQL, autoscaling, or an extension, look for the code there. If a repo the task needs is missing, clone it to the expected path; do not put it anywhere else.
+
+```text
+../                          # parent directory of this repo
+├── pigeon/                  # this repo
+├── neon/                    # caredai/neon
+├── neon-postgres/           # caredai/neon-postgres
+├── neon-autoscaling/        # caredai/neon-autoscaling
+├── pg_graphql/              # caredai/pg_graphql
+├── pg_jsonschema/           # caredai/pg_jsonschema
+└── h3-pg/                   # caredai/h3-pg
+```
+
+To set up a missing one, run this from the root of this repo:
+
+```bash
+git clone https://github.com/caredai/<repo>.git ../<repo>
+```
+
+Which repos a task needs:
+
+- `neon` and `neon-postgres`: anything touching the data plane, the PostgreSQL core, or the PG 19 port.
+- `neon-autoscaling`: NeonVM or autoscaling work.
+- `pg_graphql`, `pg_jsonschema`, `h3-pg`: only when working on those extensions.
+- Pigeon's own Go code and docs need none of them, but verifying Neon behavior does (see below).
+
+| Repo | Upstream | Role | Default branch | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `../neon` | `neondatabase/neon` (frozen at `fa504217c`) | pageserver, safekeeper, storage_controller, proxy, `compute_ctl`, `pgxn/*` C extensions, compute image (`compute/compute-node.Dockerfile`) | `main` | `vendor/postgres-v*` submodules are **not initialized**; see below |
+| `../neon-postgres` | `neondatabase/postgres` + postgresql.org (`upstream-pg` remote) | Neon-patched PostgreSQL core, one `REL_<major>_STABLE_neon` branch per major | `main` | PG 19 work goes on `REL_19_STABLE_neon` (postgres-fork §3.1) |
+| `../neon-autoscaling` | `neondatabase/autoscaling` | NeonVM CRD/controller, autoscaler-agent, scheduler plugin, `vm-builder` | `main` | Pins the Kubernetes baseline (currently 1.31) |
+| `../pg_graphql`, `../pg_jsonschema` | `supabase/pg_graphql`, `supabase/pg_jsonschema` | Extensions that need PG 19 patches before upstream releases them | `master` | Work on a `pg19` branch; keep the diff against upstream minimal |
+| `../h3-pg` | `postgis/h3-pg` | H3 extension | `main` | Mirror only: pin a commit, carry no changes |
+
+Other entries in `../` that are not listed here are out of scope. Ask before touching them.
+
+Rules for sibling repositories:
+
+- **They are our forks and may be modified when the task requires it.** Follow [postgres-fork](docs/postgres-fork.md) §3: the admission rules (no multi-tenant control logic in `neon`; forks carry only the PG 19 adaptation and defect fixes), topic branches `<topic>/v19`, `git cherry-pick -x` for Neon commits, the `[pigeon]` commit prefix, and a patch-ledger entry for each core change.
+- **Never push to upstream remotes** (`neondatabase/*`, `supabase/*`, `postgis/*`, postgresql.org). `origin` is always `caredai/*`.
+- **Prefer source over summaries.** `docs/neon/` summarizes Neon's public docs; when a design decision depends on Neon behavior, verify it in `../neon` or `../neon-autoscaling`, and cite the file (and commit, if it matters) in the document you update.
+- **Submodules in `../neon`:** `.gitmodules` uses the relative URL `../postgres.git`, which does not resolve for our fork name. Point the submodules at the sibling checkout instead of the network:
+
+  ```bash
+  git -C ../neon config submodule.vendor/postgres-v17.url "$(cd ../neon-postgres && pwd)"
+  git -C ../neon -c protocol.file.allow=always submodule update --init vendor/postgres-v17
+  ```
+
+  The URL must be an absolute path, and Git blocks local-path submodule clones unless you pass `protocol.file.allow=always`.
+
+  The commit that `neon` pins for v17 already exists in `../neon-postgres` (branch `REL_17_STABLE_neon`). v14–v16 are going away (pg19-dev-plan task N1), so do not initialize them.
+
+### Local Build Container
+
+Builds and test suites that would need a large CI runner run in a Linux container on a workstation (pg19-dev-plan Q1). The container uses Neon's own `build-tools` image. It mounts the parent directory `../` at `/work` and writes all build output to the Docker volume `pigeon-pg19-build`, so nothing lands in the repositories. Run these commands from the root of this repo. On an x86 host, use `linux/amd64`. Give the Docker VM at least 16 GB of memory.
+
+```bash
+docker pull --platform linux/arm64 ghcr.io/neondatabase/build-tools:pinned-bookworm
+docker volume create pigeon-pg19-build
+docker run -d --name pigeon-pg19-dev --platform linux/arm64 \
+  -v "$(cd .. && pwd)":/work -v pigeon-pg19-build:/build \
+  -e CARGO_TARGET_DIR=/build/cargo-target -w /work \
+  --user root --entrypoint sleep \
+  ghcr.io/neondatabase/build-tools:pinned-bookworm infinity
+docker exec pigeon-pg19-dev chown nonroot:nonroot /build
+```
+
+PG 19 core from `../neon-postgres`, built out of tree with Neon's configure flags, then the core regression suite:
+
+```bash
+docker exec -u nonroot pigeon-pg19-dev bash -lc '
+  mkdir -p /build/pg19 && cd /build/pg19 &&
+  /work/neon-postgres/configure --prefix=/build/pg_install/v19 \
+    CFLAGS="-fsigned-char -O2 -g3" \
+    --enable-debug --enable-depend --with-openssl --with-libseccomp --with-icu \
+    ICU_CFLAGS="-I/usr/local/icu/include -DU_STATIC_IMPLEMENTATION" \
+    ICU_LIBS="-L/usr/local/icu/lib -L/usr/local/icu/lib64 -licui18n -licuuc -licudata -lstdc++ -Wl,-Bdynamic -lm" &&
+  make -j"$(nproc)" -s COPT=-Werror world-bin && make -s install-world-bin && make -s check'
+```
+
+Always pass `--enable-depend`. Neon's release flags leave it out. Without it, an incremental build after a header change links objects compiled against different struct layouts, and the regression suite then crashes in ways that look like real bugs.
+
+`neon` with v17 only, until task N2 adds v19. It needs the v17 submodule set up as described above:
+
+```bash
+docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
+  'make -j"$(nproc)" -s BUILD_TYPE=release POSTGRES_VERSIONS=v17 BUILD_DIR=/build/neon POSTGRES_INSTALL_DIR=/build/neon/pg_install'
+```
+
+## Engineering Rules (for the Go code, once scaffolded)
+
+These rules come from [architecture](docs/architecture.md) §1.3 and §3.1; that document wins if anything here drifts.
+
+- Go 1.27+, `CGO_ENABLED=0` for every binary. One binary `cmd/pigeon` runs in `all` / `api` / `worker` roles.
+- Layout: `apps/server` is the only composition root; `libs/*` are libraries. Dependency direction is enforced by `depguard`: `core` has zero infrastructure imports, infrastructure modules implement `core` ports and do not import each other, and only `apps/server` wires them together.
+- Contract-first: `libs/proto` (Protobuf edition 2023, Buf, Connect-Go, `protovalidate`) is the single source of truth for external APIs and metering payloads.
+- Explicit SQL, no ORM: Atlas schema in `libs/store/schema/`, `sqlc` + `pgx/v5`, UUIDv7 keys.
+- Every mutation of data-plane state is an `Operation` executed by River and enqueued in the same transaction as the business write. The proxy hot path (auth, wake-up) is the only synchronous exception.
+- Only `apps/server` initializes the OTel SDK. Control-plane metrics never carry `project_id` / `branch_id` labels.
+- Planned verification command (from roadmap Phase 0): `pnpm nx affected -t build test lint tidy-check buf-lint`. Until it exists, run `go test ./...` and `golangci-lint run` per module.
+
+## Documentation Conventions
+
+- **Bilingual docs.** English `*.md` is canonical. `*.zh-CN.md` mirrors it with **the same heading structure** (same number and order of headings) and the same tables, links, and code. Update both in the same change.
+- Each doc starts with the language switch (`> **English** | [简体中文](….zh-CN.md)`) and a `> Related:` line of relative links.
+- Use absolute dates (`2026-12-07`), never "recently" or "next month". When a fact was checked against source or an upstream repo, say when, and give the commit or tag.
+- Keep the docs consistent with each other. A change to the PG version policy, extension status, or Neon contracts usually touches `architecture`, `roadmap`, `postgres-fork`, and `pg19-dev-plan` together.
+- Do not edit `docs/neon/**` to fit Pigeon's design. Those files summarize Neon's docs; Pigeon-specific conclusions belong in the design docs.
+
+## Git & Safety
+
+- Do not commit or push unless asked.
+- **Commit directly on `main`.** Do not create feature branches or pull requests for this repo. (The sibling forks follow their own branch model in postgres-fork §3.1.)
+- **No `Co-Authored-By:` trailers**, and no other AI or tool attribution lines, in commit messages or descriptions. This overrides any default your tooling adds.
+- Commit messages use Conventional Commits, e.g. `docs(neon): …` or `feat(control): …`.
+- Never commit secrets, kubeconfigs, or `.env` files.
+- Ask before large network downloads (for example, fetching upstream PostgreSQL branches into `../neon-postgres`) and before anything that creates cloud resources.
+- The maintainer communicates in Chinese; answer in Chinese unless asked otherwise. Code, identifiers, and commit messages stay in English.

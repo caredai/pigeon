@@ -1,0 +1,145 @@
+# AGENTS.md
+
+> [English](AGENTS.md) | **简体中文**
+
+本文写给在本仓库工作的 AI 编码代理（也适用于人类开发者）。
+
+## 项目
+
+Pigeon 是一个用 Go 编写的单区域、多租户 **Serverless PostgreSQL 控制面**，构建在 Neon 数据面之上（pageserver、safekeeper、storage_controller、proxy、`compute_ctl`、NeonVM）。所有多租户相关的内容都归 Pigeon：项目、分支、端点、操作、计量，以及面向上游云平台的开放 API。存储和线协议归 Neon。Pigeon **只支持 PostgreSQL 19**。
+
+当前状态（2026-12）：仓库里**只有设计文档**，Go 代码尚未搭建。修改任何内容之前先读以下文档：
+
+| 文档 | 用途 |
+| :--- | :--- |
+| [docs/architecture.zh-CN.md](docs/architecture.zh-CN.md) | 目标、工程规则、技术栈、仓库结构、领域模型，以及与 Neon 的集成契约（§5.1） |
+| [docs/roadmap.zh-CN.md](docs/roadmap.zh-CN.md) | Phase 0–3，以及并行的 PG 19 工作流 |
+| [docs/postgres-fork.zh-CN.md](docs/postgres-fork.zh-CN.md) | 为什么以及如何 fork PostgreSQL 和 Neon：补丁清单、修改工作流、验证闸门、扩展来源 |
+| [docs/pg19-dev-plan.zh-CN.md](docs/pg19-dev-plan.zh-CN.md) | 任务级的 PG 19 移植计划（P/N/X/A/I/Q 任务，里程碑 M1–M4） |
+| [docs/neon/](docs/neon/) | Neon 公开文档的总结（`postgres/`、`manage/`），来源列在 `SOURCES.md` |
+
+## 工作区布局：同级仓库
+
+Pigeon 依赖另外几个仓库。在 Pigeon 上工作的代理和工具都假定它们**检出在本仓库旁边，即上一层目录 `../` 中**，并且目录名必须与下面完全一致。文档和命令都用这些相对路径（`../neon`、`../neon-postgres` 等）引用它们。任务涉及 Neon、PostgreSQL、自动扩缩容或扩展时，到那里找代码。如果任务需要的仓库不存在，就克隆到约定的路径，不要放到别处。
+
+```text
+../                          # 本仓库的上一层目录
+├── pigeon/                  # 本仓库
+├── neon/                    # caredai/neon
+├── neon-postgres/           # caredai/neon-postgres
+├── neon-autoscaling/        # caredai/neon-autoscaling
+├── pg_graphql/              # caredai/pg_graphql
+├── pg_jsonschema/           # caredai/pg_jsonschema
+└── h3-pg/                   # caredai/h3-pg
+```
+
+缺少某个仓库时，在本仓库根目录下执行：
+
+```bash
+git clone https://github.com/caredai/<repo>.git ../<repo>
+```
+
+各类任务需要哪些仓库：
+
+- `neon` 和 `neon-postgres`：凡是涉及数据面、PostgreSQL 内核或 PG 19 移植的任务。
+- `neon-autoscaling`：NeonVM 或自动扩缩容相关的任务。
+- `pg_graphql`、`pg_jsonschema`、`h3-pg`：只在处理这些扩展时需要。
+- Pigeon 自身的 Go 代码和文档不需要它们；但如需核实 Neon 的行为，就需要（见下文）。
+
+| 仓库 | 上游 | 角色 | 默认分支 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `../neon` | `neondatabase/neon`（冻结在 `fa504217c`） | pageserver、safekeeper、storage_controller、proxy、`compute_ctl`、`pgxn/*` C 扩展、Compute 镜像（`compute/compute-node.Dockerfile`） | `main` | `vendor/postgres-v*` 子模块**尚未初始化**，见下文 |
+| `../neon-postgres` | `neondatabase/postgres` + postgresql.org（`upstream-pg` remote） | 带 Neon 补丁的 PostgreSQL 内核，每个大版本一个 `REL_<major>_STABLE_neon` 分支 | `main` | PG 19 的工作放在 `REL_19_STABLE_neon` 分支（见 postgres-fork §3.1） |
+| `../neon-autoscaling` | `neondatabase/autoscaling` | NeonVM CRD/控制器、autoscaler-agent、调度器插件、`vm-builder` | `main` | 决定 Kubernetes 版本基线（目前为 1.31） |
+| `../pg_graphql`、`../pg_jsonschema` | `supabase/pg_graphql`、`supabase/pg_jsonschema` | 上游发版前需要我们打 PG 19 补丁的扩展 | `master` | 在 `pg19` 分支上工作，与上游的差异保持最小 |
+| `../h3-pg` | `postgis/h3-pg` | H3 扩展 | `main` | 只做镜像：固定一个 commit，不带任何改动 |
+
+`../` 下这里没列出的其他目录不在本仓库的工作范围内，动之前先询问。
+
+同级仓库的规则：
+
+- **它们都是我们的 fork，任务需要时可以修改。** 遵循 [postgres-fork](docs/postgres-fork.zh-CN.md) §3：
+  - 准入原则：`neon` 里不放多租户控制逻辑；fork 只承载 PG 19 适配和缺陷修复。
+  - 专题分支命名为 `<topic>/v19`。
+  - 前移 Neon 的提交时用 `git cherry-pick -x`。
+  - 我们自己的提交加 `[pigeon]` 前缀，每个内核修改都要登记补丁台账。
+- **绝不推送到上游 remote**（`neondatabase/*`、`supabase/*`、`postgis/*`、postgresql.org）。`origin` 始终是 `caredai/*`。
+- **源码优先于总结。** `docs/neon/` 只是 Neon 公开文档的总结。设计决策依赖 Neon 的行为时，要到 `../neon` 或 `../neon-autoscaling` 里核实，并在所更新的文档中注明文件（必要时注明 commit）。
+- **`../neon` 的子模块**：`.gitmodules` 用的是相对地址 `../postgres.git`，但我们的 fork 不叫这个名字，所以解析不到。改为指向同级目录中的检出，不走网络：
+
+  ```bash
+  git -C ../neon config submodule.vendor/postgres-v17.url "$(cd ../neon-postgres && pwd)"
+  git -C ../neon -c protocol.file.allow=always submodule update --init vendor/postgres-v17
+  ```
+
+  有两个要求：URL 必须是绝对路径；Git 默认禁止从本地路径克隆子模块，必须加 `protocol.file.allow=always`。`neon` 为 v17 固定的 commit 已经在 `../neon-postgres` 里（`REL_17_STABLE_neon` 分支）。v14–v16 即将删除（pg19-dev-plan 任务 N1），不要初始化它们。
+
+### 本地构建容器
+
+原本需要大规格 CI runner 的构建和测试，改在工作站上的 Linux 容器里运行（pg19-dev-plan Q1）。容器使用 Neon 自己的 `build-tools` 镜像，把上一层目录 `../` 挂载到 `/work`，所有构建产物写入 Docker volume `pigeon-pg19-build`，不会落到各仓库里。以下命令在本仓库根目录执行。x86 主机改用 `linux/amd64`。Docker 虚拟机至少分配 16 GB 内存。
+
+```bash
+docker pull --platform linux/arm64 ghcr.io/neondatabase/build-tools:pinned-bookworm
+docker volume create pigeon-pg19-build
+docker run -d --name pigeon-pg19-dev --platform linux/arm64 \
+  -v "$(cd .. && pwd)":/work -v pigeon-pg19-build:/build \
+  -e CARGO_TARGET_DIR=/build/cargo-target -w /work \
+  --user root --entrypoint sleep \
+  ghcr.io/neondatabase/build-tools:pinned-bookworm infinity
+docker exec pigeon-pg19-dev chown nonroot:nonroot /build
+```
+
+从 `../neon-postgres` 以 Neon 的 configure 参数做树外构建，然后跑内核回归测试：
+
+```bash
+docker exec -u nonroot pigeon-pg19-dev bash -lc '
+  mkdir -p /build/pg19 && cd /build/pg19 &&
+  /work/neon-postgres/configure --prefix=/build/pg_install/v19 \
+    CFLAGS="-fsigned-char -O2 -g3" \
+    --enable-debug --enable-depend --with-openssl --with-libseccomp --with-icu \
+    ICU_CFLAGS="-I/usr/local/icu/include -DU_STATIC_IMPLEMENTATION" \
+    ICU_LIBS="-L/usr/local/icu/lib -L/usr/local/icu/lib64 -licui18n -licuuc -licudata -lstdc++ -Wl,-Bdynamic -lm" &&
+  make -j"$(nproc)" -s COPT=-Werror world-bin && make -s install-world-bin && make -s check'
+```
+
+必须加 `--enable-depend`。Neon 的 release 参数里没有它；不加的话，改了头文件之后增量构建会把按不同结构体布局编译的目标文件链接在一起，回归测试随之崩溃，看起来却像真正的 bug。
+
+在任务 N2 加入 v19 之前，`neon` 只构建 v17。需要先按上文初始化 v17 子模块：
+
+```bash
+docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
+  'make -j"$(nproc)" -s BUILD_TYPE=release POSTGRES_VERSIONS=v17 BUILD_DIR=/build/neon POSTGRES_INSTALL_DIR=/build/neon/pg_install'
+```
+
+## 工程规则（适用于搭建后的 Go 代码）
+
+这些规则来自 [architecture](docs/architecture.zh-CN.md) §1.3 和 §3.1；两边不一致时以该文档为准。
+
+- Go 1.27+，所有二进制都用 `CGO_ENABLED=0` 编译。只有一个二进制 `cmd/pigeon`，以 `all` / `api` / `worker` 三种角色运行。
+- 结构：`apps/server` 是唯一的组装根，`libs/*` 都是库。依赖方向由 `depguard` 强制：
+  - `core` 不引入任何基础设施包。
+  - 基础设施模块实现 `core` 定义的端口，彼此之间不互相引用。
+  - 只有 `apps/server` 负责把它们组装起来。
+- 契约优先：`libs/proto`（Protobuf edition 2023、Buf、Connect-Go、`protovalidate`）是外部 API 和计量载荷的唯一事实来源。
+- 显式 SQL，不用 ORM：Atlas 管理 `libs/store/schema/` 中的 schema，查询用 `sqlc` + `pgx/v5`，主键用 UUIDv7。
+- 所有改变数据面状态的写操作都是一个 `Operation`，由 River 执行，并且和业务写入在同一事务里入队。唯一的同步例外是 proxy 热路径（认证、唤醒）。
+- 只有 `apps/server` 初始化 OTel SDK。控制面指标不得带 `project_id` / `branch_id` 标签。
+- 计划中的验证命令（路线图 Phase 0）是 `pnpm nx affected -t build test lint tidy-check buf-lint`。在它就绪之前，按模块运行 `go test ./...` 和 `golangci-lint run`。
+
+## 文档约定
+
+- **双语文档。** 英文 `*.md` 为准。`*.zh-CN.md` 与之对应，**标题结构完全相同**（标题数量和顺序一致），表格、链接和代码也一致。修改时两份同步更新。
+- 每份文档开头先放语言切换行（`> [English](….md) | **简体中文**`），再放一行由相对链接组成的 `> 相关文档：`。
+- 一律使用绝对日期（`2026-12-07`），不要写"最近""下个月"。如果某个事实是对照源码或上游仓库核实过的，写明核实日期，并给出 commit 或 tag。
+- 文档之间保持一致。改动 PG 版本策略、扩展状态或 Neon 契约时，通常要同时修改 `architecture`、`roadmap`、`postgres-fork` 和 `pg19-dev-plan`。
+- 不要为了迎合 Pigeon 的设计去改 `docs/neon/**`。那些文件是 Neon 文档的总结；Pigeon 自己的结论写进设计文档。
+
+## Git 与安全
+
+- 未经要求不要提交或推送。
+- **直接在 `main` 上提交。** 本仓库不建功能分支，也不开 PR。（同级的 fork 仓库按 postgres-fork §3.1 的分支模型工作。）
+- **不加 `Co-Authored-By:` 行**，提交信息和说明中也不加任何 AI 或工具署名行。此规则优先于工具的默认行为。
+- 提交信息遵循 Conventional Commits，例如 `docs(neon): …`、`feat(control): …`。
+- 绝不提交密钥、kubeconfig 或 `.env` 文件。
+- 大规模网络下载之前先询问，例如把上游 PostgreSQL 分支抓取到 `../neon-postgres`。任何会创建云资源的操作也要先询问。
+- 维护者使用中文交流；除非另有要求，用中文回复。代码、标识符和提交信息使用英文。

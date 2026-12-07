@@ -74,12 +74,12 @@ Rules for sibling repositories:
 
 ### Local Build Container
 
-Builds and test suites that would need a large CI runner run in a Linux container on a workstation (pg19-dev-plan Q1). The container uses Neon's own `build-tools` image. It mounts the parent directory `../` at `/work` and writes all build output to the Docker volume `pigeon-pg19-build`, so nothing lands in the repositories. Run these commands from the root of this repo. On an x86 host, use `linux/amd64`. Give the Docker VM at least 16 GB of memory. `--security-opt seccomp=unconfined` is required: since Docker 25 the default seccomp profile blocks `io_uring`, which the pageserver uses (its unit tests abort without it).
+Builds and test suites that would need a large CI runner run in a Linux container on a workstation (pg19-dev-plan Q1). The container uses Neon's own `build-tools` image. It mounts the parent directory `../` at `/work` and writes all build output to the Docker volume `pigeon-pg19-build`, so nothing lands in the repositories. Run these commands from the root of this repo. On an x86 host, use `linux/amd64`. Give the Docker VM at least 16 GB of memory. `--security-opt seccomp=unconfined` is required: since Docker 25 the default seccomp profile blocks `io_uring`, which the pageserver uses (its unit tests abort without it). `--init` is required too: it makes `tini` PID 1, which reaps orphaned processes. Without it, exited PostgreSQL and storage processes stay as zombies, `neon_local` reports that they "did not stop", and the next test fails because their ports are still taken.
 
 ```bash
 docker pull --platform linux/arm64 ghcr.io/neondatabase/build-tools:pinned-bookworm
 docker volume create pigeon-pg19-build
-docker run -d --name pigeon-pg19-dev --platform linux/arm64 \
+docker run -d --name pigeon-pg19-dev --platform linux/arm64 --init \
   --security-opt seccomp=unconfined \
   -v "$(cd .. && pwd)":/work -v pigeon-pg19-build:/build \
   -e CARGO_TARGET_DIR=/build/cargo-target -w /work \
@@ -113,6 +113,28 @@ docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
 ```
 
 `POSTGRES_INSTALL_DIR` must be exported, because the Rust build scripts read it from the environment. `NEON_CARGO_ARTIFACT_TARGET_DIR` must match `CARGO_TARGET_DIR`, otherwise `neon.so` cannot find `libcommunicator.a`. As of 2026-12-07 (`fa504217c`), only the C side builds this way: PostgreSQL and the `pgxn` extensions. The Rust workspace still hard-codes v14–v17 (`libs/postgres_ffi/build.rs`), so it builds only after task N1.
+
+On the N1 branch `trim/v17-only` (2026-12-07, `7d3fb0d2e`), the whole workspace builds and its tests run. Two crates expect build output inside the checkout: `libs/walproposer/build.rs` links from `<repo>/build/walproposer-lib`, and some unit tests look for `<repo>/pg_install`. Create two symlinks (both paths are in `.gitignore`), then run the Rust tests. `test_real_gcs` needs a real bucket (`GCS_TEST_BUCKET`), so it is excluded:
+
+```bash
+docker exec -u nonroot pigeon-pg19-dev bash -lc \
+  'ln -sfn /build/neon /work/neon/build && ln -sfn /build/neon/pg_install /work/neon/pg_install'
+docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
+  'export POSTGRES_INSTALL_DIR=/build/neon/pg_install CARGO_HOME=/build/cargo-home \
+          LD_LIBRARY_PATH=/build/neon/pg_install/v17/lib &&
+   cargo nextest run --workspace --features testing -E "not binary(test_real_gcs)"'
+```
+
+The Python regression suite (`test_runner/regress`) runs against the release binaries. Keep the Poetry virtualenv in the volume so it survives a new container:
+
+```bash
+docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
+  'export PATH=$HOME/.pyenv/shims:$PATH POETRY_VIRTUALENVS_PATH=/build/poetry-venvs \
+          POETRY_CACHE_DIR=/build/poetry-cache NEON_BIN=/build/cargo-target/release \
+          POSTGRES_DISTRIB_DIR=/build/neon/pg_install DEFAULT_PG_VERSION=17 BUILD_TYPE=release \
+          TEST_OUTPUT=/build/test_output &&
+   poetry install --no-root && ./scripts/pytest test_runner/regress -n6 --dist=loadgroup'
+```
 
 ## Engineering Rules (for the Go code, once scaffolded)
 

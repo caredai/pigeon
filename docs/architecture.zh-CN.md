@@ -1,0 +1,335 @@
+# Pigeon 架构蓝图
+
+> [English](architecture.md) | **简体中文**
+
+> 相关文档：[实施路线图](roadmap.zh-CN.md) · [PostgreSQL 内核分支与修改工作流](postgres-fork.zh-CN.md) · [PG 19 开发计划](pg19-dev-plan.zh-CN.md) · [Neon Postgres 官方文档总结](neon/postgres/README.zh-CN.md) · [Neon 平台管理与运维文档总结](neon/manage/README.zh-CN.md)
+
+Pigeon 是一个开源的、**单 Region 自治的 Serverless PostgreSQL 控制面**，构建在 [Neon](https://github.com/neondatabase/neon) 与 [NeonVM / neon-autoscaling](https://github.com/neondatabase/autoscaling) 之上。它负责单个地域内的多租户项目、分支、端点、NeonVM 计算节点生命周期、缩容至零（Scale to Zero）、PITR/恢复编排、计算镜像维护以及用量计量；既可独立自托管部署，也可作为标准区域单元（Regional Cell）接入任意上层云平台。
+
+---
+
+## 1. 定位与工程原则
+
+### 1.1 目标
+
+- **单 Region 完全自治**：每个 Pigeon 实例管理一个独立地域（`region_id`），拥有独立的 Kubernetes 集群、Neon 数据面、元数据数据库与对象存储桶。数据面热路径（Proxy 鉴权、IP 白名单、Compute 唤醒）全程在区域内闭环，对上层平台零运行时强依赖。
+- **与 Neon 数据面彻底解耦**：多租户控制逻辑不进入 `neon`；`neon` 与 `neon-postgres` 两个 fork 只承载 PG 19 适配与必要的缺陷修复（见[内核分支文档](postgres-fork.zh-CN.md)）。所有多租户控制逻辑、分支状态机、计算调度与计量均在 Pigeon 中实现。
+- **平台无关的开放契约**：Pigeon 不内置用户、组织或商业套餐模型。任何上层云平台均通过强类型 Connect/gRPC/REST API、纯数值资源配额以及 Standard Webhooks 计量推送完成对接。
+- **单二进制、多角色部署**：同一个 `CGO_ENABLED=0` 的 Go 二进制（`cmd/pigeon`）可通过参数以 `all`、`api` 或 `worker` 角色运行。
+- **端口与适配器（六边形架构）**：领域模型与业务编排（`libs/core`、`libs/control`）零基础设施依赖；仅 `apps/server` 负责装配。
+
+### 1.2 非目标
+
+- 全局账号、组织、团队 RBAC、商业套餐定价、发票与收款（由上层云平台负责）。
+- 重写 Neon 存储引擎（`pageserver`、`safekeeper`、`storage_controller`）或线协议代理（`proxy`）。
+- 单个项目的跨 Region 共享存储（跨地域容灾/只读通过独立区域项目间的原生 PostgreSQL 逻辑复制实现）。
+- PG 大版本原地升级（与 Neon 一致：项目 PG 大版本在创建时固定，升级 = 新建项目 + 数据迁移）。
+
+### 1.3 工程约定
+
+1. **禁止 CGO**：所有 Go 二进制均以 `CGO_ENABLED=0` 构建。
+2. **独立 Go 模块 + Nx 编排**：`apps/*` 与 `libs/*` 下每个目录都是独立 Go 模块，汇总于 `go.work` 并保留相对路径 `replace`，使 `GOWORK=off go mod tidy` 与 `go test ./...` 可脱离 Nx 独立运行。Nx（`tools/nx-go`）仅用于多 Go 模块的 `affected` 增量构建与缓存，不含任何业务 TypeScript 代码。（待评估：`depguard` 已能约束分层，若多模块维护成本过高，可收敛为单模块 + `internal` 包，Phase 0 结束前定案。）
+3. **契约先行**：`libs/proto` 是对外控制面 API 与计量载荷的唯一事实来源。
+4. **强制依赖方向**：通过 `.golangci.yml` 中的 `depguard` 在 Lint 阶段硬性约束模块依赖。
+5. **显式 SQL，拒绝 ORM**：`libs/store/schema/` 中的声明式 SQL 是唯一事实来源，由 Atlas 生成不可变迁移，经 `sqlc` + `pgx/v5` 生成类型安全的 Go 代码。
+6. **事务内原子入队**：多步状态变更及其触发的异步后台任务或计量推送，通过 River 在同一个 PostgreSQL 事务中原子提交。
+7. **所有变更皆为 Operation**：每个改变数据面状态的写请求都落为一条持久化的 `Operation` 记录并由 River 执行，同一项目/分支上的冲突变更被串行化（见 §4.3）。热路径（Proxy 鉴权与唤醒）例外，必须同步完成。
+
+---
+
+## 2. 技术选型
+
+| 维度 | 选型 | 选型理由（针对 Pigeon 场景） |
+| :--- | :--- | :--- |
+| **语言与工具链** | **Go 1.27+（`CGO_ENABLED=0`）**、`go.work`、`mise.toml`、**Nx**（`tools/nx-go`） | 静态单二进制部署极简；现代标准库（`log/slog`、`iter.Seq`、`testing/synctest`、`net/http` 路由模式）；`mise` 锁定全团队工具版本；Nx 提供多模块 `affected` 增量测试与缓存。 |
+| **契约与 RPC** | **Protobuf `edition = "2023"`（Opaque API）**、**Buf**、**Connect-Go**（`connectrpc.com/connect`，大版本与模块路径在 Phase 0 核实锁定）、**`protovalidate`** | `buf breaking` 保障跨 Region 灰度发布兼容；Connect 协议走标准 HTTP/1.1 & HTTP/2，跨公网/LB 穿透性极好；拦截器自动校验请求。长时操作遵循 AIP-151 `Operation` 模式。 |
+| **REST & OpenAPI** | **`connectrpc.com/vanguard`**、`protoc-gen-connect-openapi` | 基于 `google.api.http` 注解，从同一 `http.Handler` 同时提供 Connect、gRPC、gRPC-Web 与 AIP 风格 REST/JSON。 |
+| **数据面回调** | 标准库 **`net/http`** | 原生实现 Neon 数据面要求的 HTTP 接口：Proxy `cplane-v1` 协议（`get_endpoint_access_control`、`wake_compute`、`endpoints/{id}/jwks`）、`compute_ctl` Spec 拉取、`storage_controller` 回调（`notify-attach`、`notify-safekeepers`、`import_complete`）、pageserver/proxy/autoscaler-agent 计量推送接收，以及 `/healthz`、`/readyz`、`/metrics`。各接口载荷与错误语义见 §5.1。 |
+| **元数据存储** | **PostgreSQL 17/18**、**`pgx/v5`**、**`sqlc`**、**Atlas**、**UUIDv7** | 零反射强类型查询；声明式 schema → 版本化迁移；UUIDv7 天然时间有序、索引友好。 |
+| **后台任务与定时调度** | **`riverqueue/river`**（PostgreSQL） | 与业务表共享 PG 事务原子入队，自带唯一任务、周期调度（Scale-to-Zero、TTL、归档、死槽清理、维护重启、延迟清理）与 Leader Election，**免去额外运维 Redis/RabbitMQ**。稳定吞吐（5k–10k+ jobs/s）远超单 Region 控制面实际负载（百倍以上余量）。 |
+| **热路径缓存** | 进程内 LRU + **Valkey**（`valkey-go`），位于 `libs/cache` 端口后 | 缓存 Proxy 鉴权凭据与 IP 白名单，实现亚毫秒级热路径校验。**生产环境 Valkey 为必选**：`neon proxy` 的缓存失效只认 Redis pub/sub 频道 `neondb-proxy-ws-updates`，查询取消（cancel key）也依赖 Redis；Pigeon 各副本的 LRU 失效复用同一 Valkey 广播。本地 Docker 开发可退化为 PG `LISTEN/NOTIFY` + Proxy 默认 TTL（4 分钟）。 |
+| **计算运行时** | **`k8s.io/client-go`**（SharedInformer + Watch）编排 **NeonVM CRD**（`libs/runtime/neonvm`）；本地 **Docker**（`libs/runtime/docker`） | NeonVM 是生产必备运行时，支持不停机 CPU/RAM 热扩缩容与热迁移（热迁移会改变 Pod IP，路由必须使用 `status.extraNetIP`）；Docker 运行时支撑本地开发与快速 CI，无需重型 K8s 集群。 |
+| **安全与加密** | **mTLS** / 外部 **JWKS**（Ed25519/RS256）/ API Key、SCRAM-SHA-256 校验值、**AES-256-GCM** 信封加密、**EdDSA** 内部签名密钥 | 零用户账号耦合；PG 角色**只存 SCRAM 校验值**（Proxy 鉴权与 ComputeSpec 均只需校验值），明文密码仅在创建/重置时返回一次；信封加密用于 webhook 签名密钥、外部凭据等确需可逆的机密。Pigeon 持有一把 EdDSA 密钥，用于签发访问 `storage_controller`（`pageserverapi`/`admin` scope）与 `compute_ctl`（`compute_id` 绑定）的 JWT，并向 `compute_ctl` 下发对应 JWKS。 |
+| **出站事件推送** | **Standard Webhooks**（HMAC-SHA256，`webhook-id`/`webhook-timestamp`/`webhook-signature`） | 中立、幂等地向任意上层平台推送计量批次、Operation 状态与生命周期事件。 |
+| **CLI 与配置** | **Cobra** + **koanf** | 统一加载 `pigeon.toml`、`PIGEON_*` 环境变量与命令行参数。 |
+| **可观测性** | **OpenTelemetry**（`otelhttp`、`otelpgx`、`otelriver`、`otelslog`）+ Prometheus；租户遥测走独立管线（§4.6） | 库只依赖 OTel API，仅 `apps/server` 装配 SDK 与导出器；控制面自身指标不带 `project_id`/`branch_id` 等高基数标签（仅放 Trace Span 和日志）。 |
+| **质量与测试** | **`golangci-lint`**（`gofumpt`、`depguard`）、`libs/dockertest`、`testing/synctest` | `depguard` 硬卡依赖边界；`testing/synctest` 实现确定性并发与超时测试（极适合 Scale-to-Zero 与唤醒竞态状态机）。 |
+
+---
+
+## 3. 仓库目录结构
+
+```text
+pigeon/
+├── go.work                               # 汇总所有独立 Go 模块
+├── mise.toml                             # 锁定工具链（go、node、pnpm、buf、sqlc、atlas、golangci-lint、helm）
+├── nx.json                               # Nx 任务图与缓存配置（注册 tools/nx-go）
+├── package.json                          # 仅 devDependencies: nx（无业务 TS 代码）
+├── pnpm-workspace.yaml                   # 仅纳入 tools/nx-go
+├── .golangci.yml                         # gofumpt + goimports + depguard 分层约束
+├── AGENTS.md  AGENTS.zh-CN.md
+│
+├── apps/
+│   └── server/                           # [Go] 唯一装配根（cmd/pigeon：all | api | worker）
+│       ├── Dockerfile
+│       ├── go.mod
+│       ├── cmd/pigeon/main.go            # Cobra 入口（serve / migrate / inspect）
+│       └── internal/
+│           ├── app/                      # 依赖装配与优雅退出
+│           ├── cli/                      # Cobra 子命令
+│           ├── config/                   # koanf 配置加载
+│           ├── rpc/                      # 对外控制面 API：Connect-Go + Vanguard REST + 拦截器
+│           ├── hook/                     # Neon 数据面回调（原生 net/http，契约见 §5.1）：
+│           │                             #   - proxy cplane-v1：get_endpoint_access_control / wake_compute / endpoints/{id}/jwks
+│           │                             #   - compute_ctl Spec 拉取：/compute/api/v2/computes/{id}/spec
+│           │                             #   - storage_controller 回调：notify-attach / notify-safekeepers / import_complete
+│           │                             #   - 计量推送接收：pageserver / proxy / autoscaler-agent（{"events":[...]}）
+│           │                             #   - /healthz /readyz /metrics
+│           ├── rpctest/                  # 端到端 RPC 测试辅助
+│           └── telemetry/                # 唯一初始化 OTel SDK 与导出器的位置
+│
+├── libs/
+│   ├── proto/                            # [Go] 开放契约（Apache-2.0）：唯一事实来源
+│   │   ├── buf.yaml  buf.gen.yaml
+│   │   ├── pigeon/
+│   │   │   ├── project/v1/               # Project（↔ Tenant）、Limits / Defaults、Suspended、删除与恢复、逻辑复制开关
+│   │   │   ├── branch/v1/                # Branch（稳定 ID → 当前 Timeline）、统一 Restore（含 Reset from Parent）、
+│   │   │   │                             #   TTL、Archive、Protected、Schema-only
+│   │   │   ├── endpoint/v1/              # Compute（主/只读副本）、CU 上下限、Scale-to-Zero、Restart、维护窗口
+│   │   │   ├── access/v1/                # PG Role、密码、Database、IP Allow
+│   │   │   ├── operation/v1/             # 长时操作资源（AIP-151）：状态、错误、关联资源
+│   │   │   ├── metering/v1/              # 标准化用量事件结构（UsageEvent / UsageBatch）
+│   │   │   └── dataapi/v1/               # Phase 3：托管 PostgREST Data API 配置
+│   │   ├── gen/                          # 生成的 Go Opaque API + connect-go
+│   │   └── descriptor/pigeon.binpb
+│   │
+│   ├── computeplan/                      # [Go 纯函数库] CU 上下限/跨度/固定规格校验、Scale-to-Zero 取值校验、
+│   │                                     #   PG 参数公式（连接数、池大小、LFC、临时盘）与“需重启参数”判定
+│   ├── pgident/                          # [Go 纯函数库] LSN、TenantID/TimelineID 解析、连接串与 Endpoint 主机名构造
+│   │
+│   ├── core/                             # [Go] 领域实体、状态机与端口接口（零基础设施依赖）
+│   │                                     #   端口：Store / NeonClient / ComputeRuntime / Cache / Jobs / UsageSink / EventSink
+│   │
+│   ├── control/                          # [Go] 核心业务编排引擎（仅依赖 core / computeplan / pgident）
+│   │                                     #   - Project/Branch/Endpoint 生命周期、Operation 与资源锁
+│   │                                     #   - Restore / Reset from Parent / Schema-only / Time Travel 编排
+│   │                                     #   - 只读副本参数同步、Proxy 本地鉴权与唤醒决策（singleflight + generation）
+│   │                                     #   - 计算镜像滚动与维护窗口调度
+│   │
+│   ├── neon/                             # [Go] Neon 数据面客户端（storage_controller / pageserver 透传 / compute_ctl）与 ComputeSpec 构造
+│   │
+│   ├── runtime/                          # [Go] 计算节点运行时后端（均实现 core.ComputeRuntime）
+│   │   ├── neonvm/                       # 生产必须：基于 client-go 编排 NeonVM CRD（VirtualMachine 启停、CU 上下限、
+│   │   │                                 #   autoscaling 标签/注解、extraNetIP、targetRevision、Informer）
+│   │   └── docker/                       # 本地开发与快速 E2E 测试用 Docker 容器运行时
+│   │
+│   ├── store/                            # [Go] PostgreSQL 元数据存储（Atlas 声明式 schema + sqlc + pgx/v5）
+│   ├── jobs/                             # [Go] River 后台任务（Operation 执行、Scale-to-Zero、TTL、归档、槽 GC、
+│   │                                     #   维护重启、项目延迟清理、计量推送）
+│   ├── metering/                         # [Go] 接收 pageserver/proxy/autoscaler-agent 计量推送、去重聚合，生成标准 UsageEvent
+│   ├── webhooks/                         # [Go] 通用出站推送器（Standard Webhooks HMAC-SHA256 签名 / 重试）
+│   ├── cache/                            # [Go] Cache 端口实现：进程内 LRU + 可选 Valkey + 失效广播
+│   ├── crypto/                           # [Go] SCRAM-SHA-256 校验值、AES-256-GCM 信封加密、JWKS / mTLS / API Key 校验
+│   └── dockertest/                       # [Go 叶子库] 基于 Docker Engine API 的测试容器辅助
+│
+├── images/                               # 容器与扩展镜像构建（不污染 neon fork 源码）
+│   ├── compute-node/                     # 复用 neon compute/compute-node.Dockerfile（EXTENSIONS 构建参数裁剪扩展集）
+│   └── extension-repo/                   # 远程扩展包：{base}/{BUILD_TAG}/{arch}/{pg_major}/extensions/{ext}.tar.zst
+│
+├── deploy/                               # 单 Region 部署编排
+│   ├── compose/                          # 本地一键开发栈（pigeon + neon + MinIO）
+│   └── helm/
+│       ├── pigeon/                       # pigeon 控制面 Chart（control + worker + CNPG MetaDB）
+│       └── neon/                         # 单 Region Neon 数据面 Chart（pageserver/safekeeper/broker/sc/proxy/
+│                                         #   endpoint_storage/neon-autoscaling）
+│
+├── tools/
+│   └── nx-go/                            # 本地 Nx 插件：自动从 go.mod 推断 Go 模块项目与任务图
+│
+└── docs/                                 # 双语架构、路线图与 Neon 参考文档
+```
+
+### 3.1 依赖方向
+
+由 `.golangci.yml` 中的 `depguard` 强制执行：
+
+```text
+apps/server ──▶ control ──▶ computeplan / pgident / core
+     │             │
+     │             └──▶ core ──▶ computeplan / pgident
+     ├──▶ neon / runtime/{neonvm,docker} / store / jobs / metering / webhooks / cache / crypto ──▶ core
+     └──▶ proto
+```
+
+- `computeplan` 与 `pgident` 为纯函数库，不包含任何 I/O。
+- `core` 定义领域模型与端口接口，绝不导入基础设施库。
+- 基础设施库（`neon`、`runtime/*`、`store`、`jobs`、`metering`、`webhooks`、`cache`、`crypto`）实现 `core` 端口，彼此互不依赖。
+- 只有 `apps/server` 将具体实现装配进 `control`。
+
+---
+
+## 4. 核心领域模型
+
+本节约束来自 [Neon 官方文档总结](neon/postgres/README.zh-CN.md)，这些语义一旦落进 schema 与 proto 后很难修改，必须在 Phase 1 定型。
+
+### 4.1 资源层级：Project / Branch / Timeline / Endpoint
+
+```text
+Project (1:1 Neon Tenant, pg_version 创建后不可变且当前只接受 19, region 不可变)
+ ├── Branch (稳定 branch_id / 名称 / 连接串)  ──current_timeline_id──▶ Timeline (不可变存储对象)
+ │    ├── Endpoint read_write (≤1)  ─┐
+ │    ├── Endpoint read_only  (≤N)  ─┴─ 由 ComputeRuntime 实例化为 NeonVM
+ │    ├── Role (分支级, 子分支继承)
+ │    └── Database (分支级)
+ └── Operation (所有异步变更)
+```
+
+- **Branch ≠ Timeline**：Neon 的 Instant Restore 与 Reset from Parent 要求分支 ID、名称、Compute 与连接串**保持不变**，数据被替换为另一个时间点的状态。存储层 Timeline 不可变，且 Neon 存储层**没有 restore/swap API**（已对照源码确认），因此 Restore 完全由 Pigeon 编排：在源 Timeline 的目标 LSN 上以 Branch 模式新建 Timeline（`POST /v1/tenant/:id/timeline`，`ancestor_timeline_id` + `ancestor_start_lsn`）→ 原子切换 `branches.current_timeline_id` → 重启 Compute 使其加载新 Timeline 的 ComputeSpec → 旧 Timeline 挂到新建的备份分支（`{name}_old_{head_timestamp}`）。`branches` 与 `timelines` 必须分表。
+- **统一 Restore 原语**：Neon API 用同一个 `restore`（`source_branch_id` + 可选 `source_timestamp`/`source_lsn` + `preserve_under_name`）同时表达“恢复到自身历史”“恢复到其他分支”“Reset from Parent（源 = 父分支 HEAD）”。Pigeon proto 只暴露一个 `RestoreBranch` RPC，Reset from Parent 作为其便捷封装。
+- **Restore 规则**（写入状态机）：
+  - 恢复到自身历史、或分支有子分支时，`preserve_under_name` 必填；子分支随之迁移到备份分支，备份分支默认不带 Compute。
+  - 根分支从其他分支恢复后变为子分支（失去快照/备份计划资格）；备份分支成为新根分支。
+  - 恢复会删除该分支上的所有复制槽，且不自动重建；子分支启动前清除继承的 `pg_subscription`（创建、重置、恢复均适用）。
+  - 从快照恢复的分支在恢复完成前不支持 PITR；其子分支 24 小时内不能 Reset from Parent。
+  - 时间戳 → LSN：经 `storage_controller` 透传调用 pageserver `GET /v1/tenant/:id/timeline/:tl/get_lsn_by_timestamp?timestamp=<RFC3339>&with_lease=true`（只走 shard 0），返回 `{lsn, kind: present|future|past|nodata}`；`kind=past`/`nodata` 映射为“超出历史窗口”错误，`with_lease` 在建 Timeline 前为该 LSN 加租约防止被 GC。
+  - 根分支从其他分支恢复后需要成为独立根 Timeline 时，调用 `PUT .../detach_ancestor`（开销大、可能超时需重试；v1 行为要求祖先为根 Timeline），因此放在 Operation 的独立可重入步骤中。
+- **分支类型与约束**：根分支、默认分支、受保护分支、Schema-only 分支（独立根 Timeline，无父分支，不可 Reset；存储层无原生支持，由 Pigeon 以 Bootstrap 模式建 Timeline + `pg_dump --schema-only` / 恢复编排）、备份分支、过期分支。TTL 不能设在受保护分支、默认分支与有子分支的分支上；过期分支不能作为父分支；`expires_at` 最长 30 天，并保存只读的 `ttl_interval_seconds`，Reset 后按其重算。
+- **历史窗口**：`history_retention_seconds` 必须在创建 Tenant 时及每次修改时经 `PATCH /v1/tenant/config` 显式下发为 `pitr_interval`——pageserver 默认值是 **7 天**，不下发会导致超额保留 WAL 与存储计费偏差。
+- **归档**：`PUT .../archival_config {"state":"Archived"|"Unarchived"}`；已归档且无子 Timeline 的 Timeline 由 pageserver 自动卸载（offload）到对象存储，Pigeon 只需维护归档状态与解档延迟语义。
+- **软删除**：项目删除后保留 7 天可恢复（`deleted_at` + 延迟清理任务）；期间已过期的分支不随项目恢复。
+
+### 4.2 配置三层：Limits / Defaults / Endpoint Settings
+
+| 层级 | 归属 | 作用 |
+| :--- | :--- | :--- |
+| **`ProjectLimits`** | 上层平台下发（套餐翻译结果） | 硬上限，Pigeon 在所有写路径强制校验（见 §5.2）。 |
+| **`ProjectDefaults`**（对应 Neon `default_endpoint_settings`） | 项目所有者可改 | 仅对**新建** Compute 生效，不回写已有 Compute。 |
+| **`EndpointSettings`** | 每个 Compute | 实际生效值：`min_cu`、`max_cu`、`suspend_timeout_seconds`、`pg_settings` 白名单等。 |
+
+`libs/computeplan` 以纯函数实现以下规则与公式（数值取自 Neon 文档，作为默认值，可按运维配置覆盖）：
+
+| 项 | 规则 |
+| :--- | :--- |
+| CU 范围 | 自动扩缩容 0.25–16 CU；`max_cu - min_cu ≤ 8`；1 CU = 1 vCPU + 4 GiB RAM（该定义须与 autoscaler-agent 的 `scaling.computeUnit` 配置一致）。> 16 CU 为固定规格（不扩缩容）。 |
+| `suspend_timeout_seconds` | `0` = 使用默认值（300）；`-1` = 禁用；有效范围 60–604800；> 16 CU 的 Compute 必须为 `-1`。 |
+| `max_connections` | 按 Neon 公式：`compute_size = min(max_cu, 8 × min_cu)`，`max_connections = clamp(floor(compute_size × 450.61), 100, 4000)`，其中 7 个预留给系统角色（`superuser_reserved_connections`）。同时按 Neon 公式计算 `max_worker_processes = 13 + 2 × floor(max_cu)`、`shared_buffers = max(128 MB, (1023 + (1 + max_connections + max_worker_processes) × 256) / 1024 MB)`、`maintenance_work_mem`（按 `min_cu` 内存）。`compute_ctl` 与镜像都**不计算**这些值（镜像默认 `max_connections=100`），必须由 `computeplan` 写入 ComputeSpec 的 `cluster.settings`。均为**需重启参数**，按 CU 上下限静态计算，不随在线扩缩容变化。 |
+| PgBouncer | 镜像内置，监听 `6432`；`pool_mode=transaction`、`max_client_conn=10000`、`default_pool_size = 0.9 × max_connections`、`max_prepared_statements=1000`、`query_wait_timeout=120`。镜像默认值（`default_pool_size=64`、`max_prepared_statements=0`）必须经 ComputeSpec `pgbouncer_settings` 覆盖。 |
+| 缓存 | ≤ 16 CU：LFC 上限由 ComputeSpec 中 `neon.max_file_cache_size` 给出，实际大小由 vm-monitor 随扩缩容设置为 `min(0.75 × 内存, (内存 − 256 MiB) / 1.1)`；≥ 18 CU 固定规格：关闭 LFC（`disable_lfc_resizing`），`shared_buffers` = 75% 内存并使用大页。 |
+| 临时盘 | `max(20 GiB, 15 GiB × max_cu)`，用于 NeonVM 磁盘规格。 |
+| 只读副本 | `max_connections`、`max_prepared_transactions`、`max_locks_per_transaction`、`max_wal_senders`、`max_worker_processes` 不得低于主节点；副本启动时从主节点同步。 |
+| 逻辑复制 | `max_wal_senders=10`、`max_replication_slots=10`、`wal_sender_timeout=10s`、`wal_receiver_timeout=1m`（运维可调）。 |
+
+`computeplan` 需显式区分“可 `SIGHUP` 热加载”与“需重启”的参数：后者变更时由 `control` 生成一个滚动重启 Operation（主节点 `max_cu` 变化时同时重启其只读副本）。
+
+### 4.3 Operation 与并发控制
+
+- 所有异步变更（创建分支、启动/挂起 Compute、Restore、归档/解档、应用配置、删除租户等）均生成一条 `Operation`，字段至少包括：`id`、`project_id`、`branch_id`、`endpoint_id`、`action`、`status`、`error`、`created_at`、`updated_at`。终态：成功 `finished`/`skipped`，失败 `failed`/`error`/`cancelled`。
+- 写 RPC 同步返回资源当前视图及其触发的 Operation 列表（与 Neon `operations` 字段对齐），上层平台可轮询或订阅 Operation webhook。
+- **资源锁**：同一项目/分支上存在未结束的冲突 Operation 时，新的冲突写请求返回 `ABORTED`（REST 映射为 `423 Locked`），客户端指数退避重试；锁粒度与冲突矩阵在 `control` 中集中定义。
+- `Idempotency-Key` 负责请求级去重，Operation 负责执行级状态；二者都写在同一 PG 事务中，River 任务以 Operation ID 作为唯一键。
+- Operation 同时充当系统审计日志（对应 Neon Console 的 System operations），保留期可配置。
+
+### 4.4 Compute 生命周期
+
+- **状态**：`init → starting → active → suspending → idle`，以及 `restarting`、`failed`；每次状态迁移递增 `generation`，ComputeSpec 下发、挂起、唤醒都携带 generation 以防并发竞态（例如挂起与 Proxy 唤醒交错）。每次启动生成新的 `compute_id`，旧 `compute_id` 的 Spec 请求与回调一律拒绝。
+- **Spec 下发**：NeonVM 内的 `compute_ctl` 以 `--control-plane-uri` + `--compute-id` 启动，主动拉取 `GET /compute/api/v2/computes/{compute_id}/spec`（Bearer 令牌），Pigeon 返回 `{spec, status: "attached", compute_ctl_config: {jwks, tls}}`；运行中的变更通过 `POST /configure {spec}` 推送。`/configure` **只做 reload**，任何需重启参数都必须走 Pigeon 的重启 Operation。
+- **唤醒路径必须同步**：Proxy `wake_compute` 不经 River 队列，由 API 进程直接调用 `ComputeRuntime`，并按 `endpoint_id` 做 singleflight 合并；目标是数百毫秒级冷启动。Proxy 自身对唤醒失败最多重试 8 次（100 ms 起、指数 1.6），Pigeon 在 Compute 仍在启动时应阻塞等待就绪而非过早返回地址。返回地址使用 NeonVM `status.extraNetIP`（`-pooler` 端点返回 `:6432`，否则 `:5432`）。唤醒后立即以 `min_cu` 起步。
+- **挂起判定**：`compute_ctl` 每 500 ms 更新一次 `last_active`（已内置豁免：客户端连接、`application_name != 'walproposer'` 的 walsender、活跃订阅、autovacuum worker），Pigeon 只需轮询 `GET /status` 并比较 `last_active` 与 `suspend_timeout_seconds`。`compute_ctl` **不会自行挂起**，判定与执行均由 Pigeon 负责：`POST /terminate?mode=fast`（返回最终 LSN）→ 删除 NeonVM → 递增 generation。
+- **热迁移**：节点饱和时由 autoscale-scheduler 发起 `VirtualMachineMigration`；迁移后 Pod IP 改变而 `extraNetIP` 不变，这正是唤醒地址必须使用 `extraNetIP` 的原因。
+- **Time Travel 查询**：Proxy 将连接参数 `neon_lsn` / `neon_timestamp` 透传为 `wake_compute` 的 `options[lsn|timestamp]`，Pigeon 据此启动一个 `ComputeMode::Static(lsn)` 的临时只读 Compute（`compute_ctl` 自动续租该 LSN），不计入 `max_active_computes`，空闲即回收。
+- **准入控制**：并发活跃 Compute 数（只计非默认分支上的 Compute；默认分支与已挂起的 Compute 不计入）超过 `max_active_computes` 时，新 Compute 保持挂起并返回明确错误。
+- **镜像更新与维护**：Compute 镜像（含 PG 小版本与安全补丁）只在 Compute 重启时生效。Pigeon 记录每个 Compute 的镜像版本与连续运行时长，在项目的 `maintenance_window`（星期 + UTC 时段）内对超过阈值（默认 28 天）未重启的 Compute 发起滚动重启，并提前发出 `maintenance_scheduled` 事件。重启与挂起后的缓存预热依赖 `endpoint_storage` 组件：ComputeSpec 设置 `endpoint_storage_addr`/`endpoint_storage_token`、`offload_lfc_interval_seconds` 与 `autoprewarm`，`compute_ctl` 会周期性将 LFC 状态卸载到 `{tenant}/{timeline}/{endpoint}/lfc_state` 并在启动时预热。不缩容的 Compute（含 > 16 CU 固定规格）必须依赖此机制才能拿到更新。
+- **会话状态**：挂起/重启会丢失临时表、预备语句、内存统计与 `pg_stat_statements` 数据，这是产品语义，需在 API 文档中说明。
+
+### 4.5 角色与凭据
+
+- 角色、数据库均为**分支级**资源，创建子分支时继承父分支的角色与密码（受保护分支可配置为重新生成密码）；每分支最多 500 个角色。
+- 经 API 创建的角色加入 `neon_superuser`；保留名称：`pg_*`、`neon_superuser`、`cloud_admin`、`zenith_admin`、`public`、`none`、`web_access`、`token_roles`；保留数据库名：`postgres`、`template0`、`template1`。
+- Pigeon 只持久化 SCRAM-SHA-256 校验值（`SCRAM-SHA-256$<iter>:<salt>$<StoredKey>:<ServerKey>`）：Proxy 从 `get_endpoint_access_control.role_secret` 取得它，ComputeSpec `cluster.roles[].encrypted_password` 以 `SCRAM-SHA-256` 开头时 `compute_ctl` 原样写入，二者共用同一份数据。
+- 逻辑复制开关为**单向**操作：开启后 `wal_level=logical` 不可回退，并触发项目内所有 Compute 的滚动重启 Operation。
+
+### 4.6 可观测性的两条管线
+
+1. **控制面自身遥测**：Pigeon 进程的 OTel trace/log/metric，指标保持低基数。
+2. **租户遥测**：Compute 镜像内置 `sql_exporter`（`:9399`，另有供 autoscaling 使用的 `:9499`）、`postgres_exporter` 与 `pgbouncer_exporter`，**没有 node_exporter**，主机级指标需由 NeonVM/autoscaler-agent 侧补齐或在镜像中追加；Postgres 日志由 ComputeSpec `logs_export_host` 指定 rsyslog 目标导出。上述数据按 `project_id`、`endpoint_id`、`branch_id`、`compute_role` 打标签，经独立的 Collector 按项目路由到 OTLP/Prometheus 远端或上层平台。挂起期间与 Time Travel 等临时 Compute 不产生租户遥测。
+
+两条管线物理隔离，避免租户高基数标签进入控制面指标存储。
+
+---
+
+## 5. 核心集成契约
+
+### 5.1 Pigeon ↔ Neon 数据面边界
+
+**兼容基线**：以下契约已对照源码核实，基线为 `neon` @ `fa504217c`（2026-08-31）与 `neon-autoscaling` @ `a4bce09e`（2025-09-23）。升级任一仓库时须重新核对本节，并以契约测试（录制的请求/响应样例）兜底。
+
+Pigeon 通过 6 条接口与 Neon 数据面交互，无需改动 Neon 核心业务逻辑：
+
+1. **Pigeon → `storage_controller`（EdDSA JWT；`/v1/...` 用 `pageserverapi` scope，`/control/v1/...` 用 `admin` scope）**：
+   - Tenant 创建/删除与配置：`PATCH /v1/tenant/config`（`pitr_interval`、`gc_horizon`、`lsn_lease_length` 等，见 §4.1）。
+   - Timeline：`POST /v1/tenant/:id/timeline` 的 Branch（`ancestor_timeline_id` + `ancestor_start_lsn`）、Bootstrap（`pg_version`）与 ImportPgdata 三种模式；`PUT .../archival_config`；`PUT .../detach_ancestor`。
+   - 只读查询（`get_lsn_by_timestamp`、`lsn_lease` 等）经 storcon 透传到 pageserver。
+2. **`storage_controller` → Pigeon（`--control-plane-url` + `--control-plane-jwt-token`，非开发模式必配）**：
+   - `PUT notify-attach {tenant_id, preferred_az, stripe_size, shards:[{node_id, shard_number}]}`：Pigeon 将 `node_id` 映射为 pageserver 地址，更新该 Tenant 所有运行中 Compute 的 `pageserver_connection_info` 并 `/configure`。
+   - `PUT notify-safekeepers {tenant_id, timeline_id, generation, safekeepers:[{id, hostname}]}`：更新 `safekeepers_generation` 与 `safekeeper_connstrings`。
+   - `PUT import_complete {tenant_id, timeline_id, error}`：ImportPgdata 完成回调，推进对应 Operation。
+   - 响应语义：`2xx` 已生效；`423` 表示“已记录但暂未应用”，storcon 稍后重发（Pigeon 在该 Tenant 有冲突 Operation 时返回 423）；`429` 让 storcon 退避 5 s；`502/503/504` 重试；`400/401/403` 视为致命。
+3. **`proxy` → Pigeon（`cplane-v1` 协议，`--auth-backend control-plane --auth-endpoint <base>`，Bearer `NEON_PROXY_TO_CONTROLPLANE_TOKEN`）**：
+   - Endpoint ID 取自 SNI 首个标签、`options=endpoint=<id>` 或密码前缀 `endpoint=<id>;<pw>`；Proxy 内**没有** PgBouncer 逻辑，`endpointish` 以 `-pooler` 结尾时由 Pigeon 在 `wake_compute` 中返回 `6432` 端口。
+   - `GET get_endpoint_access_control?endpointish&role&...` → `{role_secret, project_id, allowed_ips, allowed_vpc_endpoint_ids, block_public_connections, block_vpc_connections, rate_limits}`。响应里**没有“冻结”字段**，冻结只能以错误表达。
+   - `GET wake_compute?endpointish&options[...]` → `{address: "host:port", aux: {endpoint_id, project_id, branch_id, compute_id, cold_start_info}}`。
+   - `GET endpoints/{id}/jwks` → JWT 鉴权（pg_session_jwt / Data API）所需的 JWKS 列表。
+   - 错误体：`{error, status: {code, message, details: {error_info: {reason}, retry_info: {retry_delay_ms}, user_facing_message: {message}}}}`。`reason` 决定 Proxy 行为：`ENDPOINT_NOT_FOUND`/`ENDPOINT_DISABLED`/`WRONG_LSN_OR_TIMESTAMP` 等为不可重试；`RUNNING_OPERATIONS`/`LOCK_ALREADY_TAKEN`/`ENDPOINT_IDLE`/`PROJECT_UNDER_MAINTENANCE` 或携带 `retry_info` 的为可重试；`*_QUOTA_EXCEEDED`/`ACTIVE_ENDPOINTS_LIMIT_EXCEEDED` 为配额错误。错误在 Proxy 缓存 30 s（或 `retry_delay_ms`）。
+   - **缓存与失效**：Proxy 缓存访问控制信息 4 分钟（按去掉 `-pooler` 的 Endpoint 归一化），唤醒结果按空闲 4 分钟缓存且仅在连接 Compute 失败时淘汰。改密、白名单变更、冻结必须由 Pigeon 向 Valkey 频道 `neondb-proxy-ws-updates` 发布 `{"topic": "/endpoint_settings_update" | "/project_settings_update" | "/role_setting_update" | "/account_settings_update", "data": "<json>"}`，Proxy 会在 20 s 后再失效一次以覆盖竞态。
+4. **`compute_ctl` ↔ Pigeon**：
+   - `compute_ctl` → Pigeon：启动时拉取 `GET /compute/api/v2/computes/{compute_id}/spec`（Bearer `NEON_CONTROL_PLANE_TOKEN`），见 §4.4。
+   - Pigeon → `compute_ctl :3080`（外部端口，EdDSA JWT，claims `{compute_id, scope, audience}`）：`GET /status`（`status`、`last_active`、`error`）、`POST /configure`、`POST /terminate?mode=fast|immediate`（返回 LSN）、`/lfc/prewarm`、`/lfc/offload`、`/promote`（只读副本提升）、`/metrics`、`/insights`。`:3081` 为内部端口，不对 Pigeon 暴露。
+   - ComputeSpec 关键字段：`cluster{roles, databases, settings}`、`pageserver_connection_info`、`safekeepers_generation`/`safekeeper_connstrings`、`mode`（Primary/Replica/Static(lsn)）、`pgbouncer_settings`、`drop_subscriptions_before_start`、`suspend_timeout_seconds`、`autoprewarm`/`offload_lfc_interval_seconds`/`endpoint_storage_addr`/`endpoint_storage_token`、`remote_extensions`、`logs_export_host`、`audit_log_level`、`storage_auth_token`。
+5. **Pigeon ↔ NeonVM / neon-autoscaling（Kubernetes API）**：VirtualMachine 必须带标签 `autoscaling.neon.tech/enabled="true"`、`neon/endpoint-id`、`neon/project-id`（可选 `autoscaling.neon.tech/auto-migration-enabled`），注解 `autoscaling.neon.tech/bounds`（CU 上下限）与 `autoscaling.neon.tech/billing-endpoint-id`（否则不计费），并设置 `spec.schedulerName: autoscale-scheduler`。`guest.cpus`/`memorySlots` 的 `min/max/use` 对应 CU；`targetRevision` → `status.currentRevision` 用于确认变更已生效；`status.phase` 与 `extraNetIP` 驱动状态机与路由。autoscaling 仓库**不含**缩容至零逻辑，这一层完全由 Pigeon 负责。
+6. **计量推送 → Pigeon**：三个来源均 POST `{"events": [...]}`（consumption_metrics 格式），失败批次会被**直接丢弃**，因此接收端必须幂等且在重复事件上返回 `2xx`（pageserver 将 `4xx` 视为永久失败），并建议同时开启各组件的对象存储备份用于对账：
+   - **pageserver**（`metric_collection_endpoint`，默认 10 分钟）：每 Timeline 的 `written_size`、`written_data_bytes_delta`、`written_size_since_parent`、`pitr_history_size_since_parent`、`timeline_logical_size`，以及每 Tenant 的 `remote_storage_size`、`synthetic_storage_size`；带 `idempotency_key`。
+   - **proxy**（`--metric-collection-endpoint`）：增量事件 `proxy_io_bytes_per_client`，带 `endpoint_id`、`branch_id`、`direction`（egress/ingress），**不带** `project_id`，且**不带鉴权头**，接收端点必须靠网络策略隔离。
+   - **autoscaler-agent**（`<url>/usage_events`）：增量事件 `effective_compute_seconds`（已分配 vCPU 秒，按区间最小值计，偏向少计）与 `active_time_seconds`，按 `endpoint_id` 归属。safekeeper 与 storcon 不推送计量。
+
+**Fork 原则**：`neon` 与 `neon-postgres` 都是我们自主维护的 fork（上游公开仓库已停止更新）。`neon` fork 承载 PG 19 适配（一项内核级工程，见[内核分支文档](postgres-fork.zh-CN.md) §4）、S3 兼容存储特性（`libs/remote_storage/src/s3_bucket.rs`）与 `pgxn/neon` 底层缺陷修复；`neon-postgres` 只维护 `REL_19_STABLE_neon` 一个分支。任何内核修改都按该文档 §3 的准入原则、补丁台账与验证闸门进行；多租户与控制逻辑一律不进入 fork。
+
+### 5.2 上层云平台 ↔ Pigeon 开放契约
+
+为保证可被任意云平台或自托管环境复用，Pigeon 定义 4 条平台无关契约：
+
+1. **上行控制 API（`libs/proto`）**：Connect / gRPC / Vanguard REST；所有写操作支持 `Idempotency-Key` 幂等头并经 `protovalidate` 校验；异步变更返回 `Operation`（§4.3），冲突返回 `ABORTED` / `423 Locked`。
+2. **身份鉴权解耦**：不内置用户/组织表；支持静态管理 API Key（自托管）或 **mTLS + 外部 JWKS 短期 JWT**（云平台模式，令牌绑定 `scope` 与目标 `region_id`）。
+3. **套餐无关的纯数值配额**：上层平台将商业套餐翻译为显式数值 `ProjectLimits` 下发，字段包括：
+   - 计算：`min_cu`、`max_cu`、`allow_fixed_size_compute`、`suspend_timeout_min_seconds`、`suspend_timeout_max_seconds`、`allow_disable_suspend`、`max_active_computes`；
+   - 历史与存储：`history_retention_max_seconds`、`storage_quota_bytes`、`max_schema_only_branch_bytes`；
+   - 数量：`max_branches`、`max_unarchived_branches`、`max_root_branches`、`max_read_replicas_per_branch`、`max_roles_per_branch`；
+   - 状态：`suspended`。
+
+   欠费或风控冻结采用**推模式**。设置 `suspended: true` 后，Pigeon 按以下顺序执行一个冻结 Operation：
+   1. `get_endpoint_access_control` / `wake_compute` 开始返回错误（`ENDPOINT_DISABLED`，或配额类 `reason`），附带面向用户的提示；
+   2. 向 Valkey 发布 `/project_settings_update`，使所有 Proxy 立即丢弃缓存；
+   3. 对该项目所有 Compute 执行 `/terminate` 并删除 NeonVM，已有连接随之断开，Proxy 的唤醒缓存在重连失败时自动淘汰。
+4. **下行计量与事件推送（`libs/webhooks`）**：Pigeon 按固定窗口（如 1–5 分钟）批量聚合用量，通过 River 事务入队与 **Standard Webhooks**（HMAC-SHA256，带唯一 `event_id`）幂等推送给上层平台：
+   - `compute_cu_seconds`：由 autoscaler-agent 的 `effective_compute_seconds`（vCPU 秒）÷ 每 CU 的 vCPU 数得到，按 `endpoint_id` 关联回主节点、只读副本与临时 Compute；Docker 运行时没有 autoscaler-agent，由 Pigeon 按启停时长 × 固定 CU 合成；
+   - `root_storage_bytes` 与 `child_storage_bytes`：来自 pageserver 的 `timeline_logical_size` 与 `written_size_since_parent`，根分支计实际数据大小，子分支计 min(累计变更, 逻辑大小)；
+   - `history_bytes`：来自 pageserver 的 `pitr_history_size_since_parent`；
+   - `data_transfer_bytes`：来自 proxy 的 `proxy_io_bytes_per_client`（`direction=egress`），Pigeon 按 `endpoint_id` 补全 `project_id`；
+   - 生命周期事件：Operation 状态变更、`maintenance_scheduled`、分支归档/过期、项目删除/恢复。
+
+---
+
+## 6. 单 Region 部署拓扑
+
+每个 Region 通过 `deploy/helm/neon` 与 `deploy/helm/pigeon` 部署在一套独立的 Kubernetes 集群中：
+
+- **无状态 Deployment**：`neon-proxy`（挂 L4 TLS SNI LoadBalancer）、`pigeon`（`api` 与 `worker` 角色）、`storage_broker`、`storage_controller`、`endpoint_storage`（LFC 状态卸载/预热）、`neonvm-controller`、`autoscale-scheduler`、租户遥测 Collector。
+- **Valkey**（生产必选，主从或 Sentinel 高可用）：Proxy 缓存失效频道、查询取消键与 Pigeon 副本间缓存失效广播。
+- **DaemonSet**：`autoscaler-agent`（运行在计算工作节点上，`scaling.computeUnit` 与计费端点指向 Pigeon）、`neonvm-vxlan-controller` + Multus/Whereabouts（提供 `extraNetIP` 覆盖网络，热迁移后地址不变）、`generic-device-plugin`（向 VM Pod 暴露 `/dev/kvm` 与 `vhost-net`；开发集群可关闭 `enableAcceleration` 以无 KVM 运行）。
+- **Kubernetes 版本**：跟随 neon-autoscaling 基线，当前为 **1.31**（编译与测试版本，不是 Pigeon 自身的最低要求）。`autoscale-scheduler` 是编译进 `k8s.io/kubernetes` v1.31.7 调度框架的 kube-scheduler 插件，`client-go` 锁定 v0.31.7，kind/k3d 测试集群为 1.31.6，因此集群版本必须处于与 1.31 的版本偏差范围内。升级 Kubernetes 必须同步升级 autoscaling 组件（按其 `UPDATING-K8S.md` 更新 `go.mod`、Makefile 工具与 cluster-autoscaler 补丁），不能单独升级集群。注意：1.31 已超出上游社区支持期，见路线图 Phase 1b 风险项。
+- **动态计算节点**：由 `libs/runtime/neonvm` 编排的 `NeonVM` CRD，挂载本地 NVMe `emptyDir` 作为 LFC 缓存与临时盘（按 §4.2 公式确定容量）；节点饱和时由 NeonVM 热迁移。
+- **有状态 StatefulSet（Headless Service）**：
+  - `safekeeper`（3 副本跨可用区反亲和，使用低延迟高 IOPS SSD PVC）。
+  - `pageserver`（存储优化节点，挂载大本地 NVMe 热层缓存并启用 `O_DIRECT`）。
+- **高可靠元数据库**：托管 PG 或 CloudNativePG（CNPG）高可用集群，承载 `storage_controller` 元数据（保存防脑裂 Generation 号）以及 `pigeon` 元数据、Operation 与 River 队列表。
+- **对象存储**：同区域对齐的 S3 兼容存储桶（如配置区域 Hint 的 Cloudflare R2、同网络区域免内网流量费的 Hetzner Object Storage，或 AWS S3）。
+- **出站 NAT IP**：Region 的出站 NAT 地址需固定并对外公布（Neon 作为逻辑复制订阅端时，外部发布端需放行这些 IP）。

@@ -1,0 +1,171 @@
+# PG 19 数据面开发计划
+
+> [English](pg19-dev-plan.md) | **简体中文**
+
+> 相关文档：[PostgreSQL 内核分支与修改工作流](postgres-fork.zh-CN.md) · [实施路线图](roadmap.zh-CN.md) · [架构蓝图](architecture.zh-CN.md)
+
+本文把 PG 19 移植拆成可执行的任务，为每个任务指定所属仓库、先后顺序、负责角色和验收标准。其余内容由另外两份文档负责：
+
+- [postgres-fork](postgres-fork.zh-CN.md) 讲**为什么做、做什么**：Neon 补丁清单、修改工作流、可行性评估和扩展就绪度。
+- [路线图](roadmap.zh-CN.md) 说明这项工作和 Pigeon 控制面的关系，也就是其中的"并行工作流 — PG 19 内核移植"。
+
+如有重叠，以这两份文档为准。
+
+## 1. 范围与仓库
+
+以下为 2026-12-07 的状态。所有仓库都应作为同级检出放在 `pigeon` 的上一层目录中（见 [AGENTS.md](../AGENTS.zh-CN.md)）。
+
+| 仓库 | Origin / 上游 | 角色 | 当前状态 | 工作分支 |
+| :--- | :--- | :--- | :--- | :--- |
+| `neon-postgres` | `caredai/neon-postgres` ← `neondatabase/postgres` + postgresql.org | 带 Neon 补丁的 PostgreSQL 内核 | `main` 在 `0061a6b2d20`；已推送的最新分支是 `REL_18_STABLE_neon`（18.2）。已添加 `upstream-pg` 和 `neon-upstream` 两个 remote，并抓取了上游 `REL_19_STABLE` 和 `REL_19_*` 系列 tag。`REL_19_STABLE_neon` 已在本地基于 `REL_19_0`（`5c839a2a08b`）建立，截至 2026-12-07 已合入台账 A、B 两组，尚未推送 | `REL_19_STABLE_neon` |
+| `neon` | `caredai/neon` ← `neondatabase/neon`（冻结在 `fa504217c`） | pageserver、safekeeper、proxy、`compute_ctl`、`pgxn/*`、Compute 镜像 | 只支持 v14–v17；`vendor/` 未检出 | `main`（专题分支命名为 `<topic>/v19`） |
+| `neon-autoscaling` | `caredai/neon-autoscaling` ← `neondatabase/autoscaling` | NeonVM、autoscaler-agent、调度器插件 | `main` 在 `a4bce09e`（2025-09-23）；上游有更新的提交（2025-12-16） | `main` |
+| `pg_graphql` | `caredai/pg_graphql` ← `supabase/pg_graphql` | GraphQL 扩展 | `master` 同上游 v1.6.3，最多支持 PG 18；PG 19 支持在上游 PR #667 中，尚未合并 | `pg19` |
+| `pg_jsonschema` | `caredai/pg_jsonschema` ← `supabase/pg_jsonschema` | JSON Schema 扩展 | `master` 同上游，最多支持 PG 18；PG 19 支持在上游 PR #111 中，尚未合并 | `pg19` |
+| `h3-pg` | `caredai/h3-pg` ← `postgis/h3-pg`（原 `zachasme/h3-pg`） | H3 地理索引 | `main`（`f8868e0`）的 CI 已经在测 PG 19（提交 `7b3f547`，2026-06-30）；最新发布版 v4.5.0 早于这次提交 | `main`（固定 commit） |
+| `pigeon` | `caredai/pigeon` | 控制面与 `images/` 构建 | 目前只有文档 | `main` |
+
+**无需 fork 的扩展**在 `neon/compute/compute-node.Dockerfile` 中按版本固定（见 [postgres-fork §2.4](postgres-fork.zh-CN.md)）：`pg_session_jwt`、`anon`、`pg_tiktoken`、`pg_repack`、`timescaledb`、`pg_partman`。
+
+## 2. 工作原则
+
+- **M3 之前 v17 一直是开发基线。** Pigeon Phase 0–1b 基于 v17 开发，所以移植期间 `neon` 必须始终能在 v17 上构建并通过测试。v17 到 M4 才移除。
+- **先删再加。** **先**把 v14–v16 从 `neon` 里删掉（任务 N1）。这样就不必抓取三棵永远不会发布的 PG 源码树，之后的每份 diff、每个 CI 矩阵和每次测试也都会变小。
+- **先正确，后性能。** v19 先用 `io_method=sync` 和同步的 smgr 读路径跑通。AIO 和预取放到单独阶段（N9），并且要在 WAL 逐页比对（Q2）这道安全网就位之后做。
+- **保留来源。** 前移 Neon 的提交时用 `git cherry-pick -x`，保留原作者。我们自己的修改加 `[pigeon]` 前缀，并登记到台账（postgres-fork §3.3）。
+- **小步提交，过闸门再合并。** 每个任务以一个或多个 PR 合入我们的 fork，每个 PR 都要通过 postgres-fork §3.5 中适用的闸门。
+- **扩展补丁便于回归上游。** `pg_graphql`、`pg_jsonschema`、`h3-pg` 这几个 fork 的改动保持最小，上游一发版就可以丢掉。
+
+## 3. 工作流与任务
+
+任务编号：**P** = `neon-postgres`，**N** = `neon` 核心，**X** = Compute 镜像与扩展，**A** = `neon-autoscaling`，**I** = Pigeon 集成，**Q** = 测试、CI 与加固。工作量单位为人周。
+
+### 3.1 P — `neon-postgres` 内核分支
+
+| 编号 | 任务 | 依赖 | 工作量 | 验收 |
+| :--- | :--- | :--- | :--- | :--- |
+| P1 | 添加 `upstream-pg` 和 `neon-upstream` 两个 remote；抓取 `REL_19_STABLE` 和 `REL_19_0` tag；从 `REL_19_0` 建立 `REL_19_STABLE_neon`，并在 GitHub 上设为保护分支 | — | 0.5 | 分支已推送；`.gitmodules` 和 CI 指向它 |
+| P2 | **补丁台账**：把 `REL_18_STABLE_neon` 自 `Stamp 18.2` 以来的 103 个非合并提交分组，包括构建/测试基础设施、smgr API 与 AIO 钩子、WAL 格式变更（`t_cid`、全零页）、启动与 `neon.signal`、SLRU 按需下载、walproposer/复制钩子、LFC/预取钩子，以及其他。在 `PATCHES.md` 中写明每个提交的分组、在 PG 19 上的状态和移除路径 | P1 | 1 | 所有提交都已分组，并经内核负责人评审 |
+| P3 | **按组前移**，依赖顺序为：基础设施 → smgr/AIO 钩子 → WAL 格式 → 启动/SLRU → walproposer → 其余。每组一个 `<group>/v19` 专题分支 | P2 | 2–3 | 每组都能在 `-Werror` 下构建通过；台账已更新 |
+| P4 | 原生回归：跑 `make check-world`，把 Neon 的预期差异（`fsync`、表空间等）记为预期输出 | P3 | 0.5–1 | 除有文档记录的预期差异外全部通过 |
+| P5 | 打 tag `REL_19_0_neon`，并让 `neon` 的 `vendor/postgres-v19` 指向它 | P4 | — | **M1** |
+| P6 | **小版本合并演练**：按 postgres-fork §3.4 的流程合并 19.1（预计 2027-02-11 左右发布） | P5 | 0.5 | 在发布后 7 天内完成合并并打 tag |
+
+### 3.2 N — `neon` 核心适配
+
+| 编号 | 任务 | 依赖 | 工作量 | 验收 |
+| :--- | :--- | :--- | :--- | :--- |
+| N1 | **裁剪到只剩 v17**：从以下位置删除 v14/v15/v16：`Makefile` 的 `POSTGRES_VERSIONS`、`.gitmodules`、`vendor/revisions.json`、`postgres_ffi` 版本宏、`pg_constants_v1[456].rs`、`walrecord.rs` / `decoder.rs` / `walingest.rs` 的对应分支、`compute-node.Dockerfile` 的 case、`compute/patches/*v1[456]*`、`test_runner` 的 `PgVersion` 枚举与 skip 标记，以及 CI 矩阵。把 `use postgres_ffi::v14::…` 改指向 v17；在 v17 上重新生成基于 v14 的 pageserver 测试夹具（`short_v14_redo.page` 等） | — | 1–2 | `make` 与 `cargo test` 通过；`test_runner` 回归在 v17 上通过 |
+| N2 | **v19 脚手架**：添加 `vendor/postgres-v19` 子模块（指向我们的 `REL_19_STABLE_neon`），并设 `POSTGRES_VERSIONS = v19 v17`。让 `walproposer-lib`、`neon-pgindent` 和 `libs/walproposer/build.rs` 从变量读取版本，不再写死 v17。放宽 `PgVersionId`，使其接受 `190000..200000` | N1、P3（基础设施组） | 0.5–1 | v19 内核和 Rust workspace 能编译（C 扩展暂时可以失败） |
+| N3 | **`postgres_ffi` v19**：添加 bindgen 目标、`pg_constants_v19.rs`、版本列表宏，以及 `XLOG_PAGE_MAGIC` / 控制文件校验 | N2 | 1 | `postgres_ffi` 的单元测试在 v19 上通过 |
+| N4 | **WAL 格式审查（17 → 19）**：对比 `src/include/access/*_xlog.h`、`xlogrecord.h`、`rmgrlist.h`、`catalog/pg_control.h` 以及 `storage/` 下的 standby 与锁定义，写一份列出每处记录变更的审查说明。据此更新 `walrecord.rs`、`wal_decoder/decoder.rs`、pageserver 的 `walingest.rs`（`PG14..=PG17` 范围和 `>= PG17` 分支），以及处理数据目录布局变化的 `basebackup.rs` | N3 | 2–4 | 审查说明由两人签字确认；每种变更过的记录都有解码单元测试覆盖 |
+| N5 | **`pgxn` 编译与兼容修复**：在 `neon_pgversioncompat.h` 中给 `INT64_HEX_FORMAT` 加条件保护；把 `neon_rmgr_decode.c` 的 `== 16`/`== 17` 改成经过审查的 `>=` 判断；逐一过一遍全部 123 处 `PG_VERSION_NUM` 条件 | N2 | 1 | `pgxn/*` 全部能在 v17 和 v19 上以 `-Werror` 构建通过 |
+| N6 | **PG 19 上的同步 smgr**：使用 P3 提供的内核钩子，在 `io_method=sync`、不启用 AIO 的前提下，把 `pagestore_smgr.c` 适配到 PG 18+ 的 smgr 接口；同时适配 `neon_walredo` 的 `inmem_smgr.c`/`walredoproc.c` 和 `walproposer_pg.c` | N5、P3（smgr 组） | 3–5 | v19 Compute 能启动并从 pageserver 读页；`pgbench -i` 和一次短时压测成功 |
+| N7 | **`compute_tools` 与 spec**：`extension_server.rs` 能解析 `"19"`；`compute_ctl` 输出 PG 19 的 GUC（`io_method`、预加载 `pg_plan_advice` 等）；PG 19 的 `max_connections` / `shared_buffers` 按 Neon 公式设置 | N2 | 0.5–1 | `compute_ctl` 能根据 Pigeon 的 ComputeSpec 拉起 v19 Compute |
+| N8 | **`test_runner` 支持 v19**：添加 `PgVersion.V19`，让 `DEFAULT_PG_VERSION` 可配置，逐一处理约 31 处 skip 标记，并补充 v19 兼容性快照 | N1、N6 | 1–2 | 核心测试套件（`regress`、`test_branching`、`test_pitr`、`test_replica`、`test_logical_replication`）在 v19 上通过 → **M2** |
+| N9 | **AIO 与预取**：在 communicator/预取路径上实现 `smgr_startreadv`，验证 `io_method=worker`，并重新调优 LFC 和预取 | N8、Q2 | 3–5 | Q4 基准不低于 v17，Q2 比对差异为零 |
+| N10 | **只保留 v19**：用 N1 的方式删掉 v17，把 v19 设为唯一默认版本 | M3 | 0.5–1 | **M4** |
+
+### 3.3 X — Compute 镜像与扩展
+
+| 编号 | 任务 | 依赖 | 工作量 | 验收 |
+| :--- | :--- | :--- | :--- | :--- |
+| X1 | **Dockerfile 的 v19 分支**：在 `compute-node.Dockerfile` 约 15 个 `case "${PG_VERSION}"` 中加入 v19；把 `contrib_pg17.patch`、`pg_stat_statements_pg17.patch`、`pg_hint_plan_v17.patch`、`pgaudit-parallel_workers-v17.patch`、`cloud_regress_pg17.patch` 移植到 v19 | N5 | 1–1.5 | v19 镜像能在 amd64 和 arm64 上构建 |
+| X2 | **一级扩展**：为 `pgvector`、`postgis`、`pg_cron`、`wal2json`、`pg_stat_statements`、`pgaudit`、`pg_hint_plan` 选定支持 PG 19 的版本，并更新各自的扩展补丁 | X1 | 1–2 | 在 v19 上 `CREATE EXTENSION` 和各扩展自带的测试都通过 |
+| X3 | **Phase 3 所需扩展**：`pg_session_jwt` 固定到 `main` 的 `137bbd39fb`（pgrx 0.19.5）；`anon` 用 3.4.0 并 rebase `anon_v2.patch`，保留在 `neon.unstable_extensions` 中；`pg_tiktoken` 固定到 `main` 的 `99cb61d1f6`；`pg_repack` 固定到 `master` 的某个 commit，并 rebase `pg_repack.patch` | X1 | 1 | 同 X2；anon 的授权对 `neon.privileged_role_name` 生效 |
+| X4 | **`pg_graphql` / `pg_jsonschema` fork**：在 `pg19` 分支上应用上游 PR #667 和 #111（pgrx 0.20.1），并加上针对我们 `REL_19_STABLE_neon` 的 CI。打 tag `v<上游版本>-caredai.N`。移植 `pg_graphql.patch`（测试期望）。上游发版后弃用 fork | —（CI 需要 P5） | 1 | `cargo pgrx test pg19` 通过；镜像使用该 tag |
+| X5 | **`h3` / `h3_postgis`**：把我们的 `h3-pg` fork 固定到 `main` 上一个已测 PG 19 的 commit，并验证 v19 上的 PostGIS 能支撑 `h3_postgis` | X2（PostGIS） | 0.5 | 测试在 v19 上通过 |
+| X6 | **等待上游的扩展**：`timescaledb` 在 2.33.0 发布后升级；在 v19 上跑 `pg_partman` v5.5.x 的回归 | X1 | 0.5 | 测试通过；否则在能力集中把该扩展标记为不可用 |
+| X7 | **远程扩展包**：发布 `{base}/{BUILD_TAG}/{arch}/19/extensions/{ext}.tar.zst` 和 manifest，并通过 Pigeon 能力 API 暴露可用扩展集 | X2–X6、I1 | 0.5–1 | `compute_ctl` 在 v19 上能按需下载扩展 |
+
+### 3.4 A — `neon-autoscaling`
+
+| 编号 | 任务 | 依赖 | 工作量 | 验收 |
+| :--- | :--- | :--- | :--- | :--- |
+| A1 | 把 `neondatabase/autoscaling` 截至最新提交（2025-12-16）合并进 `caredai/neon-autoscaling` 的 `main` | — | 0.5 | kind/k3d e2e 通过 |
+| A2 | 通过 `vm-builder` 在 NeonVM 下运行 v19 Compute 镜像；检查 VM spec 和 `compute_ctl` / `vm-monitor` 中对 PG 版本的假设（cgroup、LFC 大小） | X1、A1 | 0.5–1 | v19 负载下扩容、缩容都不断连 |
+| A3 | Kubernetes 升级到 1.31 之后的版本（涉及调度器插件依赖的 `k8s.io/kubernetes` 和 cluster-autoscaler 补丁）。作为路线图的风险项单独跟踪，**不**在 PG 19 关键路径上 | — | 2–3 | 不属于 M1–M4 的范围 |
+
+### 3.5 I — Pigeon 集成
+
+| 编号 | 任务 | 依赖 | 工作量 | 验收 |
+| :--- | :--- | :--- | :--- | :--- |
+| I1 | `images/` 流水线：从我们的 `neon` fork 构建 compute、pageserver、safekeeper、proxy 和 storage-controller 镜像，带 `BUILD_TAG`、多架构和 SBOM。先在 Phase 0 产出 v17 镜像，到 X1 时加入 v19 | N1 | 1 | 镜像已发布到我们的镜像仓库 |
+| I2 | `pg_version` 准入：开发期只在内部开关打开时接受 `17`；到 M4 只接受 `19` | M4 | 0.5 | API 校验与 Project 层级和架构文档 §5 一致 |
+| I3 | 在 v19 上跑 Phase 1b 端到端测试套件 | M3、Phase 1b | 0.5–1 | 满足路线图工作流的退出条件 |
+
+### 3.6 Q — 测试、CI 与加固
+
+| 编号 | 任务 | 依赖 | 工作量 | 验收 |
+| :--- | :--- | :--- | :--- | :--- |
+| Q1 | **重建 CI**：`neon` 有 43 个 workflow，其中 18 个需要 Neon 自托管的 runner（`small`/`large`/`large-metal`/`large-arm64`），36 个用到 Neon 的 secrets 或 AWS。只保留构建、单测、回归和镜像相关的 workflow，其余禁用。**当前阶段（2026-12-07 决定）**：GitHub 托管的普通 runner（我们的公开仓库免费）负责构建和单测。所有需要大规格 runner 的任务**暂停**，包括 `neon` 全量回归、Compute 镜像构建和性能基准。这些任务在合并内核改动前，由开发者在本地工作站的 arm64 Linux 容器里手动运行。到 M3 时再评估：届时多架构镜像和可信的性能基准需要一台自建 x86 服务器（16–32 核、128 GB 内存、2 TB NVMe，一次性 runner，只在 `main` 或组织成员的 PR 上触发）。不使用付费的大规格托管 runner。构建另配 sccache 缓存 | — | 1–2 | `neon-postgres` 和 `neon` 的托管 CI 覆盖构建和单测；全量回归有一条写入文档的本地命令，在容器中运行 |
+| Q2 | **WAL 逐页比对工具**：跑一段负载，然后用我们自己的 `neon-postgres` 构建、以本地存储（非 Neon 的 `md` smgr）实例重放同一段 WAL。对于每个关系页，与 pageserver 在同一 LSN 重建出的页（`neon_test_utils.get_raw_page_at_lsn`）逐页比对；非关系文件用现有的 `check_restored_datadir_content` 辅助函数比对。先在 v17 上建好，再在 v19 上每晚运行 | N1 | 1–2 | N6 开始前在 v17 上零差异；v19 零差异作为 M2/M3 的闸门 |
+| Q3 | 在 v19 上跑完整的 `test_runner`：分支、PITR、只读副本、逻辑复制、walredo 和 safekeeper 故障切换 | N8 | 1–2 | 全部通过，作为 M3 闸门 |
+| Q4 | 性能基准：pgbench、批量写入、冷启动 / 从零扩容延迟，在同一硬件上对比 v19 与 v17 | N8 | 1 | 回退不超过 5 %，作为 M3 闸门 |
+| Q5 | 小版本合并演练，作为流程检验（与 P6 是同一项工作） | P5 | — | 满足退出条件 |
+
+## 4. 里程碑与排期
+
+排期假设从 W1（2026-12-14，周一）起投入 **3 名工程师**：
+
+- **E1** 负责 PG 内核：P、N4、N6、N9。
+- **E2** 负责 Rust、pageserver 和测试：N1–N3、N7、N8、Q2–Q4。
+- **E3** 负责 Compute、扩展和基础设施：X、A、I、Q1、N5。
+
+第 n 周从 2026-12-14 + 7(n−1) 开始。排期没有计入节假日。
+
+| 周 | E1 | E2 | E3 | 里程碑 |
+| :--- | :--- | :--- | :--- | :--- |
+| W1–W2 | P1、P2 | N1 | Q1、A1、I1（v17） | 只含 v17 的 `neon` 全绿；CI 上线 |
+| W3–W6 | P3、P4、P5 | N2、N3、Q2（在 v17 上） | N5、X4 | **M1 — 内核分支可构建**（2027-01-22） |
+| W7–W12 | N6（同步 smgr）、P6（19.1 ≈ 2027-02-11） | N4、N7、N8 | X1、X2、X3 | **M2 — `neon` 同时支持 v17 和 v19，核心测试全绿**（2027-03-05） |
+| W13–W16 | N9（AIO/预取） | Q3、Q4 | X5、X6、X7、A2 | **M3 — 镜像与性能**（2027-04-02） |
+| W17–W18 | 加固 | N10、I3 | I2 | **M4 — 只保留 v19**（2027-04-16） |
+
+排期说明：
+
+- **关键路径**：P2 → P3（smgr 组）→ N6 → N8 → N9 → M3。风险主要集中在 N6 和 N9（postgres-fork §4.4 风险 1）。
+- **缓冲**：为 AIO/smgr 的不确定性预留 4 周，最坏情况下 M4 约在 2027-05-14，仍在 postgres-fork §4.3 估计的 3–5 个月之内。
+- **M3 的降级方案**：如果 N9 延期，只要 Q4 的回退不超过 15 %，M3 可以先以 `io_method=sync` 交付，AIO 在 M3 之后作为性能版本继续推进。
+- **第二个小版本**：19.2（约 2027-05-13）是 M4 之后合并的第一个小版本，按常规的 §3.4 流程处理。
+- **Pigeon**：Phase 0–1b 全程基于 v17 开发，在 M3 之后通过 I2/I3 切换到 v19。
+
+## 5. 里程碑完成定义
+
+| 里程碑 | 完成定义 |
+| :--- | :--- |
+| M1 | 已打 tag `REL_19_0_neon`；`make world -Werror` 和 `check-world` 通过（预期差异有文档记录）；`PATCHES.md` 完整；`neon` 的 CI 只跑 v17 |
+| M2 | `neon` 能构建 v17 和 v19；在 `io_method=sync` 下，核心 `test_runner` 套件在 v19 上全绿；Q2 在 v19 上零差异；N4 的 WAL 审查已签字；19.1 已合并 |
+| M3 | v19 Compute 镜像包含一级扩展和 Phase 3 所需扩展；远程扩展包已发布；NeonVM 自动扩缩容在 v19 上工作；Q3 全绿，Q4 达标 |
+| M4 | 已删除 v17；Pigeon 只接受 `pg_version = 19`；Phase 1b 端到端套件在 v19 上通过；满足路线图工作流的退出条件 |
+
+## 6. 风险与应对
+
+这里只列执行层面的风险，技术风险见 postgres-fork §4.4：
+
+| 风险 | 信号 | 应对 |
+| :--- | :--- | :--- |
+| P3 中 smgr/AIO 冲突比预估的大 | W5 时 smgr 组仍未完成 | 让 E2 提前与 E1 结对做 N6；启用 M3 的 `io_method=sync` 降级方案 |
+| 未发现的 WAL 变更导致页损坏 | Q2 出现非零差异 | 阻塞当前里程碑；按记录类型二分定位；每个修复都补一个解码单元测试 |
+| CI 容量或成本不足 | PR CI 超过 60 分钟 | 完整 `test_runner` 改为每晚跑，不再按 PR 跑；PR 只跑构建、单测和回归 |
+| 上游扩展切换 pgrx（0.19 → 0.20） | 固定的版本无法构建 | 每个扩展单独一个 pgrx 构建 stage；只固定 commit，不跟随分支 |
+| PG 内核专业能力不足 | P/N4/N6 的评审等待超过 3 天 | 引入外部 PostgreSQL 顾问，只负责评审；N4 的双人签字不能省 |
+
+## 7. 近期行动
+
+1. **P1**：~~抓取上游 `REL_19_STABLE`~~ 已于 2026-12-07 完成（增量约 66 MB）。`REL_19_STABLE_neon` 已在本地基于 `REL_19_0` 建立。剩余工作：把该分支推送到 `caredai/neon-postgres` 并设为保护分支。
+   - **P2** 已于 2026-12-07 完成：台账是 `REL_19_STABLE_neon` 上的 `PATCHES.md`。103 个提交中，port 72 个、squash 15 个、drop 15 个、defer 1 个。
+   - **P3** 截至 2026-12-07 的进展：
+     - A 组（基础设施）和 B 组（smgr）已前移并合入。两组都能以 `-Werror` 编译；在不加载 `neon` 扩展、Neon 补丁不生效的情况下，`make check` 243/243 全部通过。
+     - `a6f2a366616`（nbtree/hash 索引扫描预取）推迟到 M1 之后。它只是性能特性，而 PG 19 重写了 `nbtsearch.c`。
+     - `81d4dd1ea1f` 移到 D 组，因为它依赖 `am_wal_redo_postgres`。
+     - PG 18 的大杂烩提交 `3750bd51f7a` 已拆分：smgr 部分已前移，WAL redo 部分随 D 组处理。
+     - 前移时顺带修复了 Neon 的两个缺陷：`log_newpage_range` 中 `GetBufferDescriptor` 的差一错误，以及 `BufferUsageAdd` 丢失 `temp_blk_*_time`。
+     - 下一步：C 组（WAL 格式）。这一组要先做设计；已于 2026-12-07 对照 `REL_19_0` 核实。
+       - PG 19 的堆 INSERT、MULTI_INSERT、DELETE、UPDATE、LOCK 记录把可见性映射（VM）页登记为块引用（`heapam_xlog.h` 中的 `HEAP_*_BLKREF_VM`）。DELETE 还新增了 `XLH_DELETE_NO_LOGICAL`。
+       - Neon 携带 `t_cid` 的自定义记录（`554334aa3e7`，`RM_NEON_ID`）要按这一布局重新设计。
+       - pageserver 的 `libs/wal_decoder` 目前根据 `*_ALL_VISIBLE_CLEARED` 标志合成 VM 更新；对 v19 要改为读取块引用，并且不能重复应用。
+       - C 组和 N4 要一起设计，然后再前移。
+2. **N1**：在 `trim/v17-only` 分支上开始把 `neon` 裁剪到只剩 v17。只需要 v17 子模块，也就是 `caredai/neon-postgres` 的 `REL_17_STABLE_neon`。
+3. **X4**：在 `pg_graphql` 和 `pg_jsonschema` 中建 `pg19` 分支，应用 PR #667 和 #111。
+4. **Q1**：在第一次推送前，禁用 `neon` 中需要自托管 runner 或 Neon secrets 的 workflow，避免任务一直排队。~~建好本地回归容器~~ 已于 2026-12-07 完成：使用 Neon 的 `build-tools` 镜像，构建产物放在 Docker volume 中，命令写在 AGENTS.md。M3 时再评估自建服务器。

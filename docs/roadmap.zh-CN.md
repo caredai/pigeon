@@ -1,0 +1,116 @@
+# Pigeon 实施路线图与功能对齐
+
+> [English](roadmap.md) | **简体中文**
+
+> 相关文档：[架构蓝图](architecture.zh-CN.md) · [PostgreSQL 内核分支与修改工作流](postgres-fork.zh-CN.md) · [PG 19 开发计划](pg19-dev-plan.zh-CN.md) · [Neon Postgres 官方文档总结](neon/postgres/README.zh-CN.md) · [Neon 平台管理与运维文档总结](neon/manage/README.zh-CN.md)
+
+本文档对照 [docs/neon/postgres](neon/postgres/README.zh-CN.md) 与 [docs/neon/manage](neon/manage/README.zh-CN.md) 梳理开源 `neon` + `neon-autoscaling` 的功能缺口，并将 Pigeon 的开发拆分为可落地的阶段性里程碑。
+
+---
+
+## 1. 功能缺口总览（对照 Neon 官方文档）
+
+| 能力领域 | `neon` + `neon-autoscaling` 现状 | Pigeon 的职责 |
+| :--- | :--- | :--- |
+| **核心存储与 WAL**（`pageserver`、`safekeeper`、`storage_controller`、`storage_broker`） | 已内置 | 通过 `libs/neon` 对接，不改核心逻辑。 |
+| **协议代理与连接池**（`proxy`、Compute 内 PgBouncer） | 已内置（依赖控制面实现 `cplane-v1` HTTP 协议；Proxy 不含 PgBouncer 路由逻辑） | 在 `apps/server/internal/hook` 实现 `get_endpoint_access_control`、`wake_compute`、`endpoints/{id}/jwks` 与标准错误体（`reason` 决定 Proxy 重试行为）；`-pooler` 端点返回 `6432`；经 Valkey 频道 `neondb-proxy-ws-updates` 主动失效 Proxy 缓存（架构 §5.1）。 |
+| **控制面 Operation 与并发控制** | 缺失（属闭源云控制面） | 所有异步变更落为 `Operation`，同项目/分支冲突变更返回 `423 Locked`；Operation 兼作系统审计日志（架构 §4.3）。 |
+| **在线垂直扩缩容**（`neon-autoscaling` / NeonVM） | 已内置（需 CRD 编排与特定标签/注解） | 在 `libs/runtime/neonvm` 管理 `VirtualMachine` CRD：autoscaling 标签、`bounds` 与 `billing-endpoint-id` 注解、`autoscale-scheduler`、`extraNetIP` 路由、`targetRevision` 确认；CU 定义与 autoscaler-agent `scaling.computeUnit` 对齐；> 16 CU 固定规格。 |
+| **Scale-to-Zero 生命周期** | 部分具备（`compute_ctl` 提供 `last_active` 并内置 walsender/订阅/autovacuum 豁免；Proxy 可发唤醒；autoscaling 与 `compute_ctl` 都不会自行挂起） | 轮询 `/status.last_active` 执行 `suspend_timeout_seconds`（`0`/`-1`/60–604800）语义，经 `/terminate?mode=fast` + 删除 NeonVM 挂起，generation/`compute_id` 防竞态与并发活跃 Compute 准入控制。 |
+| **CU 动态参数公式** | 缺失（`compute_ctl` 与镜像都不计算 `max_connections` 等；仅 vm-monitor 按内存设置 LFC） | 在 `libs/computeplan` 实现纯函数公式并写入 ComputeSpec（`cluster.settings`、`pgbouncer_settings`、`neon.max_file_cache_size`、临时盘），区分 `/configure` 热加载与需重启参数（架构 §4.2）。 |
+| **计算镜像更新与维护窗口** | 缺失（属闭源云控制面） | 跟踪镜像版本与运行时长，在 `maintenance_window` 内滚动重启超过 28 天未重启的 Compute，提前发事件并在重启后预热缓存。 |
+| **高级分支与 PITR**（Instant Restore、Reset from Parent、TTL、归档、受保护分支、Schema-only、Time Travel） | 仅有底层 Timeline 原语（Branch/Bootstrap 建 Timeline、`archival_config`、`detach_ancestor`、`get_lsn_by_timestamp` + LSN 租约）；**无 restore/swap API、无 Schema-only 支持** | Branch 与 Timeline 解耦、统一 Restore 原语（新建 Timeline + 指针切换），在 `libs/control` 实现原子编排状态机，在 `libs/jobs` 实现周期守护任务；显式下发 `pitr_interval`（pageserver 默认 7 天）。 |
+| **项目删除恢复** | 缺失 | 7 天软删除窗口 + 延迟清理任务。 |
+| **只读副本与逻辑复制护栏** | 仅有底层原语 | 副本启动时从主节点同步参数，主节点 `max_cu` 变化时滚动重启副本；单向开启 `wal_level=logical`；40 小时非活跃复制槽清理；子分支自动清除继承的 `pg_subscription`。 |
+| **用量计量与出站推送** | pageserver（存储/历史）、proxy（流量）、autoscaler-agent（`effective_compute_seconds`）均可推送 `{"events":[...]}`，失败批次直接丢弃；缺聚合与对外推送 | 幂等接收三路推送（重复事件返回 `2xx`），vCPU 秒折算 CU 秒，proxy 事件按 `endpoint_id` 补全项目，区分根/子分支存储与历史，开启各组件对象存储备份用于对账，经 River + `libs/webhooks` 推送。 |
+| **租户可观测性** | Compute 内有 `sql_exporter`、`postgres_exporter`、`pgbouncer_exporter`（无 node_exporter）；日志可经 `logs_export_host` 发往 rsyslog；缺按租户路由 | 独立租户遥测管线，按项目导出指标与日志，补齐主机级指标来源，与控制面指标物理隔离（架构 §4.6）。 |
+| **PG 19 内核与托管扩展** | `neon/vendor` 只有 PG 14.18 / 15.13 / 16.9 / 17.5，**没有任何 PG 18/19 适配**；`neon-postgres` 最新为 `REL_18_STABLE_neon`（18.2）；上游 Neon 的 PG 18/19 代码未公开 | Pigeon **只支持 PG 19**：在 `neon-postgres` 建立 `REL_19_STABLE_neon`，在 `neon` 中完成 v19 适配并删除 v14–v17；在 `images/` 复用上游 Dockerfile 构建 PG 19 镜像与远程扩展包（`{base}/{BUILD_TAG}/{arch}/19/extensions/{ext}.tar.zst`），多数扩展的上游已支持 PG 19（`anon` 3.4.0、`pg_session_jwt` 的 `main`、`pg_repack` 的 `master`），只需升级版本；`pg_graphql` 与 `pg_jsonschema` 需要 fork 后携带各自的 PG 19 PR（见 [postgres-fork §2.4](postgres-fork.zh-CN.md)）。 |
+| **上层平台与独立 BaaS**（账号、计费、Console、SQL Editor、Managed Auth、AI Gateway、Realtime Live SQL、Lakebase Search） | 不属核心数据库引擎 | 账号/计费/Console 归属上层云平台；Data API（托管 PostgREST）规划在 Phase 3。 |
+
+---
+
+## 2. 分阶段实施路线图
+
+### Phase 0 — 工程脚手架与工具链底座
+
+- 初始化 `go.work`、`mise.toml`、`nx.json`、`package.json`、`pnpm-workspace.yaml`、`tools/nx-go/` 与 `.golangci.yml`（配置 `depguard` 依赖边界）。
+- 搭建 `libs/proto`（`edition = "2023"`、Opaque API、`buf lint`、`protovalidate`），验证 `pnpm nx affected -t build test lint tidy-check buf-lint`。
+- 核实并锁定 Connect-Go 的大版本与模块路径；评估“多模块 + Nx”与“单模块 + `internal` 包”的维护成本并定案。
+- 搭建 `libs/dockertest` 与 `deploy/compose/`，本地一键拉起 `pigeon + neon`（`pageserver`、`safekeeper`、`storage_controller`、`proxy`、Valkey、MinIO）测试栈。
+- 锁定 Neon 兼容基线（`neon` @ `fa504217c`、`neon-autoscaling` @ `a4bce09e`，见架构 §5.1），录制 `cplane-v1`、storcon 回调、ComputeSpec 拉取与三路计量推送的请求/响应样例作为契约测试夹具；此前标为“待确认”的 Proxy 缓存失效、计量载荷、按时间戳查 LSN 三项已对照源码核实。
+- 建立 PostgreSQL 内核分支工作流（[内核分支文档](postgres-fork.zh-CN.md) §3）：为 `neon-postgres` 添加 `upstream-pg` 远端、建立补丁台账；开发与 CI 暂以 v17 为基线（不对外提供），PG 19 移植作为并行工作流推进（见下文）。
+
+### Phase 1a — 本地闭环与数据模型定型
+
+**目标**：在 Docker 运行时上跑通“创建项目 → 经 `neon proxy` 连接并唤醒 Compute → 执行 SQL → 秒级分支 → 空闲自动挂起”，并一次性定型后期难以修改的数据模型。
+
+- **数据模型**（`libs/core` & `libs/store`，Atlas + `sqlc`）：
+  - `projects`（含 `pg_version`、`deleted_at`）、`branches` 与 `timelines` 分表（`branches.current_timeline_id`）、`endpoints`（含 `generation`、镜像版本、最近启动时间）、`roles`（分支级，仅存 SCRAM 校验值）、`databases`、`ip_allow_rules`、`idempotency_keys`、`operations`。
+  - 配置三层：`ProjectLimits` / `ProjectDefaults` / `EndpointSettings`。
+  - Compute 事件流水（启动、挂起、CU 分配变化），供 Phase 2 计量回放，避免后期无法回填。
+- `libs/computeplan` & `libs/pgident`：CU 上下限/跨度/固定规格校验、`suspend_timeout_seconds` 取值规则、PG 参数公式与需重启参数分类、LSN 与连接串/Endpoint 主机名构造。
+- `libs/neon`：`storage_controller`（EdDSA JWT）、pageserver 透传、`compute_ctl` 客户端及 ComputeSpec 构造器（含 `pgbouncer_settings` 覆盖与 SCRAM 校验值透传）。
+- `libs/runtime/docker`：实现 `ComputeRuntime`。
+- `libs/control`、`libs/jobs`（River）、`libs/cache`、`libs/crypto`：
+  - Operation 模型、资源锁与冲突矩阵；支持 `Idempotency-Key` 的 Project / Branch / Endpoint CRUD。
+  - Proxy `cplane-v1` 回调：`get_endpoint_access_control`（SCRAM 校验值、IP 白名单、冻结以错误体表达）、同步 `wake_compute` + singleflight（`-pooler` → `6432`）、`endpoints/{id}/jwks`；Valkey 发布 Proxy 失效消息，并复用于跨副本缓存失效。
+  - `compute_ctl` Spec 拉取接口 `/compute/api/v2/computes/{compute_id}/spec` 与 `/configure` 推送。
+  - `storage_controller` 回调（`notify-attach`、`notify-safekeepers`，冲突时返回 `423`）。
+  - Scale-to-Zero 周期任务（轮询 `/status.last_active`、`/terminate?mode=fast`、generation/`compute_id` 防竞态）。
+- `apps/server`：单二进制（`all`/`api`/`worker`）、Connect-Go + Vanguard REST、API Key 鉴权与 OpenTelemetry 装配。
+
+**退出标准**：compose 环境下端到端测试通过；分支创建 p95 < 1 s（不含 Compute 启动）；唤醒并发压测无重复启动；挂起/唤醒竞态用 `testing/synctest` 覆盖。
+
+### Phase 1b — 生产运行时与部署
+
+**目标**：在 Kubernetes + NeonVM 上达到可生产运行的单 Region 控制面。
+
+- `libs/runtime/neonvm`：NeonVM CRD + Informer、CU 上下限、临时盘容量（按 `computeplan` 公式）、热迁移状态处理；autoscaling 标签与 `bounds`/`billing-endpoint-id` 注解、`schedulerName: autoscale-scheduler`、以 `extraNetIP` 作为唤醒地址、`targetRevision` 确认变更。
+- autoscaler-agent 配置：`scaling.computeUnit` 与 `computeplan` 的 CU 定义一致，计费端点指向 Pigeon（同时作为 Phase 2 计量的 CU 数据源）。
+- `endpoint_storage` 部署与 ComputeSpec 预热参数（`autoprewarm`、`offload_lfc_interval_seconds`）。
+- 并发活跃 Compute 准入控制（`max_active_computes`）。
+- **Kubernetes 版本风险**：neon-autoscaling 基线锁定 1.31，已超出上游社区支持期，生产集群只能依赖托管云厂商的延长支持。Phase 1b 内需定案：等待上游 autoscaling 升级，或在 fork 中按其 `UPDATING-K8S.md` 自行升级（`go.mod`、调度器插件、cluster-autoscaler 补丁），并为升级建立 kind/k3d 回归测试。
+- mTLS/JWKS 鉴权；`ProjectLimits` 全量字段校验。
+- `deploy/helm/pigeon` & `deploy/helm/neon`：生产级 Kubernetes Helm Charts（Kubernetes 版本跟随 neon-autoscaling 基线，当前 1.31；含 Valkey 高可用、`neonvm-vxlan-controller` + Multus、`generic-device-plugin`、出站 NAT IP 规划）。
+
+**退出标准**：冷启动唤醒 p99 达到数百毫秒级目标（Phase 1b 内定具体值）；控制面 `api` 副本滚动升级期间 Proxy 鉴权不中断；冻结后 Proxy 鉴权在秒级内全部拒绝。
+
+### Phase 2 — 高级分支编排、计量推送与运维生命周期
+
+**目标**：对齐 Neon 核心数据库工作流与日常运维能力，具备完整的上层云平台计费集成能力。
+
+- **高级分支状态机**（基于统一 `RestoreBranch` 原语）：
+  - **Instant Restore & Reset from Parent**（存储层无 restore API：经 `get_lsn_by_timestamp?with_lease=true` 解析目标 LSN → 新建 Timeline → 切换 `current_timeline_id` → 重启 Compute；需成为独立根时调用 `detach_ancestor`；保持原 Branch ID / Endpoint / 连接串不变；`preserve_under_name` 规则；子分支迁移到备份分支；根分支身份变化；恢复时清理复制槽）。
+  - **Time Travel 临时只读端点**：0.5 CU 临时分支与只读 Compute，30 秒无活动自动销毁，不出现在分支列表、不产生租户遥测但计入 CU 用量；作为恢复前确认目标时间点的前置能力（从 Phase 3 提前）。Proxy 已将 `neon_lsn`/`neon_timestamp` 透传为 `wake_compute` 的 `options`，Pigeon 据此启动 `Static(lsn)` 模式 Compute 并返回其地址，`WRONG_LSN_OR_TIMESTAMP` 用于超出历史窗口的请求。
+  - **受保护分支**：禁止删除/重置/过期，豁免归档，可选在子分支重新生成密码；IP 白名单可选“仅作用于受保护分支”。
+  - **Branch Expiration（TTL）** 定时清理，最长 30 天，Reset 后按 `ttl_interval_seconds` 重算。
+  - **Branch Archiving** 自动归档（14 天/24 小时与未归档数量上限、受保护分支与有运行 Compute 的分支豁免、首次访问自动触发祖先链 Unarchive）。
+  - **Schema-only 分支**（存储层无原生支持：编排 `pg_dump --schema-only` → Bootstrap 模式建独立根 Timeline → 导入 Schema；单分支存储上限）。
+- **只读副本与逻辑复制护栏**：
+  - 副本启动时同步 `max_connections`、`max_prepared_transactions`、`max_locks_per_transaction`、`max_wal_senders`、`max_worker_processes`；主节点 `max_cu` 变化时滚动重启副本。
+  - 项目级 `wal_level=logical` 单向开关（触发全项目滚动重启 Operation）、40 小时非活跃逻辑复制槽自动清理、子分支启动前自动清理继承的 `pg_subscription`。
+- **用量计量与出站推送**：
+  - `libs/metering` + `libs/webhooks`：幂等接收 pageserver、proxy、autoscaler-agent 三路推送（proxy 端点无鉴权头，需网络隔离；开启对象存储备份对账）；按固定时间窗口聚合 `compute_cu_seconds`（`effective_compute_seconds` ÷ 每 CU vCPU 数）、`root_storage_bytes`、`child_storage_bytes`、`history_bytes`、`data_transfer_bytes`，以及 Operation 与生命周期事件，通过 River 事务入队 + Standard Webhooks 幂等推送。
+- **运维生命周期**：
+  - 计算镜像版本管理、`maintenance_window` 与 `maintenance_scheduled_for`、28 天阈值滚动重启、提前事件通知、重启后缓存预热。
+  - 项目 7 天软删除与恢复。
+  - 租户遥测管线（抓取 `sql_exporter`/`postgres_exporter`/`pgbouncer_exporter`，日志经 `logs_export_host` 汇入 Collector，按项目路由导出；支持慢查询日志阈值等受限 `pg_settings`）。
+- **扩展镜像与远程扩展包（`images/`）**：
+  - 复用 neon `compute/compute-node.Dockerfile`，为 PG 19 自动化构建核心扩展（`pgvector`、`postgis`、`pg_cron`、`wal2json`、`pg_stat_statements`，以及 `anon` 3.4.0、`pg_session_jwt`、`pg_repack`、`pg_partman`；来源与固定版本见 [postgres-fork §2.4](postgres-fork.zh-CN.md)），由 API 暴露当前可用的扩展集。
+
+### Phase 3 — 扩展工作流与数据面增值能力
+
+- **数据脱敏工作流（Data Anonymization）**：基于 `anon` 扩展实现静态脱敏状态机（`created → initialized → anonymizing → anonymized`，以及 `initialization_error`、`error`）与外键级联临时调整；dalibo 上游 `anon` 3.4.0 已支持 PG 19，工作量只是升级版本并 rebase Neon 的 `anon_v2.patch`（[postgres-fork §2.4](postgres-fork.zh-CN.md)）。
+- **托管 Data API**：按分支编排 PostgREST 实例、外部 JWKS 管理（依赖 `pg_session_jwt`，Ed25519）、Schema 缓存刷新与安全/性能 Advisors 检查；与 IP 白名单互斥；`pg_session_jwt` 的 `main` 已支持 PG 19，在发布 tag 前先固定该 commit（[postgres-fork §2.4](postgres-fork.zh-CN.md)）。
+- **Snapshots 与定时快照**：根分支快照生命周期与定时保留策略。
+
+### 并行工作流 — PG 19 内核移植
+
+与 Phase 0–2 并行推进，详细评估见 [PostgreSQL 内核分支文档](postgres-fork.zh-CN.md) §4（估算 17–31 人周，2–3 人约 3–5 个月）。任务、负责人和日期见 [PG 19 开发计划](pg19-dev-plan.zh-CN.md)，目标是 M1 在 2027-01-22、M2 在 2027-03-05、M3 在 2027-04-02、M4 在 2027-04-16，另留 4 周缓冲：
+
+- **M1 — 内核分支可编译**：获取上游 `REL_19_STABLE`，把 `REL_18_STABLE_neon` 的约 100 个提交前移为 `REL_19_STABLE_neon`，通过 PG 原生回归测试。
+- **M2 — `neon` 支持 v19（与 v17 并存）**：`postgres_ffi` / `wal_decoder` / pageserver `walingest` 核对 PG 18、19 的 WAL 格式变化；`pgxn/neon` 适配 PG 18+ smgr（先 `io_method=sync`）；修复 `neon_rmgr` 精确版本匹配与兼容头冲突；`test_runner` 核心用例与 WAL 逐页比对测试通过。
+- **M3 — 镜像与性能**：PG 19 compute 镜像与扩展集；AIO / 预取性能不低于 v17。
+- **M4 — 只保留 v19**：删除 v14–v17 与相关 CI 矩阵；Pigeon 在 GA 前切换为只接受 `pg_version = 19`。
+
+**退出标准**：Pigeon Phase 1b 的端到端测试在 v19 上全部通过；WAL 逐页比对零差异；一次上游小版本合并按工作流（内核分支文档 §3.4）在 7 天内完成演练。

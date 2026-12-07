@@ -1,0 +1,171 @@
+# PG 19 Data Plane Development Plan
+
+> **English** | [简体中文](pg19-dev-plan.zh-CN.md)
+
+> Related: [PostgreSQL Fork & Modification Workflow](postgres-fork.md) · [Implementation Roadmap](roadmap.md) · [Architecture Blueprint](architecture.md)
+
+This document turns the PG 19 port into executable tasks. It assigns each task to a repository and gives its order, owner role, and acceptance criteria. Other documents cover the rest:
+
+- [postgres-fork](postgres-fork.md) explains *why* and *what*: Neon's patch inventory, the modification workflow, the feasibility assessment, and extension readiness.
+- [roadmap](roadmap.md) places this work relative to the Pigeon control plane: it is the "Parallel Workstream — PG 19 Core Port".
+
+Where they overlap, those two documents win.
+
+## 1. Scope & Repositories
+
+State as of 2026-12-07. All repos are expected as sibling checkouts in the parent directory of `pigeon` (see [AGENTS.md](../AGENTS.md)).
+
+| Repo | Origin / upstream | Role | Current state | Working branch |
+| :--- | :--- | :--- | :--- | :--- |
+| `neon-postgres` | `caredai/neon-postgres` ← `neondatabase/postgres` + postgresql.org | Neon-patched PostgreSQL core | `main` at `0061a6b2d20`. The newest pushed branch is `REL_18_STABLE_neon` (18.2). Remotes `upstream-pg` and `neon-upstream` are added, and upstream `REL_19_STABLE` plus the `REL_19_*` tags are fetched. `REL_19_STABLE_neon` exists locally, based on `REL_19_0` (`5c839a2a08b`), with ledger groups A and B merged as of 2026-12-07. It is not pushed yet | `REL_19_STABLE_neon` |
+| `neon` | `caredai/neon` ← `neondatabase/neon` (frozen at `fa504217c`) | pageserver, safekeeper, proxy, `compute_ctl`, `pgxn/*`, compute image | Supports only v14–v17. `vendor/` is not checked out | `main` (topic branches `<topic>/v19`) |
+| `neon-autoscaling` | `caredai/neon-autoscaling` ← `neondatabase/autoscaling` | NeonVM, autoscaler-agent, scheduler plugin | `main` at `a4bce09e` (2025-09-23); upstream has newer commits (2025-12-16) | `main` |
+| `pg_graphql` | `caredai/pg_graphql` ← `supabase/pg_graphql` | GraphQL extension | `master` = upstream v1.6.3 (PG ≤ 18). PG 19 support is in upstream PR #667, not yet merged | `pg19` |
+| `pg_jsonschema` | `caredai/pg_jsonschema` ← `supabase/pg_jsonschema` | JSON Schema extension | `master` = upstream (PG ≤ 18). PG 19 support is in upstream PR #111, not yet merged | `pg19` |
+| `h3-pg` | `caredai/h3-pg` ← `postgis/h3-pg` (formerly `zachasme/h3-pg`) | H3 geospatial index | `main` (`f8868e0`) already tests PG 19 in CI (commit `7b3f547`, 2026-06-30). The last release, v4.5.0, predates that | `main` (pinned commit) |
+| `pigeon` | `caredai/pigeon` | Control plane and `images/` build | Docs only | `main` |
+
+Extensions that **need no fork** are pinned by version in `neon/compute/compute-node.Dockerfile` (see [postgres-fork §2.4](postgres-fork.md)): `pg_session_jwt`, `anon`, `pg_tiktoken`, `pg_repack`, `timescaledb`, and `pg_partman`.
+
+## 2. Working Principles
+
+- **v17 remains the development baseline until M3.** Pigeon Phase 0–1b develops against v17, so `neon` must keep building and passing tests on v17 throughout the port. v17 is dropped only at M4.
+- **Trim before adding.** Remove v14–v16 from `neon` *first* (task N1). This avoids fetching three PG trees we will never ship, and it shrinks every later diff, CI matrix, and test run.
+- **Correctness before performance.** Bring up v19 with `io_method=sync` and a synchronous smgr read path. AIO and prefetch come in a separate stage (N9), behind the WAL page-comparison safety net (Q2).
+- **Keep provenance.** Forward-port Neon's commits with `git cherry-pick -x`, keeping the original author. Our own changes carry the `[pigeon]` prefix and get a ledger entry (postgres-fork §3.3).
+- **Small, gated merges.** Each task lands as one or more PRs into our fork, and each PR passes the gates of postgres-fork §3.5 that apply to it.
+- **Upstream-friendly extension patches.** Changes in the `pg_graphql`, `pg_jsonschema`, and `h3-pg` forks stay minimal so we can drop them once upstream releases.
+
+## 3. Workstreams & Tasks
+
+Task IDs: **P** = `neon-postgres`, **N** = `neon` core, **X** = compute image and extensions, **A** = `neon-autoscaling`, **I** = Pigeon integration, **Q** = testing, CI, and hardening. Effort is in engineer-weeks.
+
+### 3.1 P — `neon-postgres` Core Branch
+
+| ID | Task | Depends on | Effort | Acceptance |
+| :--- | :--- | :--- | :--- | :--- |
+| P1 | Add the `upstream-pg` and `neon-upstream` remotes. Fetch `REL_19_STABLE` and the `REL_19_0` tag. Create `REL_19_STABLE_neon` from `REL_19_0` and protect it on GitHub | — | 0.5 | Branch pushed. `.gitmodules` / CI point at it |
+| P2 | **Patch ledger.** Classify the 103 non-merge commits of `REL_18_STABLE_neon` (since `Stamp 18.2`) into groups: build/test infra, smgr API and AIO hooks, WAL-format changes (`t_cid`, all-zero page), startup and `neon.signal`, SLRU on-demand download, walproposer/replication hooks, LFC/prefetch hooks, and misc. Write `PATCHES.md` with each commit's group, PG 19 status, and removal path | P1 | 1 | Every commit classified. Reviewed by the core owner |
+| P3 | **Forward-port group by group**, in dependency order: infra → smgr/AIO hooks → WAL-format → startup/SLRU → walproposer → the rest. Each group is a `<group>/v19` topic branch | P2 | 2–3 | Each group builds with `-Werror`. The ledger is updated |
+| P4 | Native regression: `make check-world`. Record expected Neon differences (`fsync`, tablespaces, etc.) as expected output | P3 | 0.5–1 | Green, except for documented expected diffs |
+| P5 | Tag `REL_19_0_neon`. Point `neon`'s `vendor/postgres-v19` at it | P4 | — | **M1** |
+| P6 | **Minor-merge drill.** Merge 19.1 (expected around 2027-02-11) through the postgres-fork §3.4 flow | P5 | 0.5 | Merged and tagged within 7 days of release |
+
+### 3.2 N — `neon` Core Adaptation
+
+| ID | Task | Depends on | Effort | Acceptance |
+| :--- | :--- | :--- | :--- | :--- |
+| N1 | **Trim to v17 only.** Remove v14/v15/v16 from `Makefile` `POSTGRES_VERSIONS`, `.gitmodules`, `vendor/revisions.json`, the `postgres_ffi` version macros, `pg_constants_v1[456].rs`, the `walrecord.rs` / `decoder.rs` / `walingest.rs` arms, `compute-node.Dockerfile` cases, `compute/patches/*v1[456]*`, the `test_runner` `PgVersion` enum and skip markers, and the CI matrices. Re-point `use postgres_ffi::v14::…` imports to v17. Regenerate the v14-based pageserver fixtures (`short_v14_redo.page`, etc.) on v17 | — | 1–2 | `make` and `cargo test` pass. `test_runner` regression passes on v17 |
+| N2 | **v19 scaffolding.** Add the `vendor/postgres-v19` submodule (our `REL_19_STABLE_neon`) and `POSTGRES_VERSIONS = v19 v17`. Make `walproposer-lib`, `neon-pgindent`, and `libs/walproposer/build.rs` take the version from a variable instead of hardcoding v17. Widen `PgVersionId` to accept `190000..200000` | N1, P3 (infra group) | 0.5–1 | v19 core and the Rust workspace compile (C extensions may still fail) |
+| N3 | **`postgres_ffi` v19.** Add the bindgen target, `pg_constants_v19.rs`, the version-list macros, and `XLOG_PAGE_MAGIC` / control file checks | N2 | 1 | Unit tests in `postgres_ffi` pass for v19 |
+| N4 | **WAL-format review 17 → 19.** Diff `src/include/access/*_xlog.h`, `xlogrecord.h`, `rmgrlist.h`, `catalog/pg_control.h`, and the `storage/` standby and lock definitions. Write a review note listing every record change. Update `walrecord.rs`, `wal_decoder/decoder.rs`, and pageserver `walingest.rs` (the `PG14..=PG17` range and the `>= PG17` branches), plus `basebackup.rs` for data-directory layout changes | N3 | 2–4 | Review note signed off by two people. Decoder unit tests cover each changed record |
+| N5 | **`pgxn` compile and compat fixes.** Guard `INT64_HEX_FORMAT` in `neon_pgversioncompat.h`. Change `neon_rmgr_decode.c` from `== 16`/`== 17` to reviewed `>=` checks. Walk all 123 `PG_VERSION_NUM` conditionals | N2 | 1 | All of `pgxn/*` builds on v17 and v19 with `-Werror` |
+| N6 | **smgr on PG 19, synchronous.** Adapt `pagestore_smgr.c` to the PG 18+ smgr interface, using the core hooks from P3 with `io_method=sync` and no AIO. Adapt `neon_walredo` `inmem_smgr.c`/`walredoproc.c` and `walproposer_pg.c` | N5, P3 (smgr group) | 3–5 | Compute starts on v19, reads pages from the pageserver, and `pgbench -i` plus a short run succeed |
+| N7 | **`compute_tools` and spec.** Parse `"19"` in `extension_server.rs`. Have `compute_ctl` emit PG 19 GUCs (`io_method`, `pg_plan_advice` preload, etc.). Set PG 19 `max_connections` / `shared_buffers` per Neon's formulas | N2 | 0.5–1 | `compute_ctl` brings up a v19 compute from a Pigeon ComputeSpec |
+| N8 | **`test_runner` v19.** Add `PgVersion.V19`, make `DEFAULT_PG_VERSION` configurable, triage the ~31 skip markers, and add v19 compatibility snapshots | N1, N6 | 1–2 | Core suites (`regress`, `test_branching`, `test_pitr`, `test_replica`, `test_logical_replication`) pass on v19 → **M2** |
+| N9 | **AIO and prefetch.** Implement `smgr_startreadv` on top of the communicator/prefetch path and validate `io_method=worker`. Re-tune LFC and prefetch | N8, Q2 | 3–5 | Q4 benchmarks no worse than v17, with zero diffs in the Q2 comparison |
+| N10 | **v19 only.** Remove v17 the same way N1 removed v14–v16. Set v19 as the only default | M3 | 0.5–1 | **M4** |
+
+### 3.3 X — Compute Image & Extensions
+
+| ID | Task | Depends on | Effort | Acceptance |
+| :--- | :--- | :--- | :--- | :--- |
+| X1 | **Dockerfile v19 branches.** Add v19 to the ~15 `case "${PG_VERSION}"` blocks in `compute-node.Dockerfile`. Port `contrib_pg17.patch`, `pg_stat_statements_pg17.patch`, `pg_hint_plan_v17.patch`, `pgaudit-parallel_workers-v17.patch`, and `cloud_regress_pg17.patch` to v19 | N5 | 1–1.5 | The image builds for v19 on amd64 and arm64 |
+| X2 | **Tier-1 extensions.** For `pgvector`, `postgis`, `pg_cron`, `wal2json`, `pg_stat_statements`, `pgaudit`, and `pg_hint_plan`, pick versions that support PG 19 and update the per-extension patches | X1 | 1–2 | `CREATE EXTENSION` plus each extension's tests pass on v19 |
+| X3 | **Phase 3 extensions.** `pg_session_jwt` pinned to `main` `137bbd39fb` (pgrx 0.19.5). `anon` 3.4.0 with `anon_v2.patch` rebased, kept in `neon.unstable_extensions`. `pg_tiktoken` `main` `99cb61d1f6`. `pg_repack` pinned to a `master` commit, with `pg_repack.patch` rebased | X1 | 1 | Same as X2. The anon grants work for `neon.privileged_role_name` |
+| X4 | **`pg_graphql` / `pg_jsonschema` forks.** On a `pg19` branch, apply upstream PRs #667 and #111 (pgrx 0.20.1) and add CI against our `REL_19_STABLE_neon`. Tag `v<upstream>-caredai.N`. Port `pg_graphql.patch` (test expectations). Retire the fork once upstream releases | — (CI needs P5) | 1 | `cargo pgrx test pg19` is green. The image consumes the tag |
+| X5 | **`h3` / `h3_postgis`.** Pin our `h3-pg` fork to a `main` commit that tests PG 19, and verify that PostGIS on v19 supports `h3_postgis` | X2 (PostGIS) | 0.5 | Tests pass on v19 |
+| X6 | **Waiting on upstream.** Bump `timescaledb` to 2.33.0 once released. Run `pg_partman` v5.5.x regression on v19 | X1 | 0.5 | Passes, or each extension is marked unavailable in the capability set |
+| X7 | **Remote extension bundles.** Publish `{base}/{BUILD_TAG}/{arch}/19/extensions/{ext}.tar.zst` and the manifest. Expose the available set through Pigeon's capability API | X2–X6, I1 | 0.5–1 | `compute_ctl` downloads extensions on demand on v19 |
+
+### 3.4 A — `neon-autoscaling`
+
+| ID | Task | Depends on | Effort | Acceptance |
+| :--- | :--- | :--- | :--- | :--- |
+| A1 | Merge `neondatabase/autoscaling` up to its latest commit (2025-12-16) into `caredai/neon-autoscaling` `main` | — | 0.5 | kind/k3d e2e passes |
+| A2 | Run the v19 compute image under NeonVM through `vm-builder`. Check the PG-version assumptions in the VM spec and in `compute_ctl` / `vm-monitor` (cgroup, LFC sizing) | X1, A1 | 0.5–1 | Scale-up and scale-down under load on v19 without connection loss |
+| A3 | Kubernetes version upgrade beyond 1.31 (the scheduler plugin's `k8s.io/kubernetes` and cluster-autoscaler patch). Tracked separately as a roadmap risk item and **not** on the PG 19 critical path | — | 2–3 | Out of scope for M1–M4 |
+
+### 3.5 I — Pigeon Integration
+
+| ID | Task | Depends on | Effort | Acceptance |
+| :--- | :--- | :--- | :--- | :--- |
+| I1 | `images/` pipeline. Build compute, pageserver, safekeeper, proxy, and storage-controller images from our `neon` fork, with a `BUILD_TAG`, multi-arch, and an SBOM. Produce a v17 image first (Phase 0) and add v19 at X1 | N1 | 1 | Images published to our registry |
+| I2 | `pg_version` gating. During development, accept `17` only behind an internal flag; at M4, accept only `19` | M4 | 0.5 | API validation and Project hierarchy match architecture §5 |
+| I3 | Run the Phase 1b end-to-end suite on v19 | M3, Phase 1b | 0.5–1 | Roadmap workstream exit criterion |
+
+### 3.6 Q — Testing, CI & Hardening
+
+| ID | Task | Depends on | Effort | Acceptance |
+| :--- | :--- | :--- | :--- | :--- |
+| Q1 | **CI rebuild.** `neon` has 43 workflows. 18 of them need Neon's self-hosted runners (`small`/`large`/`large-metal`/`large-arm64`), and 36 use Neon secrets or AWS. Keep only build, unit, regress, and image workflows, and disable the rest. **Current stage (decided 2026-12-07):** standard GitHub-hosted runners (free for our public repos) run builds and unit tests. All jobs that would need large runners are **paused**: the `neon` full regression, compute image builds, and benchmarks. Those run manually on a developer workstation, inside an arm64 Linux container, before merging core changes. Revisit at M3, when multi-arch images and trustworthy benchmarks need a self-hosted x86 server (16–32 cores, 128 GB RAM, 2 TB NVMe, ephemeral runners triggered only on `main` or org-member PRs). Do not use paid larger hosted runners. Add sccache for builds | — | 1–2 | Hosted CI for `neon-postgres` and `neon` covers build + unit tests. A documented local command runs the full regression in the container |
+| Q2 | **WAL page-comparison harness.** Run a workload. Replay the same WAL on a local-storage (non-Neon `md` smgr) instance of our own `neon-postgres` build. Compare every relation page with the pageserver's reconstruction at the same LSN (`neon_test_utils.get_raw_page_at_lsn`), and the non-relation files with the existing `check_restored_datadir_content` helper. Build it on v17 first, then run it on v19 nightly | N1 | 1–2 | Zero diffs on v17 before N6 starts; zero diffs on v19 as an M2/M3 gate |
+| Q3 | Full `test_runner` on v19: branching, PITR, read replicas, logical replication, walredo, and safekeeper failover | N8 | 1–2 | Green as an M3 gate |
+| Q4 | Benchmarks: pgbench, bulk ingestion, and cold-start / scale-from-zero latency, v19 vs v17 on the same hardware | N8 | 1 | Regression threshold ≤ 5 % as an M3 gate |
+| Q5 | Minor-merge rehearsal as a process check (the same task as P6) | P5 | — | Exit criterion |
+
+## 4. Milestones & Schedule
+
+The schedule assumes **3 engineers** from week W1 (Mon 2026-12-14):
+
+- **E1** owns PG internals and core: P, N4, N6, N9.
+- **E2** owns Rust, pageserver, and tests: N1–N3, N7, N8, Q2–Q4.
+- **E3** owns compute, extensions, and infra: X, A, I, Q1, N5.
+
+Week n starts on 2026-12-14 + 7(n−1). The plan does not account for holidays.
+
+| Weeks | E1 | E2 | E3 | Milestone |
+| :--- | :--- | :--- | :--- | :--- |
+| W1–W2 | P1, P2 | N1 | Q1, A1, I1 (v17) | v17-only `neon` green; CI online |
+| W3–W6 | P3, P4, P5 | N2, N3, Q2 (on v17) | N5, X4 | **M1 — core branch builds** (2027-01-22) |
+| W7–W12 | N6 (sync smgr), P6 (19.1 ≈ 2027-02-11) | N4, N7, N8 | X1, X2, X3 | **M2 — `neon` v17 + v19, core tests green** (2027-03-05) |
+| W13–W16 | N9 (AIO/prefetch) | Q3, Q4 | X5, X6, X7, A2 | **M3 — image & performance** (2027-04-02) |
+| W17–W18 | Hardening | N10, I3 | I2 | **M4 — v19 only** (2027-04-16) |
+
+Notes on the schedule:
+
+- **Critical path:** P2 → P3 (smgr group) → N6 → N8 → N9 → M3. Most of the risk sits in N6 and N9 (postgres-fork §4.4 risk 1).
+- **Buffer:** add 4 weeks for AIO/smgr uncertainty, giving a worst case of M4 ≈ 2027-05-14. That is still inside the 3–5 month estimate in postgres-fork §4.3.
+- **Fallback for M3:** if N9 slips, M3 may ship with `io_method=sync`, provided the Q4 regression stays within 15 %. AIO then continues after M3 as a performance release.
+- **Second minor:** 19.2 (≈ 2027-05-13) is the first minor merged after M4 and follows the normal §3.4 flow.
+- **Pigeon:** Phase 0–1b develops against v17 the whole time. The switch to v19 is I2/I3, after M3.
+
+## 5. Milestone Definitions of Done
+
+| Milestone | Definition of done |
+| :--- | :--- |
+| M1 | `REL_19_0_neon` tagged. `make world -Werror` and `check-world` pass (with documented expected diffs). `PATCHES.md` is complete. `neon` runs v17-only in CI |
+| M2 | `neon` builds v17 and v19. Core `test_runner` suites are green on v19 with `io_method=sync`. Q2 shows zero diffs on v19. The N4 WAL review is signed off. 19.1 is merged |
+| M3 | The v19 compute image ships the Tier-1 and Phase 3 extensions. The remote extension bundles are published. NeonVM autoscaling works on v19. Q3 is green and Q4 meets its threshold |
+| M4 | v17 is removed. Pigeon accepts only `pg_version = 19`. The Phase 1b end-to-end suite passes on v19. The roadmap workstream exit criteria are met |
+
+## 6. Risks & Contingencies
+
+Risks specific to execution (the technical risks are in postgres-fork §4.4):
+
+| Risk | Signal | Contingency |
+| :--- | :--- | :--- |
+| P3 smgr/AIO conflicts larger than estimated | The smgr group is still open at W5 | Move E2 to pair on N6 early. Take the M3 `io_method=sync` fallback |
+| An undetected WAL change corrupts pages | Q2 shows a non-zero diff | Block the milestone. Bisect by record type. Add a decoder unit test for each fix |
+| CI capacity or cost | PR CI > 60 min | Run the full `test_runner` nightly instead of per PR. Keep per-PR to build + unit + regress |
+| An upstream extension changes pgrx (0.19 → 0.20) | A pin no longer builds | Keep a separate pgrx stage per extension. Pin the commit, never a branch |
+| Not enough PG-internals expertise | Review latency on P/N4/N6 > 3 days | Bring in an external PostgreSQL contractor for review only. Never skip the two-person N4 sign-off |
+
+## 7. Immediate Next Actions
+
+1. **P1**: ~~fetch upstream `REL_19_STABLE`~~ done on 2026-12-07 (about 66 MB incremental). `REL_19_STABLE_neon` exists locally at `REL_19_0`. Remaining: push the branch to `caredai/neon-postgres` and protect it.
+   - **P2** done on 2026-12-07: the ledger is `PATCHES.md` on `REL_19_STABLE_neon`. Of the 103 commits: 72 port, 15 squash, 15 drop, 1 defer.
+   - **P3** status on 2026-12-07:
+     - Groups A (infra) and B (smgr) are ported and merged. They build with `-Werror`, and `make check` passes 243/243 with the Neon patches inactive (no `neon` extension loaded).
+     - `a6f2a366616` (nbtree/hash index-scan prefetch) is deferred until after M1. It is a performance feature, and PG 19 rewrote `nbtsearch.c`.
+     - `81d4dd1ea1f` moved to group D, because it needs `am_wal_redo_postgres`.
+     - The PG 18 catch-all `3750bd51f7a` was split: its smgr part is ported, and its WAL-redo part goes with group D.
+     - Two Neon defects were fixed while porting: an off-by-one in `GetBufferDescriptor` in `log_newpage_range`, and `BufferUsageAdd` dropping `temp_blk_*_time`.
+     - Next: group C (WAL format). This group needs design work first; checked on 2026-12-07 against `REL_19_0`.
+       - In PG 19, heap INSERT, MULTI_INSERT, DELETE, UPDATE, and LOCK records register the visibility-map page as a block reference (`HEAP_*_BLKREF_VM` in `heapam_xlog.h`). DELETE also gains `XLH_DELETE_NO_LOGICAL`.
+       - Neon's `t_cid` records (`554334aa3e7`, `RM_NEON_ID`) must be redesigned to mirror that layout.
+       - The pageserver's `libs/wal_decoder`, which today synthesizes VM updates from the `*_ALL_VISIBLE_CLEARED` flags, must take the block reference for v19 and must not apply the change twice.
+       - Design C and N4 together before porting.
+2. **N1**: start trimming `neon` to v17-only on the `trim/v17-only` branch. This needs the v17 submodule only, i.e. `REL_17_STABLE_neon` from `caredai/neon-postgres`.
+3. **X4**: create `pg19` branches in `pg_graphql` and `pg_jsonschema` and apply PRs #667 and #111.
+4. **Q1**: disable the `neon` workflows that need self-hosted runners or Neon secrets before the first push, so nothing queues forever. ~~Set up the local regression container~~ done on 2026-12-07: Neon's `build-tools` image, build output in a Docker volume, and commands in AGENTS.md. Revisit the self-hosted server at M3.

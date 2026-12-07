@@ -9,7 +9,7 @@
 - **N4 评审记录**（[pg19-dev-plan](pg19-dev-plan.zh-CN.md) §3.2）：列出 PostgreSQL 17 到 19 之间 WAL 记录、控制文件、磁盘数据目录布局的全部变化，`neon` 代码（decoder、pageserver、basebackup、`pgxn/` C 代码）都必须跟进。
 - **台账 C 组**（WAL 格式）的设计，对象是 `../neon-postgres`：每个 Neon WAL 格式补丁如何落到 PG 19 上，以及 pageserver 如何处理新增的可见性映射（VM）块引用。
 
-状态：草案，待 N4 双人签核（§9）。评审人 1 第 1 轮未签核 §3 和 §4.3，针对其意见的修订在等待复核。评审人 2 签核了 §4.3 的设计，未签核 §3（2026-12-07）；本次修订处理了评审人 2 的意见。C 组在 `../neon-postgres` 一侧的改动（§5）已于 2026-12-07 先行前移，若评审改动决策可能需要返工；`../neon` 一侧（§6）尚未实现。
+状态：§3 和 §4.3 已于 2026-12-07 由两位评审人基于 `ca50b3f` **签核**（§9）。§4.3 的签核针对设计；逐字节一致由实现和 Q2 验证。C 组在 `../neon-postgres` 一侧的改动（§5）已于 2026-12-07 前移，评审没有要求返工；`../neon` 一侧（§6）尚未实现。
 
 ## 1. 范围与来源
 
@@ -55,7 +55,7 @@ PG 19 重做了可见性映射的 WAL 记录方式（`REL_19_0` 的 `heapam_xlog
 | 移除 `XLOG_HEAP2_VISIBLE` | info `0x40` 和 `xl_heap_visible` 都已删除。`visibilitymap_set(heapBlk, vmBuf, flags, rlocator)` 不再写 WAL，由调用方自行记录 VM 变化 | Decoder：v19 不会再出现 `XLOG_HEAP2_VISIBLE`。`walrecord.rs` 中该结构只保留给 v17 |
 | VM 置位并入 `XLOG_HEAP2_PRUNE_*` | `xl_heap_prune` 去掉 `reason` 字节，`flags` 改为 `uint16`（`SizeOfHeapPrune` = 2）。新增标志 `XLHP_VM_ALL_VISIBLE`（1<<8）和 `XLHP_VM_ALL_FROZEN`（1<<9）。VM buffer 作为块引用 1 登记，flags 为 0，因此可以带 FPI。redo 设置 VM 位和 VM 页 LSN | Decoder：v19 解析新的头部。通用块引用路径本来就会把这条记录路由到 VM 页做 walredo，与过去 `XLOG_HEAP2_VISIBLE` 的路由方式相同 |
 | VM 置位后的 heap 页 LSN | 如果只改了 `PD_ALL_VISIBLE` 且 `!XLogHintBitIsNeeded()`，`log_heap_prune_and_freeze`（`pruneheap.c` ~2640–2795）用 `REGBUF_NO_IMAGE` 登记 heap 页，并且**不**打它的 LSN。redo（`heapam_xlog.c` ~212–224）行为一致 | C 组 `89dd2766e15`（§5） |
-| VM 清位改为块引用 | INSERT、MULTI_INSERT、DELETE、LOCK、LOCK_UPDATED 把 VM 页登记为块引用 1（`HEAP_*_BLKREF_VM`）。设置了 `XLH_INSERT_ALL_FROZEN_SET`（COPY FREEZE）时，MULTI_INSERT 也借这个引用来*置* all-visible 和 all-frozen 位；PG 17 中这一步由单独的 `XLOG_HEAP2_VISIBLE` 完成。UPDATE 的编号是 `HEAP_UPDATE_BLKREF_HEAP_NEW` 0、`HEAP_OLD` 1、`VM_NEW` 2、`VM_OLD` 3。清位用的引用只有真的清掉了位才登记，flags 为 0。MULTI_INSERT 在 `all_frozen_set || vmbuffer_modified` 时登记 VM 引用（`heapam.c:2618`），所以 COPY FREEZE 即使没有清掉任何位也会带这个引用。如果新旧两个 heap 页对应同一个 VM 页，只登记 `VM_NEW`，redo 在这一页上清两个位（`heapam_xlog.c` ~805–870）。新元组留在旧页上时（所有 HOT_UPDATE 和同页 UPDATE），`clear_all_visible_new` 为 false，所以登记的是 `VM_OLD`（3）；新旧 heap 页是同一个 buffer，所以没有引用 1，`heap_xlog_update` 此时从引用 0 取旧 heap 块（`heapam.c:4124-4125`、`4242-4258`；`heapam_xlog.c` ~795–802）。redo **先**清 VM 位（先调 `heap_xlog_vm_clear`）再重放 heap 块，保证不会出现 VM 位为 1 而 `PD_ALL_VISIBLE` 已清的状态 | Decoder、walingest、`neon_rmgr`（§4、§6） |
+| VM 清位改为块引用 | INSERT、MULTI_INSERT、DELETE、LOCK、LOCK_UPDATED 把 VM 页登记为块引用 1（`HEAP_*_BLKREF_VM`）。设置了 `XLH_INSERT_ALL_FROZEN_SET`（COPY FREEZE）时，MULTI_INSERT 也借这个引用来*置* all-visible 和 all-frozen 位；PG 17 中这一步由单独的 `XLOG_HEAP2_VISIBLE` 完成。UPDATE 的编号是 `HEAP_UPDATE_BLKREF_HEAP_NEW` 0、`HEAP_OLD` 1、`VM_NEW` 2、`VM_OLD` 3。清位用的引用只有真的清掉了位才登记，flags 为 0。MULTI_INSERT 在 `all_frozen_set || vmbuffer_modified` 时登记 VM 引用（`heapam.c:2618`），所以 COPY FREEZE 即使没有清掉任何位也会带这个引用。如果新旧是两个不同的 heap 页，原先都标记了 `PD_ALL_VISIBLE`，VM 位在同一个 VM 页上，且至少一侧实际清了 VM 位，就只登记 `VM_NEW`，redo 在这一页上清两个位（`heapam.c:4241-4258`；`heapam_xlog.c` ~805–870）。如果只有旧 heap 页需要清位，即使新旧块映射到同一个 VM 页，也登记 `VM_OLD`。新元组留在旧页上时（所有 HOT_UPDATE 和同页 UPDATE），`clear_all_visible_new` 为 false，所以登记的是 `VM_OLD`（3）；新旧 heap 页是同一个 buffer，所以没有引用 1，`heap_xlog_update` 此时从引用 0 取旧 heap 块（`heapam.c:4124-4125`、`4242-4258`；`heapam_xlog.c` ~795–802）。redo **先**清 VM 位（先调 `heap_xlog_vm_clear`）再重放 heap 块，保证不会出现 VM 位为 1 而 `PD_ALL_VISIBLE` 已清的状态 | Decoder、walingest、`neon_rmgr`（§4、§6） |
 | `heap_xlog_vm_clear()` | 公共 redo 辅助函数：`XLogReadBufferForRedo(VM)` → `visibilitymap_clear` + `PageSetLSN`；没有块引用时不做任何事 | Neon `t_cid` 的 redo 照搬它（§5） |
 | `XLH_DELETE_NO_LOGICAL` | DELETE 新增标志（1<<5），逻辑解码会跳过这类删除 | `neon_rmgr_decode.c` 处理 `XLOG_NEON_HEAP_DELETE` 时要遵守它 |
 | `xl_heap_inplace` | 新增 `dbId`、`tsId`、`relcacheInitFileInval`、`nmsgs`、`msgs[]`（`MinSizeOfHeapInplace`） | Decoder 不解析它，只按块引用路由。无 |
@@ -236,14 +236,16 @@ PG 18 起 `initdb` 默认开启数据校验和。原生 PG 在开启校验和时
 2. **`NeonWalRecord` 版本化。** u64 的 multixact 变体是 fork 以来首批新增的变体。需要商定命名（`…V2`），以及旧 layer 如何继续解码。`MultixactOffsetCreateV2` 的结构已确定（§3.2）。
 3. **Multixact next-offset 的回移植。** 17.5 之后的 PG 17 小版本可能回移植了 `next_offset` 写入（§3.2）。把更新的 17.x 合入 `REL_17_STABLE_neon` 之前要核对，因为那样 v17 的 apply 也需要支持。
 4. **清位无变化时的 VM LSN**（§4.3）。2026-12-07 已决定：v19 上 `apply_neon.rs` 只在位变化时设 LSN。接受这个差异只能支持忽略 LSN 的比较。
-5. 签核：§3 和 §4.3 需要两位评审人签核（pg19-dev-plan §6）。进展见 §9。
+5. 签核：§3 和 §4.3 需要两位评审人签核（pg19-dev-plan §6）。已于 2026-12-07 完成（§9）。
 
 ## 9. 评审记录
 
 | 轮次 | 日期 | 评审人 | 结论 | 后续 |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | 2026-12-07 | 评审人 1 | §3 未签核（1 项阻塞）；§4.3 未签核（4 项阻塞） | 已在 `d3e817b` 中处理；等待评审人 1 复核 |
-| 1 | 2026-12-07 | 评审人 2（阅读 `d3e817b`） | §3 未签核（1 项阻塞）；§4.3 **签核**（针对设计；逐字节一致留给实现和 Q2 验证）；§6 同意 | 本次修订已处理；§3 交回评审人 2 |
+| 1 | 2026-12-07 | 评审人 1 | §3 未签核（1 项阻塞）；§4.3 未签核（4 项阻塞） | 已在 `d3e817b` 中处理 |
+| 1 | 2026-12-07 | 评审人 2（阅读 `d3e817b`） | §3 未签核（1 项阻塞）；§4.3 **签核**（针对设计；逐字节一致留给实现和 Q2 验证）；§6 同意 | 已在 `ca50b3f` 中处理 |
+| 2 | 2026-12-07 | 评审人 1（阅读 `ca50b3f`） | §3 **签核**；§4.3 **签核**；无剩余阻塞项 | 无 |
+| 2 | 2026-12-07 | 评审人 2（阅读 `ca50b3f`） | §3 **签核**（§7 的 multixact 摄取测试只复核了设计，尚未执行）；§3.1 有一处非阻塞措辞建议 | 签核后已修正 §3.1 措辞，不改变实质内容 |
 
 评审人 1 的意见及对应修改。每一条都在修改前对照 `REL_19_0` 和 `../neon` `7c57ffd25` 核实过。
 

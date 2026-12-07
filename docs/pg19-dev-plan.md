@@ -154,18 +154,24 @@ Risks specific to execution (the technical risks are in postgres-fork §4.4):
 ## 7. Immediate Next Actions
 
 1. **P1**: ~~fetch upstream `REL_19_STABLE`~~ done on 2026-12-07 (about 66 MB incremental). `REL_19_STABLE_neon` exists locally at `REL_19_0`. Remaining: push the branch to `caredai/neon-postgres` and protect it.
-   - **P2** done on 2026-12-07: the ledger is `PATCHES.md` on `REL_19_STABLE_neon`. Of the 103 commits: 72 port, 15 squash, 15 drop, 1 defer.
+   - **P2** done on 2026-12-07: the ledger is `PATCHES.md` on `REL_19_STABLE_neon`. Of the 103 commits: 72 port, 15 squash, 15 drop, 1 defer (70 / 15 / 17 / 1 after the group C port dropped two).
    - **P3** status on 2026-12-07:
      - Groups A (infra) and B (smgr) are ported and merged. They build with `-Werror`, and `make check` passes 243/243 with the Neon patches inactive (no `neon` extension loaded).
      - `a6f2a366616` (nbtree/hash index-scan prefetch) is deferred until after M1. It is a performance feature, and PG 19 rewrote `nbtsearch.c`.
      - `81d4dd1ea1f` moved to group D, because it needs `am_wal_redo_postgres`.
      - The PG 18 catch-all `3750bd51f7a` was split: its smgr part is ported, and its WAL-redo part goes with group D.
      - Two Neon defects were fixed while porting: an off-by-one in `GetBufferDescriptor` in `log_newpage_range`, and `BufferUsageAdd` dropping `temp_blk_*_time`.
-     - Next: group C (WAL format). This group needs design work first; checked on 2026-12-07 against `REL_19_0`.
+     - Group C (WAL format) needed design work first; checked on 2026-12-07 against `REL_19_0`.
        - In PG 19, heap INSERT, MULTI_INSERT, DELETE, UPDATE, and LOCK records register the visibility-map page as a block reference (`HEAP_*_BLKREF_VM` in `heapam_xlog.h`). DELETE also gains `XLH_DELETE_NO_LOGICAL`.
        - Neon's `t_cid` records (`554334aa3e7`, `RM_NEON_ID`) must be redesigned to mirror that layout.
        - The pageserver's `libs/wal_decoder`, which today synthesizes VM updates from the `*_ALL_VISIBLE_CLEARED` flags, must take the block reference for v19 and must not apply the change twice.
        - Design C and N4 together before porting. **Done (draft) on 2026-12-07**: [pg19-wal-format](pg19-wal-format.md) is the N4 review note and the group C design. It chooses hybrid VM routing, rewrites `554334aa3e7`, re-applies `89dd2766e15` in `log_heap_prune_and_freeze`, runs v19 with `--no-data-checksums`, and drops `beb7b53c59b`. It also lists the 64-bit multixact offsets, the 16-byte `xl_xact_stats_item`, and the renumbered XLP flags. It waits for the two-person sign-off.
+     - Group C ported and merged on 2026-12-07 (`wal/v19`, merge `69b0783bcd3`, ledger `29714321cbb`). It builds with `-Werror`, and `make check` passes 243/243. A smoke run with `pg_waldump` decodes `RM_NEON_ID` (134) INSERT, DELETE, UPDATE, LOCK, and MULTI_INSERT records, and the all-zero-page FPIs, without errors. Recovery of that WAL needs `neon_rmgr`, as on v17, so it is tested with N5.
+       - 9 commits ported. `554334aa3e7` was reworked for the PG 19 VM block references, and `89dd2766e15` was re-applied in `log_heap_prune_and_freeze()` and its redo.
+       - Dropped: `78d4f7bde7b`, a backport of upstream `85e0ff62b68`, which is already in `REL_19_0`; and `beb7b53c59b`.
+       - Moved: the `xlogreader.c` null-page hole check of `85c677f72e2` (group D) now goes with `e43d163e3a4`, because the stock reader rejects the all-zero-page FPIs without it.
+       - Design correction: MULTI_INSERT with `XLH_INSERT_ALL_FROZEN_SET` (COPY FREEZE) uses the VM block reference to set bits, not to clear them, so it goes through generic walredo ([pg19-wal-format](pg19-wal-format.md) §4.3).
+     - Next: group D (startup/redo).
 2. **N1** done on 2026-12-07 on the `trim/v17-only` branch of `neon` (7 commits on `fa504217c`, head `7c57ffd25`; not merged or pushed). Verified in the local build container (AGENTS.md):
    - The Rust workspace, build, images, CI matrices, and `test_runner` support PG 17 only.
    - `make` builds. `cargo nextest` passes 863/863, excluding `test_real_gcs`, which needs a real GCS bucket.

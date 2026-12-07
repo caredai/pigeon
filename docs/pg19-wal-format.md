@@ -33,7 +33,7 @@ Line numbers below refer to these revisions.
 3. **Heap page LSN on VM set** (`89dd2766e15`) is re-applied by intent in `log_heap_prune_and_freeze` and its redo, because `visibilitymap_set` no longer writes WAL in PG 19.
 4. **Data checksums: off** for v19 (`initdb --no-data-checksums`), the same as Neon on v17. PG 18 made checksums the `initdb` default. Neon's `e2b9b66f581` and the pageserver do not support them (§5, §8).
 5. **Multixact offsets are 64-bit** in PG 19. This changes the `create`/`truncate` records, the offsets SLRU page, the members segment names, and `CheckPoint`. The new `NeonWalRecord` variants are a pageserver storage-format change and get new enum variants, not edited old ones (§3.2).
-6. **`beb7b53c59b`** (FPI-reduction hook) is **dropped**: nothing in `../neon` uses it.
+6. **`beb7b53c59b`** (FPI-reduction hook) is **dropped**: nothing in `../neon` uses it. **`78d4f7bde7b`** is dropped too: it is an upstream backport already in `REL_19_0`.
 7. **Latent bug found**: `libs/postgres_ffi`'s WAL generator sets `XLP_BKP_REMOVABLE` (0x0004) on every page. In PG 19 that bit means `XLP_FIRST_IS_OVERWRITE_CONTRECORD`. It is fixed with the v19 bindings (§3.3).
 
 ## 3. WAL-Format Changes 17 → 19
@@ -49,7 +49,7 @@ PG 19 reworked how the visibility map is WAL-logged (`heapam_xlog.h`, `heapam.c`
 | `XLOG_HEAP2_VISIBLE` removed | Info `0x40` and `xl_heap_visible` are gone. `visibilitymap_set(heapBlk, vmBuf, flags, rlocator)` no longer writes WAL; callers log the VM change themselves | Decoder: v19 must not expect `XLOG_HEAP2_VISIBLE`. `walrecord.rs` keeps the v17 struct only |
 | VM set moves into `XLOG_HEAP2_PRUNE_*` | `xl_heap_prune` loses its `reason` byte; `flags` becomes `uint16` (`SizeOfHeapPrune` = 2). New flags `XLHP_VM_ALL_VISIBLE` (1<<8) and `XLHP_VM_ALL_FROZEN` (1<<9). The VM buffer is block ref 1, registered with flags 0, so it can carry an FPI. Redo sets the bits and the VM page LSN | Decoder: parse the new header for v19. The generic block-ref path already routes the record to the VM page for walredo, as `XLOG_HEAP2_VISIBLE` was routed before |
 | Heap page LSN after VM set | `log_heap_prune_and_freeze` (`pruneheap.c` ~2640–2795) registers the heap page with `REGBUF_NO_IMAGE` and does **not** stamp its LSN when only `PD_ALL_VISIBLE` changed and `!XLogHintBitIsNeeded()`. Redo (`heapam_xlog.c` ~212–224) mirrors this | Group C `89dd2766e15` (§5) |
-| VM clear becomes a block ref | INSERT, MULTI_INSERT, DELETE, LOCK and LOCK_UPDATED register the VM page as block ref 1 (`HEAP_*_BLKREF_VM`). UPDATE uses `HEAP_UPDATE_BLKREF_HEAP_NEW` 0, `HEAP_OLD` 1, `VM_NEW` 2, `VM_OLD` 3. The ref is registered only when bits were actually cleared, with flags 0. If both heap pages map to the same VM page, only `VM_NEW` is registered and redo clears both bits on it (`heapam_xlog.c` ~805–870) | Decoder, walingest, `neon_rmgr` (§4, §6) |
+| VM clear becomes a block ref | INSERT, MULTI_INSERT, DELETE, LOCK and LOCK_UPDATED register the VM page as block ref 1 (`HEAP_*_BLKREF_VM`). MULTI_INSERT also uses that ref to *set* all-visible and all-frozen when `XLH_INSERT_ALL_FROZEN_SET` (COPY FREEZE) is set; in PG 17 that took a separate `XLOG_HEAP2_VISIBLE`. UPDATE uses `HEAP_UPDATE_BLKREF_HEAP_NEW` 0, `HEAP_OLD` 1, `VM_NEW` 2, `VM_OLD` 3. The ref is registered only when bits were actually cleared, with flags 0. If both heap pages map to the same VM page, only `VM_NEW` is registered and redo clears both bits on it (`heapam_xlog.c` ~805–870) | Decoder, walingest, `neon_rmgr` (§4, §6) |
 | `heap_xlog_vm_clear()` | Shared redo helper: `XLogReadBufferForRedo(VM)` → `visibilitymap_clear` + `PageSetLSN`; nothing if no block ref | Neon `t_cid` redo copies it (§5) |
 | `XLH_DELETE_NO_LOGICAL` | New DELETE flag (1<<5): logical decoding skips the delete | `neon_rmgr_decode.c` must honour it for `XLOG_NEON_HEAP_DELETE` |
 | `xl_heap_inplace` | Gains `dbId`, `tsId`, `relcacheInitFileInval`, `nmsgs`, `msgs[]` (`MinSizeOfHeapInplace`) | Decoder does not parse it (block-ref routing only). None |
@@ -119,7 +119,7 @@ In PG 19 every VM change has a block ref. Keeping the v17 path unchanged would *
 
 ### 4.3 Decision: Hybrid
 
-For a v19 record whose rmgr is `RM_HEAP_ID` (INSERT, DELETE, UPDATE, HOT_UPDATE, LOCK), `RM_HEAP2_ID` (MULTI_INSERT, LOCK_UPDATED) or `RM_NEON_ID`, and for each block ref with `forknum == VISIBILITYMAP_FORKNUM`:
+For a v19 record whose rmgr is `RM_HEAP_ID` (INSERT, DELETE, UPDATE, HOT_UPDATE, LOCK), `RM_HEAP2_ID` (MULTI_INSERT, LOCK_UPDATED) or `RM_NEON_ID`, and for each block ref with `forknum == VISIBILITYMAP_FORKNUM`, except a MULTI_INSERT with `XLH_INSERT_ALL_FROZEN_SET` (COPY FREEZE: that VM block ref *sets* bits and goes through the generic walredo path, like PRUNE):
 
 1. If the block has an image to apply: store `Value::Image`, as today.
 2. Otherwise store `NeonWalRecord::ClearVisibilityMapFlags`:
@@ -143,11 +143,11 @@ Trial cherry-pick onto `REL_19_STABLE_neon` (2026-12-07):
 | `554334aa3e7` | Custom heap records with `t_cid` (`RM_NEON_ID`) | conflict: `heapam.c`, `heapam_xlog.c` | **Rewrite** (§5.1) |
 | `df84fa8fc8b` | `SEQ_LOG_VALS` 32 → 0 | clean | Port as is |
 | `89dd2766e15` | Always stamp the heap LSN when setting VM bits | conflict: `visibilitymap.c` | **Re-apply by intent** in `pruneheap.c` / `heapam_xlog.c` (§5.2) |
-| `e43d163e3a4` | All-zero page FPI as a `BLCKSZ` hole | conflict: `xloginsert.c` | Port; resolve the conflict by hand. The v17 decoder already reads such images |
+| `e43d163e3a4` | All-zero page FPI as a `BLCKSZ` hole | conflict: `xloginsert.c` | Port; resolve the conflict by hand. It needs the `xlogreader.c` "null page" exception to the `BKPIMAGE_HAS_HOLE` check from `85c677f72e2` (group D), so that hunk moves to group C. The v17 decoder already reads such images |
 | `26f4663916f` | WAL-log logical-replication file state | clean | Port; check the PG 19 slot-sync and `pg_logical/` changes in the regression suite |
 | `a9b92820c5d` | nbtree vacuum cycle id via FPIs | conflict: `nbtinsert.c` (local `recptr` moved) | Port; mechanical |
 | `e2b9b66f581` | `XLogHintBitIsNeeded()` ignores checksums | conflict: `xlog.h` | Port; see §5.3 |
-| `78d4f7bde7b` | btree split stability on ERROR | clean | Port as is |
+| `78d4f7bde7b` | btree split stability on ERROR | clean | **Drop**: a backport of upstream `85e0ff62b68`, which is in `REL_19_0`. The clean pick only adds an injection point `bt-split` that nothing in `../neon` uses |
 | `beb7b53c59b` | Optional FPI-reduction hook (Databricks LKB-5974) | conflict: `xlog.c`, `xloginsert.c` | **Drop**: no caller in `../neon` (`grep suppress_fpi pgxn` is empty). Re-add only with a consumer |
 | `a027103a4bf` | Fix OOB in `log_newpage_range` | conflict: `xloginsert.c` | Port. It deletes the `BM_PERMANENT` marking that group B carried in from the PG 18 catch-all `3750bd51f7a`, including the off-by-one fixed during P3. Neon removed that code on 2026-01-24, so the port follows |
 

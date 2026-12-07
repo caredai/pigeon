@@ -39,7 +39,7 @@
 3. **设置 VM 位时打 heap 页 LSN**（`89dd2766e15`）：PG 19 的 `visibilitymap_set` 不再写 WAL，所以要按原意图在 `log_heap_prune_and_freeze` 及其 redo 中重新实现。
 4. **v19 关闭数据校验和**（`initdb --no-data-checksums`），与 Neon 在 v17 上的做法相同。PG 18 起 `initdb` 默认开启校验和，而 Neon 的 `e2b9b66f581` 和 pageserver 都不支持（§5、§8）。
 5. **PG 19 的 multixact offset 改为 64 位**。受影响的有 `create`/`truncate` 记录、offsets SLRU 页、members 段文件名和 `CheckPoint`。新的 `NeonWalRecord` 变体属于 pageserver 存储格式变更，要新增枚举变体，不能改动旧变体（§3.2）。
-6. **丢弃 `beb7b53c59b`**（FPI 削减钩子）：`../neon` 中没有任何代码使用它。
+6. **丢弃 `beb7b53c59b`**（FPI 削减钩子）：`../neon` 中没有任何代码使用它。**`78d4f7bde7b`** 也丢弃：它是 `REL_19_0` 已包含的上游回移植。
 7. **发现一个潜在缺陷**：`libs/postgres_ffi` 的 WAL 生成器在每个页上都设置 `XLP_BKP_REMOVABLE`（0x0004），而这个位在 PG 19 中表示 `XLP_FIRST_IS_OVERWRITE_CONTRECORD`。随 v19 绑定一起修复（§3.3）。
 
 ## 3. WAL 格式变化 17 → 19
@@ -55,7 +55,7 @@ PG 19 重做了可见性映射的 WAL 记录方式（`REL_19_0` 的 `heapam_xlog
 | 移除 `XLOG_HEAP2_VISIBLE` | info `0x40` 和 `xl_heap_visible` 都已删除。`visibilitymap_set(heapBlk, vmBuf, flags, rlocator)` 不再写 WAL，由调用方自行记录 VM 变化 | Decoder：v19 不会再出现 `XLOG_HEAP2_VISIBLE`。`walrecord.rs` 中该结构只保留给 v17 |
 | VM 置位并入 `XLOG_HEAP2_PRUNE_*` | `xl_heap_prune` 去掉 `reason` 字节，`flags` 改为 `uint16`（`SizeOfHeapPrune` = 2）。新增标志 `XLHP_VM_ALL_VISIBLE`（1<<8）和 `XLHP_VM_ALL_FROZEN`（1<<9）。VM buffer 作为块引用 1 登记，flags 为 0，因此可以带 FPI。redo 设置 VM 位和 VM 页 LSN | Decoder：v19 解析新的头部。通用块引用路径本来就会把这条记录路由到 VM 页做 walredo，与过去 `XLOG_HEAP2_VISIBLE` 的路由方式相同 |
 | VM 置位后的 heap 页 LSN | 如果只改了 `PD_ALL_VISIBLE` 且 `!XLogHintBitIsNeeded()`，`log_heap_prune_and_freeze`（`pruneheap.c` ~2640–2795）用 `REGBUF_NO_IMAGE` 登记 heap 页，并且**不**打它的 LSN。redo（`heapam_xlog.c` ~212–224）行为一致 | C 组 `89dd2766e15`（§5） |
-| VM 清位改为块引用 | INSERT、MULTI_INSERT、DELETE、LOCK、LOCK_UPDATED 把 VM 页登记为块引用 1（`HEAP_*_BLKREF_VM`）。UPDATE 的编号是 `HEAP_UPDATE_BLKREF_HEAP_NEW` 0、`HEAP_OLD` 1、`VM_NEW` 2、`VM_OLD` 3。只有真的清掉了位才登记，flags 为 0。如果新旧两个 heap 页对应同一个 VM 页，只登记 `VM_NEW`，redo 在这一页上清两个位（`heapam_xlog.c` ~805–870） | Decoder、walingest、`neon_rmgr`（§4、§6） |
+| VM 清位改为块引用 | INSERT、MULTI_INSERT、DELETE、LOCK、LOCK_UPDATED 把 VM 页登记为块引用 1（`HEAP_*_BLKREF_VM`）。设置了 `XLH_INSERT_ALL_FROZEN_SET`（COPY FREEZE）时，MULTI_INSERT 也借这个引用来*置* all-visible 和 all-frozen 位；PG 17 中这一步由单独的 `XLOG_HEAP2_VISIBLE` 完成。UPDATE 的编号是 `HEAP_UPDATE_BLKREF_HEAP_NEW` 0、`HEAP_OLD` 1、`VM_NEW` 2、`VM_OLD` 3。只有真的清掉了位才登记，flags 为 0。如果新旧两个 heap 页对应同一个 VM 页，只登记 `VM_NEW`，redo 在这一页上清两个位（`heapam_xlog.c` ~805–870） | Decoder、walingest、`neon_rmgr`（§4、§6） |
 | `heap_xlog_vm_clear()` | 公共 redo 辅助函数：`XLogReadBufferForRedo(VM)` → `visibilitymap_clear` + `PageSetLSN`；没有块引用时不做任何事 | Neon `t_cid` 的 redo 照搬它（§5） |
 | `XLH_DELETE_NO_LOGICAL` | DELETE 新增标志（1<<5），逻辑解码会跳过这类删除 | `neon_rmgr_decode.c` 处理 `XLOG_NEON_HEAP_DELETE` 时要遵守它 |
 | `xl_heap_inplace` | 新增 `dbId`、`tsId`、`relcacheInitFileInval`、`nmsgs`、`msgs[]`（`MinSizeOfHeapInplace`） | Decoder 不解析它，只按块引用路由。无 |
@@ -125,7 +125,7 @@ PG 19 中每次 VM 变化都有块引用。如果 v17 的路径原样保留，�
 
 ### 4.3 决策：混合方案
 
-适用范围：v19 上 rmgr 为 `RM_HEAP_ID`（INSERT、DELETE、UPDATE、HOT_UPDATE、LOCK）、`RM_HEAP2_ID`（MULTI_INSERT、LOCK_UPDATED）或 `RM_NEON_ID` 的记录。对其中每个 `forknum == VISIBILITYMAP_FORKNUM` 的块引用：
+适用范围：v19 上 rmgr 为 `RM_HEAP_ID`（INSERT、DELETE、UPDATE、HOT_UPDATE、LOCK）、`RM_HEAP2_ID`（MULTI_INSERT、LOCK_UPDATED）或 `RM_NEON_ID` 的记录。例外是带 `XLH_INSERT_ALL_FROZEN_SET` 的 MULTI_INSERT（COPY FREEZE）：它的 VM 块引用是用来*置位*的，和 PRUNE 一样走通用 walredo 路径。其余记录中每个 `forknum == VISIBILITYMAP_FORKNUM` 的块引用按下列规则处理：
 
 1. 如果该块带有要应用的页镜像：照旧存 `Value::Image`。
 2. 否则存 `NeonWalRecord::ClearVisibilityMapFlags`：
@@ -149,11 +149,11 @@ PRUNE 记录（`XLHP_VM_*`）不在此列：它的 VM 块走通用 walredo 路�
 | `554334aa3e7` | 带 `t_cid` 的自定义 heap 记录（`RM_NEON_ID`） | 冲突：`heapam.c`、`heapam_xlog.c` | **重写**（§5.1） |
 | `df84fa8fc8b` | `SEQ_LOG_VALS` 从 32 改为 0 | 干净 | 原样移植 |
 | `89dd2766e15` | 设置 VM 位时总是打 heap 页 LSN | 冲突：`visibilitymap.c` | 在 `pruneheap.c` / `heapam_xlog.c` 中**按原意图重新实现**（§5.2） |
-| `e43d163e3a4` | 全零页 FPI 记为长度 `BLCKSZ` 的空洞 | 冲突：`xloginsert.c` | 移植，手工解决冲突。v17 decoder 已经能读这种页镜像 |
+| `e43d163e3a4` | 全零页 FPI 记为长度 `BLCKSZ` 的空洞 | 冲突：`xloginsert.c` | 移植，手工解决冲突。它依赖 `85c677f72e2`（D 组）中 `xlogreader.c` 对 `BKPIMAGE_HAS_HOLE` 检查的"空页"例外，所以这段改动挪到 C 组。v17 decoder 已经能读这种页镜像 |
 | `26f4663916f` | WAL 记录逻辑复制相关文件的状态 | 干净 | 移植；在回归测试中检查 PG 19 的 slot 同步和 `pg_logical/` 相关变化 |
 | `a9b92820c5d` | 通过 FPI 记录 nbtree vacuum cycle id | 冲突：`nbtinsert.c`（局部变量 `recptr` 位置变了） | 移植，机械修改 |
 | `e2b9b66f581` | `XLogHintBitIsNeeded()` 忽略校验和 | 冲突：`xlog.h` | 移植，见 §5.3 |
-| `78d4f7bde7b` | 出 ERROR 时 btree 分裂更稳定 | 干净 | 原样移植 |
+| `78d4f7bde7b` | 出 ERROR 时 btree 分裂更稳定 | 干净 | **丢弃**：它是上游 `85e0ff62b68` 的回移植，`REL_19_0` 已包含。cherry-pick 之所以干净，是因为只剩一个 `../neon` 里没人用的注入点 `bt-split` |
 | `beb7b53c59b` | 可选的 FPI 削减钩子（Databricks LKB-5974） | 冲突：`xlog.c`、`xloginsert.c` | **丢弃**：`../neon` 中没有调用方（`grep suppress_fpi pgxn` 无结果）。有使用方时再加回 |
 | `a027103a4bf` | 修复 `log_newpage_range` 越界 | 冲突：`xloginsert.c` | 移植。它删掉了 `BM_PERMANENT` 标记代码，这段代码是 B 组从 PG 18 大杂烩提交 `3750bd51f7a` 带进来的，P3 期间修过的差一错误也在其中。Neon 于 2026-01-24 删除了这段代码，我们跟进 |
 

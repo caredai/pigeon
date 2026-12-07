@@ -154,18 +154,24 @@
 ## 7. 近期行动
 
 1. **P1**：~~抓取上游 `REL_19_STABLE`~~ 已于 2026-12-07 完成（增量约 66 MB）。`REL_19_STABLE_neon` 已在本地基于 `REL_19_0` 建立。剩余工作：把该分支推送到 `caredai/neon-postgres` 并设为保护分支。
-   - **P2** 已于 2026-12-07 完成：台账是 `REL_19_STABLE_neon` 上的 `PATCHES.md`。103 个提交中，port 72 个、squash 15 个、drop 15 个、defer 1 个。
+   - **P2** 已于 2026-12-07 完成：台账是 `REL_19_STABLE_neon` 上的 `PATCHES.md`。103 个提交中，port 72 个、squash 15 个、drop 15 个、defer 1 个（C 组前移时丢弃 2 个后为 70 / 15 / 17 / 1）。
    - **P3** 截至 2026-12-07 的进展：
      - A 组（基础设施）和 B 组（smgr）已前移并合入。两组都能以 `-Werror` 编译；在不加载 `neon` 扩展、Neon 补丁不生效的情况下，`make check` 243/243 全部通过。
      - `a6f2a366616`（nbtree/hash 索引扫描预取）推迟到 M1 之后。它只是性能特性，而 PG 19 重写了 `nbtsearch.c`。
      - `81d4dd1ea1f` 移到 D 组，因为它依赖 `am_wal_redo_postgres`。
      - PG 18 的大杂烩提交 `3750bd51f7a` 已拆分：smgr 部分已前移，WAL redo 部分随 D 组处理。
      - 前移时顺带修复了 Neon 的两个缺陷：`log_newpage_range` 中 `GetBufferDescriptor` 的差一错误，以及 `BufferUsageAdd` 丢失 `temp_blk_*_time`。
-     - 下一步：C 组（WAL 格式）。这一组要先做设计；已于 2026-12-07 对照 `REL_19_0` 核实。
+     - C 组（WAL 格式）要先做设计；已于 2026-12-07 对照 `REL_19_0` 核实。
        - PG 19 的堆 INSERT、MULTI_INSERT、DELETE、UPDATE、LOCK 记录把可见性映射（VM）页登记为块引用（`heapam_xlog.h` 中的 `HEAP_*_BLKREF_VM`）。DELETE 还新增了 `XLH_DELETE_NO_LOGICAL`。
        - Neon 携带 `t_cid` 的自定义记录（`554334aa3e7`，`RM_NEON_ID`）要按这一布局重新设计。
        - pageserver 的 `libs/wal_decoder` 目前根据 `*_ALL_VISIBLE_CLEARED` 标志合成 VM 更新；对 v19 要改为读取块引用，并且不能重复应用。
        - C 组和 N4 要一起设计，然后再前移。**2026-12-07 已完成草案**：[pg19-wal-format](pg19-wal-format.zh-CN.md) 既是 N4 评审记录，也是 C 组设计。主要决策：VM 采用混合路由；重写 `554334aa3e7`；在 `log_heap_prune_and_freeze` 中重新实现 `89dd2766e15`；v19 使用 `--no-data-checksums`；丢弃 `beb7b53c59b`。文档还列出了 64 位 multixact offset、16 字节的 `xl_xact_stats_item` 和重新编号的 XLP 标志位。等待双人签核。
+     - C 组已于 2026-12-07 前移并合入（`wal/v19`，合并提交 `69b0783bcd3`，台账提交 `29714321cbb`）。能以 `-Werror` 编译，`make check` 243/243 通过。用 `pg_waldump` 做的冒烟测试能无错解码 `RM_NEON_ID`（134）的 INSERT、DELETE、UPDATE、LOCK、MULTI_INSERT 记录，以及全零页 FPI。重放这些 WAL 需要 `neon_rmgr`，与 v17 相同，所以留到 N5 一起测。
+       - 前移 9 个提交。`554334aa3e7` 按 PG 19 的 VM 块引用重写；`89dd2766e15` 在 `log_heap_prune_and_freeze()` 及其 redo 中重新实现。
+       - 丢弃：`78d4f7bde7b`（上游 `85e0ff62b68` 的回移，`REL_19_0` 已包含）；`beb7b53c59b`。
+       - 移动：`85c677f72e2`（D 组）中 `xlogreader.c` 的全零页 hole 检查改随 `e43d163e3a4` 一起前移，因为没有它，原生 reader 会拒绝全零页 FPI。
+       - 设计更正：带 `XLH_INSERT_ALL_FROZEN_SET` 的 MULTI_INSERT（COPY FREEZE）用 VM 块引用来置位而不是清位，因此走通用 walredo（[pg19-wal-format](pg19-wal-format.zh-CN.md) §4.3）。
+     - 下一步：D 组（startup/redo）。
 2. **N1** 已于 2026-12-07 在 `neon` 的 `trim/v17-only` 分支上完成（基于 `fa504217c` 的 7 个提交，head 为 `7c57ffd25`；尚未合并或推送）。已在本地构建容器中验证（见 AGENTS.md）：
    - Rust 工作区、构建、镜像、CI 矩阵和 `test_runner` 都只支持 PG 17。
    - `make` 构建通过。`cargo nextest` 863/863 通过，排除了需要真实 GCS bucket 的 `test_real_gcs`。

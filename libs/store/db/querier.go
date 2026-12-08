@@ -36,6 +36,7 @@ type Querier interface {
 	CreateTimeline(ctx context.Context, arg CreateTimelineParams) error
 	DeleteBackupSchedules(ctx context.Context, branchID uuid.UUID) error
 	DeleteIPAllowRules(ctx context.Context, projectID uuid.UUID) error
+	DeleteTelemetryExport(ctx context.Context, projectID uuid.UUID) (int64, error)
 	DeleteTenantSafekeepers(ctx context.Context, tenantID string) error
 	DeleteTenantShards(ctx context.Context, tenantID string) error
 	DeleteTimeTravelCompute(ctx context.Context, computeID string) error
@@ -59,6 +60,7 @@ type Querier interface {
 	GetSnapshot(ctx context.Context, id uuid.UUID) (GetSnapshotRow, error)
 	GetSnapshotByOperation(ctx context.Context, operationID uuid.UUID) (GetSnapshotByOperationRow, error)
 	GetSnapshotByTimeline(ctx context.Context, timelineID string) (GetSnapshotByTimelineRow, error)
+	GetTelemetryExport(ctx context.Context, projectID uuid.UUID) (ProjectTelemetryExport, error)
 	GetTenantShards(ctx context.Context, tenantID string) ([]TenantShard, error)
 	GetTimeTravelCompute(ctx context.Context, computeID string) (TimeTravelCompute, error)
 	GetTimeTravelComputeAt(ctx context.Context, arg GetTimeTravelComputeAtParams) (TimeTravelCompute, error)
@@ -129,6 +131,8 @@ type Querier interface {
 	ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, error)
 	ListSnapshots(ctx context.Context, projectID uuid.UUID) ([]ListSnapshotsRow, error)
 	ListStaleOperations(ctx context.Context, arg ListStaleOperationsParams) ([]Operation, error)
+	// The exports of live projects, a page at a time.
+	ListTelemetryExports(ctx context.Context, arg ListTelemetryExportsParams) ([]ProjectTelemetryExport, error)
 	ListTimeTravelComputes(ctx context.Context, lim int32) ([]TimeTravelCompute, error)
 	ListUnfinishedOperations(ctx context.Context, projectID uuid.UUID) ([]Operation, error)
 	MarkProjectPurged(ctx context.Context, arg MarkProjectPurgedParams) (int64, error)
@@ -152,6 +156,7 @@ type Querier interface {
 	// Inserts a key, or takes over an expired one that was not purged yet.
 	// Returns 0 rows if a live record holds the key.
 	PutIdempotencyKey(ctx context.Context, arg PutIdempotencyKeyParams) (int64, error)
+	PutTelemetryExport(ctx context.Context, arg PutTelemetryExportParams) error
 	RecordWebhookDelivered(ctx context.Context, arg RecordWebhookDeliveredParams) (int64, error)
 	RecordWebhookFailed(ctx context.Context, arg RecordWebhookFailedParams) (int64, error)
 	RecoverProject(ctx context.Context, arg RecoverProjectParams) (int64, error)

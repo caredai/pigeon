@@ -75,8 +75,11 @@ type Endpoint struct {
 	Bounds    computeplan.Bounds
 	// SuspendTimeoutSeconds is the raw setting: 0 default, -1 never.
 	SuspendTimeoutSeconds int64
-	State                 ComputeState
-	Generation            uint64
+	// PgSettings are the user's postgresql.conf settings, from
+	// computeplan.UserSettings; nil when there are none.
+	PgSettings map[string]string
+	State      ComputeState
+	Generation uint64
 	// ComputeID is fresh for every start; empty while idle.
 	ComputeID     string
 	ImageVersion  string

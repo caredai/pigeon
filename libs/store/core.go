@@ -477,6 +477,7 @@ func (t *Tx) PurgeProject(ctx context.Context, id string, at time.Time) error {
 		func() error { return t.q.PurgeIPAllowRules(ctx, pid) },
 		func() error { return t.q.PurgeSnapshots(ctx, db.PurgeSnapshotsParams{ProjectID: pid, DeletedAt: &at}) },
 		func() error { return t.q.PurgeBackupSchedules(ctx, pid) },
+		func() error { _, err := t.q.DeleteTelemetryExport(ctx, pid); return err },
 		func() error { return t.q.DeleteTenantShards(ctx, r.TenantID) },
 		func() error { return t.q.DeleteTenantSafekeepers(ctx, r.TenantID) },
 		func() error {
@@ -924,6 +925,7 @@ func toEndpoint(r db.Endpoint) core.Endpoint {
 		ImageVersion:          derefString(r.ImageVersion),
 		CreatedAt:             utc(r.CreatedAt),
 		UpdatedAt:             utc(r.UpdatedAt),
+		PgSettings:            decodePgSettings(r.PgSettings),
 	}
 	if r.LastStartedAt != nil {
 		e.LastStartedAt = utc(*r.LastStartedAt)
@@ -931,9 +933,32 @@ func toEndpoint(r db.Endpoint) core.Endpoint {
 	return e
 }
 
+// encodePgSettings is the jsonb of an endpoint's pg_settings, {} for none.
+func encodePgSettings(m map[string]string) ([]byte, error) {
+	if len(m) == 0 {
+		return []byte(`{}`), nil
+	}
+	return json.Marshal(m)
+}
+
+// decodePgSettings reads the jsonb back; {} is nil. The column only ever
+// holds what encodePgSettings wrote, so a value that does not decode is
+// dropped rather than failing every read of the endpoint.
+func decodePgSettings(b []byte) map[string]string {
+	var m map[string]string
+	if err := json.Unmarshal(b, &m); err != nil || len(m) == 0 {
+		return nil
+	}
+	return m
+}
+
 // CreateEndpoint implements core.Tx. The endpoint starts in the init state
-// with generation 0 and no user pg_settings.
+// with generation 0.
 func (t *Tx) CreateEndpoint(ctx context.Context, e *core.Endpoint) error {
+	settings, err := encodePgSettings(e.PgSettings)
+	if err != nil {
+		return fmt.Errorf("store: endpoint %s pg_settings: %w", e.ID, err)
+	}
 	pid, err := uuid.Parse(e.ProjectID)
 	if err != nil {
 		return fmt.Errorf("store: project ID: %w", err)
@@ -945,7 +970,7 @@ func (t *Tx) CreateEndpoint(ctx context.Context, e *core.Endpoint) error {
 	return mapErr(t.q.CreateEndpoint(ctx, db.CreateEndpointParams{
 		ID: e.ID, ProjectID: pid, BranchID: bid, Type: string(e.Type),
 		MinCu: float64(e.Bounds.Min), MaxCu: float64(e.Bounds.Max), SuspendTimeoutSeconds: e.SuspendTimeoutSeconds,
-		PgSettings: []byte(`{}`), CreatedAt: e.CreatedAt,
+		PgSettings: settings, CreatedAt: e.CreatedAt,
 	}), "create endpoint %s", e.ID)
 }
 
@@ -985,9 +1010,13 @@ func (t *Tx) ListEndpoints(ctx context.Context, projectID, branchID string) ([]c
 
 // UpdateEndpointSettings implements core.Tx.
 func (t *Tx) UpdateEndpointSettings(ctx context.Context, e *core.Endpoint) error {
+	settings, err := encodePgSettings(e.PgSettings)
+	if err != nil {
+		return fmt.Errorf("store: endpoint %s pg_settings: %w", e.ID, err)
+	}
 	n, err := t.q.UpdateEndpointSettings(ctx, db.UpdateEndpointSettingsParams{
 		MinCu: float64(e.Bounds.Min), MaxCu: float64(e.Bounds.Max), SuspendTimeoutSeconds: e.SuspendTimeoutSeconds,
-		UpdatedAt: e.UpdatedAt, ID: e.ID,
+		PgSettings: settings, UpdatedAt: e.UpdatedAt, ID: e.ID,
 	})
 	return affected(n, err, "update endpoint %s", e.ID)
 }

@@ -314,14 +314,15 @@ func (q *Queries) TransitionEndpoint(ctx context.Context, arg TransitionEndpoint
 
 const updateEndpointSettings = `-- name: UpdateEndpointSettings :execrows
 UPDATE endpoints
-SET min_cu = $1, max_cu = $2, suspend_timeout_seconds = $3, updated_at = $4
-WHERE id = $5 AND deleted_at IS NULL
+SET min_cu = $1, max_cu = $2, suspend_timeout_seconds = $3, pg_settings = $4, updated_at = $5
+WHERE id = $6 AND deleted_at IS NULL
 `
 
 type UpdateEndpointSettingsParams struct {
 	MinCu                 float64
 	MaxCu                 float64
 	SuspendTimeoutSeconds int64
+	PgSettings            []byte
 	UpdatedAt             time.Time
 	ID                    string
 }
@@ -331,6 +332,7 @@ func (q *Queries) UpdateEndpointSettings(ctx context.Context, arg UpdateEndpoint
 		arg.MinCu,
 		arg.MaxCu,
 		arg.SuspendTimeoutSeconds,
+		arg.PgSettings,
 		arg.UpdatedAt,
 		arg.ID,
 	)

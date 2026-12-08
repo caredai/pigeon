@@ -157,6 +157,23 @@ CREATE TABLE ip_allow_rules (
     PRIMARY KEY (project_id, pattern)
 );
 
+-- Where a project's tenant telemetry goes (architecture §4.6): an OTLP/HTTP
+-- base URL and the headers sent with it. The header values are secrets:
+-- sealed_headers is their JSON object under Pigeon's envelope encryption,
+-- with the project ID as associated data; header_names lists the names
+-- for display.
+CREATE TABLE project_telemetry_exports (
+    project_id     uuid        PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+    otlp_endpoint  text        NOT NULL CHECK (length(otlp_endpoint) BETWEEN 1 AND 2048),
+    header_names   text[]      NOT NULL DEFAULT '{}',
+    sealed_headers bytea,
+    metrics        boolean     NOT NULL,
+    logs           boolean     NOT NULL,
+    created_at     timestamptz NOT NULL,
+    updated_at     timestamptz NOT NULL,
+    CHECK (metrics OR logs)
+);
+
 -- Request deduplication for Idempotency-Key. Written in the same
 -- transaction as the business write and its Operations.
 CREATE TABLE idempotency_keys (

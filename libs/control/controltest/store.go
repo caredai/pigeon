@@ -75,6 +75,7 @@ type state struct {
 	usage      []usageRow
 	usageID    int64
 	webhooks   map[string]core.WebhookMessage
+	telemetry  map[string]core.TelemetryExport
 }
 
 func newState() *state {
@@ -97,6 +98,7 @@ func newState() *state {
 		snapshots:  map[string]core.Snapshot{},
 		schedules:  map[string][]core.BackupSchedule{},
 		webhooks:   map[string]core.WebhookMessage{},
+		telemetry:  map[string]core.TelemetryExport{},
 	}
 }
 
@@ -124,6 +126,7 @@ func (s *state) clone() *state {
 		usage:      slices.Clone(s.usage),
 		usageID:    s.usageID,
 		webhooks:   maps.Clone(s.webhooks),
+		telemetry:  maps.Clone(s.telemetry),
 	}
 }
 
@@ -831,6 +834,7 @@ func (tx *Tx) PurgeProject(_ context.Context, id string, at time.Time) error {
 			delete(tx.st.schedules, bid)
 		}
 	}
+	delete(tx.st.telemetry, id)
 	delete(tx.st.shards, p.TenantID)
 	for tl, sk := range tx.st.sks {
 		if sk.TenantID == p.TenantID {
@@ -1143,7 +1147,9 @@ func (tx *Tx) CreateEndpoint(_ context.Context, e *core.Endpoint) error {
 			}
 		}
 	}
-	tx.st.endpoints[e.ID] = *e
+	stored := *e
+	stored.PgSettings = maps.Clone(e.PgSettings)
+	tx.st.endpoints[e.ID] = stored
 	return nil
 }
 
@@ -1187,6 +1193,10 @@ func (tx *Tx) UpdateEndpointSettings(_ context.Context, e *core.Endpoint) error 
 		return notFound("endpoint", e.ID)
 	}
 	cur.Bounds, cur.SuspendTimeoutSeconds, cur.UpdatedAt = e.Bounds, e.SuspendTimeoutSeconds, e.UpdatedAt
+	cur.PgSettings = maps.Clone(e.PgSettings)
+	if len(cur.PgSettings) == 0 {
+		cur.PgSettings = nil
+	}
 	tx.st.endpoints[e.ID] = cur
 	return nil
 }

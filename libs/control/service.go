@@ -46,6 +46,10 @@ type Config struct {
 	// History resolves restore timestamps to LSNs; RestoreBranch with a
 	// source timestamp fails without it.
 	History core.HistoryReader
+	// Secrets seals telemetry export headers; without it an export can
+	// have no headers. AllowInsecureTelemetry accepts http export URLs.
+	Secrets                core.SecretBox
+	AllowInsecureTelemetry bool
 }
 
 // DefaultIdempotencyTTL keeps idempotency records for a day.

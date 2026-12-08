@@ -256,8 +256,8 @@ type Tx interface {
 	// ListEndpoints returns a project's live endpoints in ID order, only
 	// those of branchID if it is not empty.
 	ListEndpoints(ctx context.Context, projectID, branchID string) ([]Endpoint, error)
-	// UpdateEndpointSettings writes Bounds, SuspendTimeoutSeconds and
-	// UpdatedAt of a live endpoint. It leaves the compute state alone.
+	// UpdateEndpointSettings writes Bounds, SuspendTimeoutSeconds,
+	// PgSettings and UpdatedAt of a live endpoint. It leaves the compute state alone.
 	UpdateEndpointSettings(ctx context.Context, e *Endpoint) error
 	// SoftDeleteEndpoint sets deleted_at on a live endpoint.
 	SoftDeleteEndpoint(ctx context.Context, id string, at time.Time) error
@@ -313,6 +313,8 @@ type Tx interface {
 	// ReplaceIPAllowRules replaces a project's IP allowlist with rules,
 	// whose patterns must be distinct.
 	ReplaceIPAllowRules(ctx context.Context, projectID string, rules []IPAllowRule, at time.Time) error
+	// TelemetryStore holds the projects' telemetry exports.
+	TelemetryStore
 
 	// CreateOperation inserts op. Its status must be OperationScheduling.
 	CreateOperation(ctx context.Context, op *Operation) error

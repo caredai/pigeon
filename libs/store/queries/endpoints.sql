@@ -47,7 +47,7 @@ ORDER BY id;
 
 -- name: UpdateEndpointSettings :execrows
 UPDATE endpoints
-SET min_cu = @min_cu, max_cu = @max_cu, suspend_timeout_seconds = @suspend_timeout_seconds, updated_at = @updated_at
+SET min_cu = @min_cu, max_cu = @max_cu, suspend_timeout_seconds = @suspend_timeout_seconds, pg_settings = @pg_settings, updated_at = @updated_at
 WHERE id = @id AND deleted_at IS NULL;
 
 -- name: SoftDeleteEndpoint :execrows

@@ -19,6 +19,10 @@ type ComputeSettings struct {
 	// SuspendTimeoutSeconds, if nil, is the project default. 0 means the
 	// platform default (300 s) and -1 never suspends.
 	SuspendTimeoutSeconds *int64
+	// PgSettings are the tenant-tunable Postgres parameters of the
+	// compute, from the vetted logging allowlist
+	// (computeplan.UserSettings).
+	PgSettings map[string]string
 }
 
 // newEndpoint returns a new endpoint in the init state.
@@ -49,7 +53,13 @@ func (s *Service) planEndpoint(p *core.Project, b *core.Branch, typ core.Endpoin
 	if _, err := p.Limits.CheckCompute(bounds, suspend, s.cfg.ComputeLimits); err != nil {
 		return core.Endpoint{}, err
 	}
-	return newEndpoint(p, b, typ, bounds, suspend, at), nil
+	pg, err := userSettings(cs.PgSettings)
+	if err != nil {
+		return core.Endpoint{}, err
+	}
+	e := newEndpoint(p, b, typ, bounds, suspend, at)
+	e.PgSettings = pg
+	return e, nil
 }
 
 // CreateEndpointInput describes a new endpoint.
@@ -169,6 +179,10 @@ type UpdateEndpointInput struct {
 	EndpointID            string
 	Bounds                *computeplan.Bounds
 	SuspendTimeoutSeconds *int64
+	// PgSettings, if set, replaces the endpoint's tenant-tunable Postgres
+	// parameters (ComputeSettings.PgSettings); an empty map clears them.
+	// They are all reloadable, so a change schedules apply_config.
+	PgSettings *map[string]string
 }
 
 // UpdateEndpoint changes an endpoint's compute settings. If a CU-derived
@@ -197,7 +211,12 @@ func (s *Service) UpdateEndpoint(ctx context.Context, idem Idempotency, in Updat
 		if in.SuspendTimeoutSeconds != nil {
 			e.SuspendTimeoutSeconds = *in.SuspendTimeoutSeconds
 		}
-		if e.Bounds == old.Bounds && e.SuspendTimeoutSeconds == old.SuspendTimeoutSeconds {
+		if in.PgSettings != nil {
+			if e.PgSettings, err = userSettings(*in.PgSettings); err != nil {
+				return EndpointResult{}, err
+			}
+		}
+		if e.Bounds == old.Bounds && e.SuspendTimeoutSeconds == old.SuspendTimeoutSeconds && maps.Equal(e.PgSettings, old.PgSettings) {
 			return EndpointResult{Endpoint: e}, nil
 		}
 		if _, err := p.Limits.CheckCompute(e.Bounds, e.SuspendTimeoutSeconds, s.cfg.ComputeLimits); err != nil {

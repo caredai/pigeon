@@ -140,6 +140,17 @@ type Project struct {
 	MaintenanceScheduledFor *time.Time
 }
 
+type ProjectTelemetryExport struct {
+	ProjectID     uuid.UUID
+	OtlpEndpoint  string
+	HeaderNames   []string
+	SealedHeaders []byte
+	Metrics       bool
+	Logs          bool
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
 type Role struct {
 	BranchID      uuid.UUID
 	Name          string

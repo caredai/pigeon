@@ -94,6 +94,10 @@ type ComputesConfig struct {
 	SchemaDump SchemaDumpFunc
 	SchemaLoad core.SchemaLoader
 	RoleSecret RoleSecretFunc
+	// LogsExportHost is the tenant log collector as computes reach it
+	// (host:port); the computes of projects whose telemetry export has
+	// logs on forward their Postgres logs there. Empty: never.
+	LogsExportHost string
 }
 
 // Computes serves the synchronous data-plane paths: the proxy's
@@ -223,6 +227,9 @@ type ComputeConfig struct {
 	// core.SchemaRestoreRole with the verifier of this attempt's
 	// password, which the spec creates as a superuser.
 	RestoreRole *core.Role
+	// LogsExportHost, if set, is where compute_ctl forwards the
+	// compute's Postgres logs (ComputeSpec logs_export_host).
+	LogsExportHost string
 }
 
 // ComputeConfig returns the configuration of the compute with computeID.
@@ -302,6 +309,9 @@ func (c *Computes) loadConfig(ctx context.Context, tx core.Tx, ep core.Endpoint)
 	out.PgBouncer = computeplan.PgBouncerSettings(ep.Bounds)
 	if p.LogicalReplication {
 		out.Settings["wal_level"] = "logical"
+	}
+	if err := c.applyTelemetry(ctx, tx, &out); err != nil {
+		return ComputeConfig{}, err
 	}
 	if ep.Type == core.EndpointReadOnly {
 		// A replica must not have lower limits than its primary, or it

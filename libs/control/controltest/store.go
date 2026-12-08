@@ -39,6 +39,18 @@ type idemKey struct{ principal, key string }
 type access struct {
 	roles     []core.Role
 	databases []core.Database
+	// Tombstones: names of deleted roles and databases.
+	deletedRoles     []string
+	deletedDatabases []string
+}
+
+// clone copies the slices, so a write never changes a value another
+// transaction snapshot holds.
+func (a access) clone() access {
+	return access{
+		roles: slices.Clone(a.roles), databases: slices.Clone(a.databases),
+		deletedRoles: slices.Clone(a.deletedRoles), deletedDatabases: slices.Clone(a.deletedDatabases),
+	}
 }
 
 type state struct {
@@ -528,8 +540,7 @@ func (tx *Tx) CopyBranchAccess(_ context.Context, parentID, childID string, _ ti
 	if err := tx.write(); err != nil {
 		return err
 	}
-	a := tx.st.access[parentID]
-	tx.st.access[childID] = access{roles: slices.Clone(a.roles), databases: slices.Clone(a.databases)}
+	tx.st.access[childID] = tx.st.access[parentID].clone()
 	return nil
 }
 
@@ -689,6 +700,122 @@ func (tx *Tx) ListIPAllowRules(_ context.Context, projectID string) ([]core.IPAl
 	out := slices.Clone(tx.st.ipRules[projectID])
 	slices.SortFunc(out, func(a, b core.IPAllowRule) int { return cmp.Compare(a.Pattern, b.Pattern) })
 	return append([]core.IPAllowRule{}, out...), nil
+}
+
+// ReplaceIPAllowRules implements core.Tx.
+func (tx *Tx) ReplaceIPAllowRules(_ context.Context, projectID string, rules []core.IPAllowRule, _ time.Time) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, r := range rules {
+		if seen[r.Pattern] {
+			return exists("IP allow rule %s", r.Pattern)
+		}
+		seen[r.Pattern] = true
+	}
+	tx.st.ipRules[projectID] = slices.Clone(rules)
+	return nil
+}
+
+// CountRoles implements core.Tx.
+func (tx *Tx) CountRoles(_ context.Context, branchID string) (int, error) {
+	return len(tx.st.access[branchID].roles), nil
+}
+
+// PutRole implements core.Tx.
+func (tx *Tx) PutRole(_ context.Context, branchID, name, verifier string, at time.Time) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	a := tx.st.access[branchID].clone()
+	a.deletedRoles = slices.DeleteFunc(a.deletedRoles, func(n string) bool { return n == name })
+	i := slices.IndexFunc(a.roles, func(r core.Role) bool { return r.Name == name })
+	if i < 0 {
+		a.roles = append(a.roles, core.Role{Name: name, SCRAMVerifier: verifier, CreatedAt: at, UpdatedAt: at})
+	} else {
+		a.roles[i].SCRAMVerifier, a.roles[i].UpdatedAt = verifier, at
+	}
+	tx.st.access[branchID] = a
+	return nil
+}
+
+// DeleteRole implements core.Tx.
+func (tx *Tx) DeleteRole(_ context.Context, branchID, name string, _ time.Time) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	a := tx.st.access[branchID].clone()
+	i := slices.IndexFunc(a.roles, func(r core.Role) bool { return r.Name == name })
+	if i < 0 {
+		return notFound("role", name)
+	}
+	if slices.ContainsFunc(a.databases, func(d core.Database) bool { return d.Owner == name }) {
+		return fmt.Errorf("controltest: role %s owns a database (foreign key)", name)
+	}
+	a.roles = slices.Delete(a.roles, i, i+1)
+	a.deletedRoles = append(a.deletedRoles, name)
+	tx.st.access[branchID] = a
+	return nil
+}
+
+// ListDeletedRoles implements core.Tx.
+func (tx *Tx) ListDeletedRoles(_ context.Context, branchID string) ([]string, error) {
+	out := append([]string{}, tx.st.access[branchID].deletedRoles...)
+	slices.Sort(out)
+	return out, nil
+}
+
+// GetDatabase implements core.Tx.
+func (tx *Tx) GetDatabase(_ context.Context, branchID, name string) (core.Database, error) {
+	for _, d := range tx.st.access[branchID].databases {
+		if d.Name == name {
+			return d, nil
+		}
+	}
+	return core.Database{}, notFound("database", name)
+}
+
+// CreateDatabase implements core.Tx.
+func (tx *Tx) CreateDatabase(_ context.Context, branchID string, d *core.Database) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	a := tx.st.access[branchID].clone()
+	if slices.ContainsFunc(a.databases, func(x core.Database) bool { return x.Name == d.Name }) {
+		return exists("database %s", d.Name)
+	}
+	if !slices.ContainsFunc(a.roles, func(r core.Role) bool { return r.Name == d.Owner }) &&
+		!slices.Contains(a.deletedRoles, d.Owner) {
+		return fmt.Errorf("controltest: owner %s of database %s is not a role (foreign key)", d.Owner, d.Name)
+	}
+	a.deletedDatabases = slices.DeleteFunc(a.deletedDatabases, func(n string) bool { return n == d.Name })
+	a.databases = append(a.databases, *d)
+	tx.st.access[branchID] = a
+	return nil
+}
+
+// DeleteDatabase implements core.Tx.
+func (tx *Tx) DeleteDatabase(_ context.Context, branchID, name string, _ time.Time) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	a := tx.st.access[branchID].clone()
+	i := slices.IndexFunc(a.databases, func(d core.Database) bool { return d.Name == name })
+	if i < 0 {
+		return notFound("database", name)
+	}
+	a.databases = slices.Delete(a.databases, i, i+1)
+	a.deletedDatabases = append(a.deletedDatabases, name)
+	tx.st.access[branchID] = a
+	return nil
+}
+
+// ListDeletedDatabases implements core.Tx.
+func (tx *Tx) ListDeletedDatabases(_ context.Context, branchID string) ([]string, error) {
+	out := append([]string{}, tx.st.access[branchID].deletedDatabases...)
+	slices.Sort(out)
+	return out, nil
 }
 
 // CreateOperation implements core.Tx.

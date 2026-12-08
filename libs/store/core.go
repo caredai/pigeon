@@ -780,9 +780,13 @@ func (t *Tx) ListRoles(ctx context.Context, branchID string) ([]core.Role, error
 	}
 	out := make([]core.Role, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, core.Role{Name: r.Name, SCRAMVerifier: r.ScramVerifier})
+		out = append(out, toRole(r))
 	}
 	return out, nil
+}
+
+func toRole(r db.Role) core.Role {
+	return core.Role{Name: r.Name, SCRAMVerifier: r.ScramVerifier, CreatedAt: utc(r.CreatedAt), UpdatedAt: utc(r.UpdatedAt)}
 }
 
 // GetRole implements core.Tx.
@@ -795,7 +799,50 @@ func (t *Tx) GetRole(ctx context.Context, branchID, name string) (core.Role, err
 	if err != nil {
 		return core.Role{}, mapErr(err, "role %q of branch %s", name, branchID)
 	}
-	return core.Role{Name: r.Name, SCRAMVerifier: r.ScramVerifier}, nil
+	return toRole(r), nil
+}
+
+// CountRoles implements core.Tx.
+func (t *Tx) CountRoles(ctx context.Context, branchID string) (int, error) {
+	bid, err := parseID("branch", branchID)
+	if err != nil {
+		return 0, err
+	}
+	n, err := t.q.CountRoles(ctx, bid)
+	if err != nil {
+		return 0, mapErr(err, "count roles of branch %s", branchID)
+	}
+	return int(n), nil
+}
+
+// PutRole implements core.Tx.
+func (t *Tx) PutRole(ctx context.Context, branchID, name, verifier string, at time.Time) error {
+	bid, err := parseID("branch", branchID)
+	if err != nil {
+		return err
+	}
+	return mapErr(t.q.UpsertRole(ctx, db.UpsertRoleParams{BranchID: bid, Name: name, ScramVerifier: verifier, Now: at}),
+		"put role %q of branch %s", name, branchID)
+}
+
+// DeleteRole implements core.Tx.
+func (t *Tx) DeleteRole(ctx context.Context, branchID, name string, at time.Time) error {
+	bid, err := parseID("branch", branchID)
+	if err != nil {
+		return err
+	}
+	n, err := t.q.SoftDeleteRole(ctx, db.SoftDeleteRoleParams{DeletedAt: &at, BranchID: bid, Name: name})
+	return affected(n, err, "delete role %q of branch %s", name, branchID)
+}
+
+// ListDeletedRoles implements core.Tx.
+func (t *Tx) ListDeletedRoles(ctx context.Context, branchID string) ([]string, error) {
+	bid, err := parseID("branch", branchID)
+	if err != nil {
+		return nil, err
+	}
+	names, err := t.q.ListDeletedRoles(ctx, bid)
+	return names, mapErr(err, "list deleted roles of branch %s", branchID)
 }
 
 // ListDatabases implements core.Tx.
@@ -810,9 +857,62 @@ func (t *Tx) ListDatabases(ctx context.Context, branchID string) ([]core.Databas
 	}
 	out := make([]core.Database, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, core.Database{Name: r.Name, Owner: r.OwnerName})
+		out = append(out, toDatabase(r))
 	}
 	return out, nil
+}
+
+func toDatabase(r db.Database) core.Database {
+	return core.Database{Name: r.Name, Owner: r.OwnerName, CreatedAt: utc(r.CreatedAt)}
+}
+
+// GetDatabase implements core.Tx.
+func (t *Tx) GetDatabase(ctx context.Context, branchID, name string) (core.Database, error) {
+	bid, err := parseID("branch", branchID)
+	if err != nil {
+		return core.Database{}, err
+	}
+	r, err := t.q.GetDatabase(ctx, db.GetDatabaseParams{BranchID: bid, Name: name})
+	if err != nil {
+		return core.Database{}, mapErr(err, "database %q of branch %s", name, branchID)
+	}
+	return toDatabase(r), nil
+}
+
+// CreateDatabase implements core.Tx.
+func (t *Tx) CreateDatabase(ctx context.Context, branchID string, d *core.Database) error {
+	bid, err := parseID("branch", branchID)
+	if err != nil {
+		return err
+	}
+	n, err := t.q.UpsertDatabase(ctx, db.UpsertDatabaseParams{BranchID: bid, Name: d.Name, OwnerName: d.Owner, Now: d.CreatedAt})
+	if err != nil {
+		return mapErr(err, "create database %q of branch %s", d.Name, branchID)
+	}
+	if n == 0 {
+		return fmt.Errorf("store: database %q of branch %s: %w", d.Name, branchID, core.ErrAlreadyExists)
+	}
+	return nil
+}
+
+// DeleteDatabase implements core.Tx.
+func (t *Tx) DeleteDatabase(ctx context.Context, branchID, name string, at time.Time) error {
+	bid, err := parseID("branch", branchID)
+	if err != nil {
+		return err
+	}
+	n, err := t.q.SoftDeleteDatabase(ctx, db.SoftDeleteDatabaseParams{DeletedAt: &at, BranchID: bid, Name: name})
+	return affected(n, err, "delete database %q of branch %s", name, branchID)
+}
+
+// ListDeletedDatabases implements core.Tx.
+func (t *Tx) ListDeletedDatabases(ctx context.Context, branchID string) ([]string, error) {
+	bid, err := parseID("branch", branchID)
+	if err != nil {
+		return nil, err
+	}
+	names, err := t.q.ListDeletedDatabases(ctx, bid)
+	return names, mapErr(err, "list deleted databases of branch %s", branchID)
 }
 
 // ListIPAllowRules implements core.Tx.
@@ -830,6 +930,26 @@ func (t *Tx) ListIPAllowRules(ctx context.Context, projectID string) ([]core.IPA
 		out = append(out, core.IPAllowRule{Pattern: r.Pattern, ProtectedBranchesOnly: r.ProtectedBranchesOnly})
 	}
 	return out, nil
+}
+
+// ReplaceIPAllowRules implements core.Tx.
+func (t *Tx) ReplaceIPAllowRules(ctx context.Context, projectID string, rules []core.IPAllowRule, at time.Time) error {
+	pid, err := parseID("project", projectID)
+	if err != nil {
+		return err
+	}
+	if err := t.q.DeleteIPAllowRules(ctx, pid); err != nil {
+		return mapErr(err, "clear IP allow rules of project %s", projectID)
+	}
+	for _, r := range rules {
+		err := t.q.InsertIPAllowRule(ctx, db.InsertIPAllowRuleParams{
+			ProjectID: pid, Pattern: r.Pattern, ProtectedBranchesOnly: r.ProtectedBranchesOnly, Now: at,
+		})
+		if err != nil {
+			return mapErr(err, "insert IP allow rule %q of project %s", r.Pattern, projectID)
+		}
+	}
+	return nil
 }
 
 func toOperation(r db.Operation) core.Operation {

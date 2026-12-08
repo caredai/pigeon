@@ -99,21 +99,28 @@ CREATE INDEX endpoints_running_idx ON endpoints (state) WHERE state IN ('startin
 -- reaper scans these and moves them through suspending to idle.
 CREATE INDEX endpoints_failed_idx ON endpoints (updated_at) WHERE state = 'failed';
 
--- Branch-scoped roles. Only SCRAM-SHA-256 verifiers are stored.
+-- Branch-scoped roles. Only SCRAM-SHA-256 verifiers are stored. A deleted
+-- role keeps its row as a tombstone (deleted_at): every spec sent to the
+-- branch's primary carries it as a delete_role delta operation, so the role
+-- is dropped even if no compute ran when it was deleted. Creating the name
+-- again clears the tombstone.
 CREATE TABLE roles (
     branch_id      uuid        NOT NULL REFERENCES branches (id) ON DELETE CASCADE,
     name           text        NOT NULL CHECK (length(name) BETWEEN 1 AND 63),
     scram_verifier text        NOT NULL CHECK (scram_verifier LIKE 'SCRAM-SHA-256$%'),
     created_at     timestamptz NOT NULL,
     updated_at     timestamptz NOT NULL,
+    deleted_at     timestamptz,
     PRIMARY KEY (branch_id, name)
 );
 
+-- Databases are tombstoned like roles (delete_db delta operations).
 CREATE TABLE databases (
     branch_id  uuid        NOT NULL,
     name       text        NOT NULL CHECK (length(name) BETWEEN 1 AND 63),
     owner_name text        NOT NULL,
     created_at timestamptz NOT NULL,
+    deleted_at timestamptz,
     PRIMARY KEY (branch_id, name),
     FOREIGN KEY (branch_id, owner_name) REFERENCES roles (branch_id, name) ON DELETE RESTRICT
 );

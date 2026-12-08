@@ -1,17 +1,23 @@
 package core
 
+import "time"
+
 // Role is a PostgreSQL role of a branch. Pigeon stores only its
 // SCRAM-SHA-256 verifier; the proxy authenticates against it and
 // compute_ctl writes it into pg_authid.
 type Role struct {
 	Name          string
 	SCRAMVerifier string
+	CreatedAt     time.Time
+	// UpdatedAt changes when the password is reset.
+	UpdatedAt time.Time
 }
 
 // Database is a database of a branch and the role that owns it.
 type Database struct {
-	Name  string
-	Owner string
+	Name      string
+	Owner     string
+	CreatedAt time.Time
 }
 
 // IPAllowRule is one entry of a project's IP allowlist: a single address,

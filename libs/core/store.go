@@ -13,6 +13,11 @@ import (
 // NOT_FOUND.
 var ErrNotFound = errors.New("not found")
 
+// ErrFailedPrecondition means the request is valid but the resources are
+// not in a state that allows it, for example deleting a role that still
+// owns a database. The API layer maps it to FAILED_PRECONDITION.
+var ErrFailedPrecondition = errors.New("failed precondition")
+
 // ErrAlreadyExists is returned by Store when a write violates a uniqueness
 // rule: a branch name taken in the project, a second default branch, or a
 // second read_write endpoint on a branch. The API layer maps it to
@@ -84,8 +89,8 @@ type Tx interface {
 	UpdateBranch(ctx context.Context, b *Branch) error
 	// SoftDeleteBranch sets deleted_at on a live branch.
 	SoftDeleteBranch(ctx context.Context, id string, at time.Time) error
-	// CopyBranchAccess copies the parent's roles and databases to a new
-	// child branch (architecture §4.5).
+	// CopyBranchAccess copies the parent's roles and databases, deleted
+	// ones included, to a new child branch (architecture §4.5).
 	CopyBranchAccess(ctx context.Context, parentID, childID string, at time.Time) error
 
 	// CreateEndpoint inserts e. A second read_write endpoint on a branch
@@ -121,14 +126,38 @@ type Tx interface {
 	// ProjectLimits.MaxActiveComputes caps.
 	CountActiveComputes(ctx context.Context, projectID string) (int, error)
 
-	// ListRoles returns a branch's roles by name.
+	// ListRoles returns a branch's live roles by name.
 	ListRoles(ctx context.Context, branchID string) ([]Role, error)
-	// GetRole returns one role of a branch.
+	// GetRole returns one live role of a branch.
 	GetRole(ctx context.Context, branchID, name string) (Role, error)
-	// ListDatabases returns a branch's databases by name.
+	// CountRoles counts a branch's live roles.
+	CountRoles(ctx context.Context, branchID string) (int, error)
+	// PutRole creates a role, or replaces a live role's verifier. A
+	// deleted role of that name comes back as a new role.
+	PutRole(ctx context.Context, branchID, name, verifier string, at time.Time) error
+	// DeleteRole tombstones a live role. Deleted roles stay listed by
+	// ListDeletedRoles so every later spec drops them (delete_role).
+	DeleteRole(ctx context.Context, branchID, name string, at time.Time) error
+	// ListDeletedRoles returns the names of a branch's deleted roles.
+	ListDeletedRoles(ctx context.Context, branchID string) ([]string, error)
+	// ListDatabases returns a branch's live databases by name.
 	ListDatabases(ctx context.Context, branchID string) ([]Database, error)
+	// GetDatabase returns one live database of a branch.
+	GetDatabase(ctx context.Context, branchID, name string) (Database, error)
+	// CreateDatabase inserts d; a live database of that name returns
+	// ErrAlreadyExists, a deleted one comes back as a new database. The
+	// owner must be a role of the branch.
+	CreateDatabase(ctx context.Context, branchID string, d *Database) error
+	// DeleteDatabase tombstones a live database, like DeleteRole.
+	DeleteDatabase(ctx context.Context, branchID, name string, at time.Time) error
+	// ListDeletedDatabases returns the names of a branch's deleted
+	// databases.
+	ListDeletedDatabases(ctx context.Context, branchID string) ([]string, error)
 	// ListIPAllowRules returns a project's IP allowlist by pattern.
 	ListIPAllowRules(ctx context.Context, projectID string) ([]IPAllowRule, error)
+	// ReplaceIPAllowRules replaces a project's IP allowlist with rules,
+	// whose patterns must be distinct.
+	ReplaceIPAllowRules(ctx context.Context, projectID string, rules []IPAllowRule, at time.Time) error
 
 	// CreateOperation inserts op. Its status must be OperationScheduling.
 	CreateOperation(ctx context.Context, op *Operation) error

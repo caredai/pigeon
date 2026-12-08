@@ -12,20 +12,22 @@ import (
 
 type Querier interface {
 	CopyDatabases(ctx context.Context, arg CopyDatabasesParams) error
-	// Child branches inherit the parent's roles.
+	// Child branches inherit the parent's roles, tombstones included: the
+	// child's data may still hold a role deleted from the parent.
 	CopyRoles(ctx context.Context, arg CopyRolesParams) error
 	// Admission control counts running computes on non-default branches only.
 	CountActiveComputes(ctx context.Context, projectID uuid.UUID) (int64, error)
 	CountBranches(ctx context.Context, projectID uuid.UUID) (CountBranchesRow, error)
 	CountRoles(ctx context.Context, branchID uuid.UUID) (int64, error)
 	CreateBranch(ctx context.Context, arg CreateBranchParams) error
-	CreateDatabase(ctx context.Context, arg CreateDatabaseParams) error
 	CreateEndpoint(ctx context.Context, arg CreateEndpointParams) error
 	CreateOperation(ctx context.Context, arg CreateOperationParams) error
 	CreateProject(ctx context.Context, arg CreateProjectParams) error
 	CreateTimeline(ctx context.Context, arg CreateTimelineParams) error
+	DeleteIPAllowRules(ctx context.Context, projectID uuid.UUID) error
 	GetBranch(ctx context.Context, id uuid.UUID) (Branch, error)
 	GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branch, error)
+	GetDatabase(ctx context.Context, arg GetDatabaseParams) (Database, error)
 	GetEndpoint(ctx context.Context, id string) (Endpoint, error)
 	GetEndpointByComputeID(ctx context.Context, computeID *string) (Endpoint, error)
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
@@ -41,8 +43,11 @@ type Querier interface {
 	// ones of the project.
 	HasEarlierUnfinishedOperation(ctx context.Context, arg HasEarlierUnfinishedOperationParams) (bool, error)
 	InsertComputeEvent(ctx context.Context, arg InsertComputeEventParams) error
+	InsertIPAllowRule(ctx context.Context, arg InsertIPAllowRuleParams) error
 	ListBranches(ctx context.Context, projectID uuid.UUID) ([]Branch, error)
 	ListDatabases(ctx context.Context, branchID uuid.UUID) ([]Database, error)
+	ListDeletedDatabases(ctx context.Context, branchID uuid.UUID) ([]string, error)
+	ListDeletedRoles(ctx context.Context, branchID uuid.UUID) ([]string, error)
 	// All of a project's live endpoints, or only one branch's.
 	ListEndpoints(ctx context.Context, arg ListEndpointsParams) ([]Endpoint, error)
 	ListEndpointsByState(ctx context.Context, arg ListEndpointsByStateParams) ([]Endpoint, error)
@@ -65,8 +70,10 @@ type Querier interface {
 	// Returns 0 rows if a live record holds the key.
 	PutIdempotencyKey(ctx context.Context, arg PutIdempotencyKeyParams) (int64, error)
 	SoftDeleteBranch(ctx context.Context, arg SoftDeleteBranchParams) (int64, error)
+	SoftDeleteDatabase(ctx context.Context, arg SoftDeleteDatabaseParams) (int64, error)
 	SoftDeleteEndpoint(ctx context.Context, arg SoftDeleteEndpointParams) (int64, error)
 	SoftDeleteProject(ctx context.Context, arg SoftDeleteProjectParams) (int64, error)
+	SoftDeleteRole(ctx context.Context, arg SoftDeleteRoleParams) (int64, error)
 	// The restore swap: compare-and-swap on the old timeline so two restores
 	// cannot both win.
 	SwapBranchTimeline(ctx context.Context, arg SwapBranchTimelineParams) (int64, error)
@@ -79,6 +86,11 @@ type Querier interface {
 	UpdateOperationStatus(ctx context.Context, arg UpdateOperationStatusParams) (int64, error)
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (int64, error)
 	UpdateProjectLimits(ctx context.Context, arg UpdateProjectLimitsParams) error
+	// Creates a database. A tombstoned database comes back as a new one; a
+	// live one changes no row.
+	UpsertDatabase(ctx context.Context, arg UpsertDatabaseParams) (int64, error)
+	// Creates a role or replaces its verifier. A tombstoned role comes back
+	// as a new role.
 	UpsertRole(ctx context.Context, arg UpsertRoleParams) error
 }
 

@@ -43,6 +43,7 @@ type Database struct {
 	Name      string
 	OwnerName string
 	CreatedAt time.Time
+	DeletedAt *time.Time
 }
 
 type Endpoint struct {
@@ -113,6 +114,7 @@ type Role struct {
 	ScramVerifier string
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	DeletedAt     *time.Time
 }
 
 type Timeline struct {

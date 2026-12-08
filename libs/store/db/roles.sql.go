@@ -13,8 +13,9 @@ import (
 )
 
 const copyDatabases = `-- name: CopyDatabases :exec
-INSERT INTO databases (branch_id, name, owner_name, created_at)
-SELECT $1::uuid, d.name, d.owner_name, $2::timestamptz FROM databases d WHERE d.branch_id = $3::uuid
+INSERT INTO databases (branch_id, name, owner_name, created_at, deleted_at)
+SELECT $1::uuid, d.name, d.owner_name, $2::timestamptz, d.deleted_at
+FROM databases d WHERE d.branch_id = $3::uuid
 `
 
 type CopyDatabasesParams struct {
@@ -29,8 +30,9 @@ func (q *Queries) CopyDatabases(ctx context.Context, arg CopyDatabasesParams) er
 }
 
 const copyRoles = `-- name: CopyRoles :exec
-INSERT INTO roles (branch_id, name, scram_verifier, created_at, updated_at)
-SELECT $1::uuid, r.name, r.scram_verifier, $2::timestamptz, $2::timestamptz FROM roles r WHERE r.branch_id = $3::uuid
+INSERT INTO roles (branch_id, name, scram_verifier, created_at, updated_at, deleted_at)
+SELECT $1::uuid, r.name, r.scram_verifier, $2::timestamptz, $2::timestamptz, r.deleted_at
+FROM roles r WHERE r.branch_id = $3::uuid
 `
 
 type CopyRolesParams struct {
@@ -39,14 +41,15 @@ type CopyRolesParams struct {
 	ParentID uuid.UUID
 }
 
-// Child branches inherit the parent's roles.
+// Child branches inherit the parent's roles, tombstones included: the
+// child's data may still hold a role deleted from the parent.
 func (q *Queries) CopyRoles(ctx context.Context, arg CopyRolesParams) error {
 	_, err := q.db.Exec(ctx, copyRoles, arg.ChildID, arg.Now, arg.ParentID)
 	return err
 }
 
 const countRoles = `-- name: CountRoles :one
-SELECT count(*) FROM roles WHERE branch_id = $1
+SELECT count(*) FROM roles WHERE branch_id = $1 AND deleted_at IS NULL
 `
 
 func (q *Queries) CountRoles(ctx context.Context, branchID uuid.UUID) (int64, error) {
@@ -56,29 +59,39 @@ func (q *Queries) CountRoles(ctx context.Context, branchID uuid.UUID) (int64, er
 	return count, err
 }
 
-const createDatabase = `-- name: CreateDatabase :exec
-INSERT INTO databases (branch_id, name, owner_name, created_at) VALUES ($1, $2, $3, $4)
+const deleteIPAllowRules = `-- name: DeleteIPAllowRules :exec
+DELETE FROM ip_allow_rules WHERE project_id = $1
 `
 
-type CreateDatabaseParams struct {
-	BranchID  uuid.UUID
-	Name      string
-	OwnerName string
-	Now       time.Time
-}
-
-func (q *Queries) CreateDatabase(ctx context.Context, arg CreateDatabaseParams) error {
-	_, err := q.db.Exec(ctx, createDatabase,
-		arg.BranchID,
-		arg.Name,
-		arg.OwnerName,
-		arg.Now,
-	)
+func (q *Queries) DeleteIPAllowRules(ctx context.Context, projectID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteIPAllowRules, projectID)
 	return err
 }
 
+const getDatabase = `-- name: GetDatabase :one
+SELECT branch_id, name, owner_name, created_at, deleted_at FROM databases WHERE branch_id = $1 AND name = $2 AND deleted_at IS NULL
+`
+
+type GetDatabaseParams struct {
+	BranchID uuid.UUID
+	Name     string
+}
+
+func (q *Queries) GetDatabase(ctx context.Context, arg GetDatabaseParams) (Database, error) {
+	row := q.db.QueryRow(ctx, getDatabase, arg.BranchID, arg.Name)
+	var i Database
+	err := row.Scan(
+		&i.BranchID,
+		&i.Name,
+		&i.OwnerName,
+		&i.CreatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const getRole = `-- name: GetRole :one
-SELECT branch_id, name, scram_verifier, created_at, updated_at FROM roles WHERE branch_id = $1 AND name = $2
+SELECT branch_id, name, scram_verifier, created_at, updated_at, deleted_at FROM roles WHERE branch_id = $1 AND name = $2 AND deleted_at IS NULL
 `
 
 type GetRoleParams struct {
@@ -95,12 +108,35 @@ func (q *Queries) GetRole(ctx context.Context, arg GetRoleParams) (Role, error) 
 		&i.ScramVerifier,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DeletedAt,
 	)
 	return i, err
 }
 
+const insertIPAllowRule = `-- name: InsertIPAllowRule :exec
+INSERT INTO ip_allow_rules (project_id, pattern, protected_branches_only, created_at)
+VALUES ($1, $2, $3, $4)
+`
+
+type InsertIPAllowRuleParams struct {
+	ProjectID             uuid.UUID
+	Pattern               string
+	ProtectedBranchesOnly bool
+	Now                   time.Time
+}
+
+func (q *Queries) InsertIPAllowRule(ctx context.Context, arg InsertIPAllowRuleParams) error {
+	_, err := q.db.Exec(ctx, insertIPAllowRule,
+		arg.ProjectID,
+		arg.Pattern,
+		arg.ProtectedBranchesOnly,
+		arg.Now,
+	)
+	return err
+}
+
 const listDatabases = `-- name: ListDatabases :many
-SELECT branch_id, name, owner_name, created_at FROM databases WHERE branch_id = $1 ORDER BY name
+SELECT branch_id, name, owner_name, created_at, deleted_at FROM databases WHERE branch_id = $1 AND deleted_at IS NULL ORDER BY name
 `
 
 func (q *Queries) ListDatabases(ctx context.Context, branchID uuid.UUID) ([]Database, error) {
@@ -117,6 +153,7 @@ func (q *Queries) ListDatabases(ctx context.Context, branchID uuid.UUID) ([]Data
 			&i.Name,
 			&i.OwnerName,
 			&i.CreatedAt,
+			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -128,8 +165,56 @@ func (q *Queries) ListDatabases(ctx context.Context, branchID uuid.UUID) ([]Data
 	return items, nil
 }
 
+const listDeletedDatabases = `-- name: ListDeletedDatabases :many
+SELECT name FROM databases WHERE branch_id = $1 AND deleted_at IS NOT NULL ORDER BY name
+`
+
+func (q *Queries) ListDeletedDatabases(ctx context.Context, branchID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listDeletedDatabases, branchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDeletedRoles = `-- name: ListDeletedRoles :many
+SELECT name FROM roles WHERE branch_id = $1 AND deleted_at IS NOT NULL ORDER BY name
+`
+
+func (q *Queries) ListDeletedRoles(ctx context.Context, branchID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listDeletedRoles, branchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIPAllowRules = `-- name: ListIPAllowRules :many
-SELECT project_id, pattern, protected_branches_only, created_at FROM ip_allow_rules WHERE project_id = $1 ORDER BY pattern
+SELECT project_id, pattern, protected_branches_only, created_at FROM ip_allow_rules WHERE project_id = $1 ORDER BY pattern COLLATE "C"
 `
 
 func (q *Queries) ListIPAllowRules(ctx context.Context, projectID uuid.UUID) ([]IpAllowRule, error) {
@@ -158,7 +243,7 @@ func (q *Queries) ListIPAllowRules(ctx context.Context, projectID uuid.UUID) ([]
 }
 
 const listRoles = `-- name: ListRoles :many
-SELECT branch_id, name, scram_verifier, created_at, updated_at FROM roles WHERE branch_id = $1 ORDER BY name
+SELECT branch_id, name, scram_verifier, created_at, updated_at, deleted_at FROM roles WHERE branch_id = $1 AND deleted_at IS NULL ORDER BY name
 `
 
 func (q *Queries) ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, error) {
@@ -176,6 +261,7 @@ func (q *Queries) ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, er
 			&i.ScramVerifier,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -187,10 +273,81 @@ func (q *Queries) ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, er
 	return items, nil
 }
 
+const softDeleteDatabase = `-- name: SoftDeleteDatabase :execrows
+UPDATE databases SET deleted_at = $1
+WHERE branch_id = $2 AND name = $3 AND deleted_at IS NULL
+`
+
+type SoftDeleteDatabaseParams struct {
+	DeletedAt *time.Time
+	BranchID  uuid.UUID
+	Name      string
+}
+
+func (q *Queries) SoftDeleteDatabase(ctx context.Context, arg SoftDeleteDatabaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, softDeleteDatabase, arg.DeletedAt, arg.BranchID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const softDeleteRole = `-- name: SoftDeleteRole :execrows
+UPDATE roles SET deleted_at = $1, updated_at = $1
+WHERE branch_id = $2 AND name = $3 AND deleted_at IS NULL
+`
+
+type SoftDeleteRoleParams struct {
+	DeletedAt *time.Time
+	BranchID  uuid.UUID
+	Name      string
+}
+
+func (q *Queries) SoftDeleteRole(ctx context.Context, arg SoftDeleteRoleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, softDeleteRole, arg.DeletedAt, arg.BranchID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const upsertDatabase = `-- name: UpsertDatabase :execrows
+INSERT INTO databases (branch_id, name, owner_name, created_at) VALUES ($1, $2, $3, $4)
+ON CONFLICT (branch_id, name) DO UPDATE SET
+    owner_name = excluded.owner_name, created_at = excluded.created_at, deleted_at = NULL
+WHERE databases.deleted_at IS NOT NULL
+`
+
+type UpsertDatabaseParams struct {
+	BranchID  uuid.UUID
+	Name      string
+	OwnerName string
+	Now       time.Time
+}
+
+// Creates a database. A tombstoned database comes back as a new one; a
+// live one changes no row.
+func (q *Queries) UpsertDatabase(ctx context.Context, arg UpsertDatabaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertDatabase,
+		arg.BranchID,
+		arg.Name,
+		arg.OwnerName,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const upsertRole = `-- name: UpsertRole :exec
 INSERT INTO roles (branch_id, name, scram_verifier, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $4)
-ON CONFLICT (branch_id, name) DO UPDATE SET scram_verifier = excluded.scram_verifier, updated_at = excluded.updated_at
+ON CONFLICT (branch_id, name) DO UPDATE SET
+    scram_verifier = excluded.scram_verifier,
+    updated_at = excluded.updated_at,
+    created_at = CASE WHEN roles.deleted_at IS NULL THEN roles.created_at ELSE excluded.created_at END,
+    deleted_at = NULL
 `
 
 type UpsertRoleParams struct {
@@ -200,6 +357,8 @@ type UpsertRoleParams struct {
 	Now           time.Time
 }
 
+// Creates a role or replaces its verifier. A tombstoned role comes back
+// as a new role.
 func (q *Queries) UpsertRole(ctx context.Context, arg UpsertRoleParams) error {
 	_, err := q.db.Exec(ctx, upsertRole,
 		arg.BranchID,

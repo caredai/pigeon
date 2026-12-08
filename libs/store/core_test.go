@@ -427,7 +427,7 @@ func TestCoreStoreComputeAccess(t *testing.T) {
 		if err := q.UpsertRole(ctx, db.UpsertRoleParams{BranchID: bid, Name: "owner", ScramVerifier: "SCRAM-SHA-256$4096:c2FsdA==$a:b", Now: now}); err != nil {
 			return err
 		}
-		if err := q.CreateDatabase(ctx, db.CreateDatabaseParams{BranchID: bid, Name: "app", OwnerName: "owner", Now: now}); err != nil {
+		if _, err := q.UpsertDatabase(ctx, db.UpsertDatabaseParams{BranchID: bid, Name: "app", OwnerName: "owner", Now: now}); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO ip_allow_rules (project_id, pattern, protected_branches_only, created_at)
@@ -484,7 +484,7 @@ func TestCoreStoreComputeAccess(t *testing.T) {
 			t.Errorf("missing role: %v", err)
 		}
 		dbs, err := tx.ListDatabases(ctx, main.ID)
-		if err != nil || !reflect.DeepEqual(dbs, []core.Database{{Name: "app", Owner: "owner"}}) {
+		if err != nil || !reflect.DeepEqual(dbs, []core.Database{{Name: "app", Owner: "owner", CreatedAt: now}}) {
 			t.Errorf("databases: %+v %v", dbs, err)
 		}
 		rules, err := tx.ListIPAllowRules(ctx, p.ID)
@@ -573,6 +573,148 @@ func TestCoreStoreComputeAccess(t *testing.T) {
 	err = s.ReadTx(ctx, func(tx core.Tx) error {
 		if _, err := tx.GetEndpointByComputeID(ctx, "c-ep-dev"); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("deleted endpoint: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Roles and databases are tombstoned, inherited with their tombstones, and
+// come back when created again; the IP allowlist is replaced as a whole.
+func TestCoreStoreRolesDatabasesAllowlist(t *testing.T) {
+	st := newStore(t)
+	s := store.NewCoreStore(st.Pool())
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	later := now.Add(time.Hour)
+	p := core.Project{
+		ID: uuid.Must(uuid.NewV7()).String(), Name: "roles", RegionID: "local", TenantID: pgident.NewTenantID(),
+		PgVersion: 19, CreatedAt: now, UpdatedAt: now,
+	}
+	tl := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, CreatedAt: now}
+	main := core.Branch{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "main", Kind: core.BranchStandard,
+		CurrentTimelineID: tl.ID, Default: true, CreatedAt: now, UpdatedAt: now,
+	}
+	childTL := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, AncestorTimelineID: tl.ID, CreatedAt: now}
+	child := core.Branch{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "child", Kind: core.BranchStandard,
+		ParentID: main.ID, CurrentTimelineID: childTL.ID, CreatedAt: now, UpdatedAt: now,
+	}
+	const v1, v2 = "SCRAM-SHA-256$4096:c2FsdA==$a:b", "SCRAM-SHA-256$4096:c2FsdA==$c:d"
+	err := s.InTx(ctx, func(tx core.Tx) error {
+		for _, f := range []func() error{
+			func() error { return tx.CreateProject(ctx, &p) },
+			func() error { return tx.CreateTimeline(ctx, &tl) },
+			func() error { return tx.CreateBranch(ctx, &main) },
+			func() error { return tx.PutRole(ctx, main.ID, "alice", v1, now) },
+			func() error { return tx.PutRole(ctx, main.ID, "bob", v1, now) },
+			func() error {
+				return tx.CreateDatabase(ctx, main.ID, &core.Database{Name: "app", Owner: "alice", CreatedAt: now})
+			},
+			func() error {
+				return tx.CreateDatabase(ctx, main.ID, &core.Database{Name: "old", Owner: "bob", CreatedAt: now})
+			},
+			// A password reset keeps created_at.
+			func() error { return tx.PutRole(ctx, main.ID, "alice", v2, later) },
+			func() error { return tx.DeleteDatabase(ctx, main.ID, "old", later) },
+			func() error { return tx.DeleteRole(ctx, main.ID, "bob", later) },
+		} {
+			if err := f(); err != nil {
+				return err
+			}
+		}
+		if err := tx.CreateDatabase(ctx, main.ID, &core.Database{Name: "app", Owner: "alice", CreatedAt: later}); !errors.Is(err, core.ErrAlreadyExists) {
+			t.Errorf("duplicate database: %v", err)
+		}
+		if err := tx.DeleteRole(ctx, main.ID, "bob", later); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("delete deleted role: %v", err)
+		}
+		if err := tx.DeleteDatabase(ctx, main.ID, "nothing", later); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("delete missing database: %v", err)
+		}
+		if err := tx.CreateTimeline(ctx, &childTL); err != nil {
+			return err
+		}
+		if err := tx.CreateBranch(ctx, &child); err != nil {
+			return err
+		}
+		if err := tx.CopyBranchAccess(ctx, main.ID, child.ID, later); err != nil {
+			return err
+		}
+		return tx.ReplaceIPAllowRules(ctx, p.ID, []core.IPAllowRule{{Pattern: "10.0.0.0/8"}, {Pattern: "1.2.3.4-1.2.3.9", ProtectedBranchesOnly: true}}, now)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(branchID string, wantRoles []core.Role, wantDBs []core.Database) {
+		t.Helper()
+		err := s.ReadTx(ctx, func(tx core.Tx) error {
+			roles, err := tx.ListRoles(ctx, branchID)
+			if err != nil || !reflect.DeepEqual(roles, wantRoles) {
+				t.Errorf("roles of %s:\n got %+v %v\nwant %+v", branchID, roles, err, wantRoles)
+			}
+			if n, err := tx.CountRoles(ctx, branchID); err != nil || n != len(wantRoles) {
+				t.Errorf("count roles of %s: %d %v", branchID, n, err)
+			}
+			if _, err := tx.GetRole(ctx, branchID, "bob"); !errors.Is(err, core.ErrNotFound) {
+				t.Errorf("deleted role: %v", err)
+			}
+			if gone, err := tx.ListDeletedRoles(ctx, branchID); err != nil || !reflect.DeepEqual(gone, []string{"bob"}) {
+				t.Errorf("deleted roles of %s: %v %v", branchID, gone, err)
+			}
+			dbs, err := tx.ListDatabases(ctx, branchID)
+			if err != nil || !reflect.DeepEqual(dbs, wantDBs) {
+				t.Errorf("databases of %s:\n got %+v %v\nwant %+v", branchID, dbs, err, wantDBs)
+			}
+			if d, err := tx.GetDatabase(ctx, branchID, "app"); err != nil || d != wantDBs[0] {
+				t.Errorf("database app of %s: %+v %v", branchID, d, err)
+			}
+			if gone, err := tx.ListDeletedDatabases(ctx, branchID); err != nil || !reflect.DeepEqual(gone, []string{"old"}) {
+				t.Errorf("deleted databases of %s: %v %v", branchID, gone, err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(main.ID, []core.Role{{Name: "alice", SCRAMVerifier: v2, CreatedAt: now, UpdatedAt: later}},
+		[]core.Database{{Name: "app", Owner: "alice", CreatedAt: now}})
+	check(child.ID, []core.Role{{Name: "alice", SCRAMVerifier: v2, CreatedAt: later, UpdatedAt: later}},
+		[]core.Database{{Name: "app", Owner: "alice", CreatedAt: later}})
+
+	// Creating a deleted name again clears its tombstone.
+	err = s.InTx(ctx, func(tx core.Tx) error {
+		if err := tx.PutRole(ctx, main.ID, "bob", v1, later); err != nil {
+			return err
+		}
+		if err := tx.CreateDatabase(ctx, main.ID, &core.Database{Name: "old", Owner: "bob", CreatedAt: later}); err != nil {
+			return err
+		}
+		r, err := tx.GetRole(ctx, main.ID, "bob")
+		if err != nil || r.CreatedAt != later {
+			t.Errorf("recreated role: %+v %v", r, err)
+		}
+		if gone, err := tx.ListDeletedRoles(ctx, main.ID); err != nil || len(gone) != 0 {
+			t.Errorf("deleted roles after recreate: %v %v", gone, err)
+		}
+		if gone, err := tx.ListDeletedDatabases(ctx, main.ID); err != nil || len(gone) != 0 {
+			t.Errorf("deleted databases after recreate: %v %v", gone, err)
+		}
+		rules, err := tx.ListIPAllowRules(ctx, p.ID)
+		want := []core.IPAllowRule{{Pattern: "1.2.3.4-1.2.3.9", ProtectedBranchesOnly: true}, {Pattern: "10.0.0.0/8"}}
+		if err != nil || !reflect.DeepEqual(rules, want) {
+			t.Errorf("rules: %+v %v", rules, err)
+		}
+		if err := tx.ReplaceIPAllowRules(ctx, p.ID, nil, later); err != nil {
+			return err
+		}
+		if rules, err := tx.ListIPAllowRules(ctx, p.ID); err != nil || len(rules) != 0 {
+			t.Errorf("cleared rules: %+v %v", rules, err)
 		}
 		return nil
 	})

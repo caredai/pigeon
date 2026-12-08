@@ -89,6 +89,32 @@ func (q *Queries) GetOperation(ctx context.Context, arg GetOperationParams) (Ope
 	return i, err
 }
 
+const hasEarlierUnfinishedOperation = `-- name: HasEarlierUnfinishedOperation :one
+SELECT EXISTS (
+    SELECT 1 FROM operations
+    WHERE project_id = $1 AND id < $2
+      AND status IN ('scheduling', 'running', 'error', 'cancelling')
+      AND (branch_id IS NULL OR $3::uuid IS NULL OR branch_id = $3)
+)
+`
+
+type HasEarlierUnfinishedOperationParams struct {
+	ProjectID uuid.UUID
+	ID        uuid.UUID
+	BranchID  *uuid.UUID
+}
+
+// The Operations that must finish before Operation @id may run: earlier
+// unfinished ones on the same branch or without a branch, or, for an
+// Operation without a branch (NULL @branch_id), all earlier unfinished
+// ones of the project.
+func (q *Queries) HasEarlierUnfinishedOperation(ctx context.Context, arg HasEarlierUnfinishedOperationParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasEarlierUnfinishedOperation, arg.ProjectID, arg.ID, arg.BranchID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listOperations = `-- name: ListOperations :many
 SELECT id, project_id, branch_id, endpoint_id, action, status, error, attempt, created_at, updated_at FROM operations
 WHERE project_id = $1 AND id < $2

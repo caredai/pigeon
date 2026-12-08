@@ -34,6 +34,11 @@ type Querier interface {
 	GetRole(ctx context.Context, arg GetRoleParams) (Role, error)
 	GetTimeline(ctx context.Context, timelineID string) (Timeline, error)
 	HasChildBranches(ctx context.Context, id uuid.UUID) (bool, error)
+	// The Operations that must finish before Operation @id may run: earlier
+	// unfinished ones on the same branch or without a branch, or, for an
+	// Operation without a branch (NULL @branch_id), all earlier unfinished
+	// ones of the project.
+	HasEarlierUnfinishedOperation(ctx context.Context, arg HasEarlierUnfinishedOperationParams) (bool, error)
 	InsertComputeEvent(ctx context.Context, arg InsertComputeEventParams) error
 	ListBranches(ctx context.Context, projectID uuid.UUID) ([]Branch, error)
 	ListDatabases(ctx context.Context, branchID uuid.UUID) ([]Database, error)

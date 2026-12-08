@@ -209,3 +209,112 @@ func TestCoreStoreIdempotencyTakeover(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Operations wait for earlier unfinished ones of their branch and for
+// project-level ones; project-level ones wait for everything earlier.
+func TestCoreStoreOperationOrdering(t *testing.T) {
+	s := newCoreStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	p := core.Project{
+		ID: uuid.Must(uuid.NewV7()).String(), Name: "order", RegionID: "local", TenantID: pgident.NewTenantID(),
+		PgVersion: 19, CreatedAt: now, UpdatedAt: now,
+	}
+	b1, b2 := uuid.Must(uuid.NewV7()).String(), uuid.Must(uuid.NewV7()).String()
+	newOp := func(branch string) core.Operation {
+		return core.Operation{
+			ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, BranchID: branch, Action: core.ActionStartCompute,
+			Status: core.OperationScheduling, CreatedAt: now, UpdatedAt: now,
+		}
+	}
+	a, b, c, d := newOp(b1), newOp(b2), newOp(""), newOp(b1)
+	err := s.InTx(ctx, func(tx core.Tx) error {
+		if err := tx.CreateProject(ctx, &p); err != nil {
+			return err
+		}
+		for _, op := range []*core.Operation{&a, &b, &c, &d} {
+			if err := tx.CreateOperation(ctx, op); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want map[*core.Operation]bool) {
+		t.Helper()
+		err := s.ReadTx(ctx, func(tx core.Tx) error {
+			for op, w := range want {
+				got, err := tx.HasEarlierUnfinishedOperation(ctx, op)
+				if err != nil {
+					return err
+				}
+				if got != w {
+					t.Errorf("operation on branch %q: waits %v, want %v", op.BranchID, got, w)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	move := func(op *core.Operation, to core.OperationStatus) bool {
+		t.Helper()
+		var ok bool
+		err := s.InTx(ctx, func(tx core.Tx) error {
+			from := op.Status
+			next := *op
+			if err := next.Transition(to, now.Add(time.Second)); err != nil {
+				return err
+			}
+			var err error
+			if ok, err = tx.UpdateOperationStatus(ctx, &next, from); err == nil && ok {
+				*op = next
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+
+	check(map[*core.Operation]bool{&a: false, &b: false, &c: true, &d: true})
+	if !move(&a, core.OperationRunning) || !move(&a, core.OperationFinished) {
+		t.Fatal("a did not finish")
+	}
+	// A stale compare-and-set loses.
+	stale := a
+	stale.Status = core.OperationRunning
+	if move(&stale, core.OperationFailed) {
+		t.Fatal("stale update applied")
+	}
+	check(map[*core.Operation]bool{&b: false, &c: true, &d: true})
+	if !move(&b, core.OperationCancelled) {
+		t.Fatal("b")
+	}
+	check(map[*core.Operation]bool{&c: false, &d: true})
+	if !move(&c, core.OperationSkipped) {
+		t.Fatal("c")
+	}
+	check(map[*core.Operation]bool{&d: false})
+
+	err = s.ReadTx(ctx, func(tx core.Tx) error {
+		got, err := tx.GetOperation(ctx, p.ID, a.ID)
+		if err != nil || got.Status != core.OperationFinished || !got.UpdatedAt.Equal(now.Add(time.Second)) {
+			t.Errorf("a: %+v %v", got, err)
+		}
+		// The state machine guards the write.
+		bad := got
+		bad.Status = core.OperationRunning
+		if _, err := tx.UpdateOperationStatus(ctx, &bad, core.OperationFinished); err == nil {
+			t.Error("finished → running accepted")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

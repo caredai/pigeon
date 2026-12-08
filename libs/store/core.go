@@ -693,6 +693,45 @@ func (t *Tx) ListUnfinishedOperations(ctx context.Context, projectID string) ([]
 	return toOperations(rows), nil
 }
 
+// UpdateOperationStatus implements core.Tx.
+func (t *Tx) UpdateOperationStatus(ctx context.Context, op *core.Operation, from core.OperationStatus) (bool, error) {
+	if from != op.Status && !from.CanTransition(op.Status) {
+		return false, fmt.Errorf("store: operation %s: cannot go from %s to %s", op.ID, from, op.Status)
+	}
+	id, err := parseID("operation", op.ID)
+	if err != nil {
+		return false, err
+	}
+	n, err := t.q.UpdateOperationStatus(ctx, db.UpdateOperationStatusParams{
+		ID: id, FromStatus: string(from), Status: string(op.Status), Error: op.Error, UpdatedAt: op.UpdatedAt,
+	})
+	if err != nil {
+		return false, mapErr(err, "update operation %s", op.ID)
+	}
+	return n == 1, nil
+}
+
+// HasEarlierUnfinishedOperation implements core.Tx.
+func (t *Tx) HasEarlierUnfinishedOperation(ctx context.Context, op *core.Operation) (bool, error) {
+	pid, err := parseID("project", op.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	id, err := parseID("operation", op.ID)
+	if err != nil {
+		return false, err
+	}
+	bid, err := optID(op.BranchID)
+	if err != nil {
+		return false, err
+	}
+	ok, err := t.q.HasEarlierUnfinishedOperation(ctx, db.HasEarlierUnfinishedOperationParams{ProjectID: pid, ID: id, BranchID: bid})
+	if err != nil {
+		return false, mapErr(err, "earlier operations of %s", op.ID)
+	}
+	return ok, nil
+}
+
 // GetIdempotencyRecord implements core.Tx.
 func (t *Tx) GetIdempotencyRecord(ctx context.Context, principal, key string, now time.Time) (core.IdempotencyRecord, error) {
 	r, err := t.q.GetIdempotencyKey(ctx, db.GetIdempotencyKeyParams{Principal: principal, Key: key, Now: now})

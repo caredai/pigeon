@@ -22,6 +22,18 @@ SELECT * FROM operations
 WHERE project_id = @project_id AND status IN ('scheduling', 'running', 'error', 'cancelling')
 ORDER BY id;
 
+-- The Operations that must finish before Operation @id may run: earlier
+-- unfinished ones on the same branch or without a branch, or, for an
+-- Operation without a branch (NULL @branch_id), all earlier unfinished
+-- ones of the project.
+-- name: HasEarlierUnfinishedOperation :one
+SELECT EXISTS (
+    SELECT 1 FROM operations
+    WHERE project_id = @project_id AND id < @id
+      AND status IN ('scheduling', 'running', 'error', 'cancelling')
+      AND (branch_id IS NULL OR sqlc.narg(branch_id)::uuid IS NULL OR branch_id = sqlc.narg(branch_id))
+);
+
 -- Inserts a key, or takes over an expired one that was not purged yet.
 -- Returns 0 rows if a live record holds the key.
 -- name: PutIdempotencyKey :execrows

@@ -32,6 +32,9 @@ message Project {
   // Every compute runs with wal_level=logical, so the project can publish
   // to logical replication subscribers. Once on, it stays on.
   bool logical_replication = 11;
+  // Child branches of protected branches get new passwords for the roles
+  // they inherit, returned once by CreateBranch.
+  bool protected_child_passwords = 12;
 }
 
 // Hard caps the upstream platform translates from its plans (architecture
@@ -214,6 +217,8 @@ message UpdateProjectRequest {
   // every running compute of the project (restart_compute). It is
   // one-way: false or unset changes nothing, and it cannot be turned off.
   bool enable_logical_replication = 6;
+  // Sets Project.protected_child_passwords; unset leaves it unchanged.
+  bool protected_child_passwords = 7;
 }
 
 message UpdateProjectResponse {

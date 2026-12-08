@@ -45,7 +45,7 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) er
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication FROM projects WHERE id = $1
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords FROM projects WHERE id = $1
 `
 
 func (q *Queries) GetProject(ctx context.Context, id uuid.UUID) (Project, error) {
@@ -65,12 +65,13 @@ func (q *Queries) GetProject(ctx context.Context, id uuid.UUID) (Project, error)
 		&i.DeletedAt,
 		&i.PurgedAt,
 		&i.LogicalReplication,
+		&i.ProtectedChildPasswords,
 	)
 	return i, err
 }
 
 const getProjectByTenant = `-- name: GetProjectByTenant :one
-SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication FROM projects WHERE tenant_id = $1
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords FROM projects WHERE tenant_id = $1
 `
 
 func (q *Queries) GetProjectByTenant(ctx context.Context, tenantID string) (Project, error) {
@@ -90,12 +91,13 @@ func (q *Queries) GetProjectByTenant(ctx context.Context, tenantID string) (Proj
 		&i.DeletedAt,
 		&i.PurgedAt,
 		&i.LogicalReplication,
+		&i.ProtectedChildPasswords,
 	)
 	return i, err
 }
 
 const getProjectForUpdate = `-- name: GetProjectForUpdate :one
-SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication FROM projects WHERE id = $1 FOR UPDATE
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords FROM projects WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetProjectForUpdate(ctx context.Context, id uuid.UUID) (Project, error) {
@@ -115,12 +117,13 @@ func (q *Queries) GetProjectForUpdate(ctx context.Context, id uuid.UUID) (Projec
 		&i.DeletedAt,
 		&i.PurgedAt,
 		&i.LogicalReplication,
+		&i.ProtectedChildPasswords,
 	)
 	return i, err
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication FROM projects
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords FROM projects
 WHERE id > $1 AND (deleted_at IS NULL OR $2::boolean)
 ORDER BY id
 LIMIT $3
@@ -157,6 +160,7 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]P
 			&i.DeletedAt,
 			&i.PurgedAt,
 			&i.LogicalReplication,
+			&i.ProtectedChildPasswords,
 		); err != nil {
 			return nil, err
 		}
@@ -169,7 +173,7 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]P
 }
 
 const listProjectsToPurge = `-- name: ListProjectsToPurge :many
-SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication FROM projects
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords FROM projects
 WHERE deleted_at < $1 AND purged_at IS NULL
 ORDER BY deleted_at
 LIMIT $2
@@ -203,6 +207,7 @@ func (q *Queries) ListProjectsToPurge(ctx context.Context, arg ListProjectsToPur
 			&i.DeletedAt,
 			&i.PurgedAt,
 			&i.LogicalReplication,
+			&i.ProtectedChildPasswords,
 		); err != nil {
 			return nil, err
 		}
@@ -331,8 +336,9 @@ func (q *Queries) SoftDeleteProject(ctx context.Context, arg SoftDeleteProjectPa
 const updateProject = `-- name: UpdateProject :execrows
 UPDATE projects
 SET name = $1, history_retention_seconds = $2, limits = $3, defaults = $4,
-    logical_replication = logical_replication OR $5, updated_at = $6
-WHERE id = $7 AND deleted_at IS NULL
+    logical_replication = logical_replication OR $5,
+    protected_child_passwords = $6, updated_at = $7
+WHERE id = $8 AND deleted_at IS NULL
 `
 
 type UpdateProjectParams struct {
@@ -341,6 +347,7 @@ type UpdateProjectParams struct {
 	Limits                  []byte
 	Defaults                []byte
 	LogicalReplication      bool
+	ProtectedChildPasswords bool
 	UpdatedAt               time.Time
 	ID                      uuid.UUID
 }
@@ -352,6 +359,7 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (i
 		arg.Limits,
 		arg.Defaults,
 		arg.LogicalReplication,
+		arg.ProtectedChildPasswords,
 		arg.UpdatedAt,
 		arg.ID,
 	)

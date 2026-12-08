@@ -265,7 +265,7 @@ Project (1:1 Neon Tenant, pg_version 创建后不可变且当前只接受 19, re
 
 ### 4.5 角色与凭据
 
-- 角色、数据库均为**分支级**资源，创建子分支时继承父分支的角色与密码（受保护分支可配置为重新生成密码）；每分支最多 500 个角色。
+- 角色、数据库均为**分支级**资源，创建子分支时继承父分支的角色与密码（受保护分支可配置为重新生成密码。状态 2026-12-08：`Project.protected_child_passwords`（由 `UpdateProject` 设置）使受保护分支的子分支继承的每个角色在建分支的同一事务中获得新 verifier；`CreateBranchResponse.role_passwords` 返回一次密码（幂等重放时不返回），子分支的 Compute 启动时 spec 带着新 verifier，由 `compute_ctl` 设置密码）；每分支最多 500 个角色。
 - 经 API 创建的角色加入 `neon_superuser`；保留名称：`pg_*`、`neon_superuser`、`cloud_admin`、`zenith_admin`、`public`、`none`、`web_access`、`token_roles`；保留数据库名：`postgres`、`template0`、`template1`。
 - Pigeon 只持久化 SCRAM-SHA-256 校验值（`SCRAM-SHA-256$<iter>:<salt>$<StoredKey>:<ServerKey>`）：Proxy 从 `get_endpoint_access_control.role_secret` 取得它，ComputeSpec `cluster.roles[].encrypted_password` 以 `SCRAM-SHA-256` 开头时 `compute_ctl` 原样写入，二者共用同一份数据。
 - 逻辑复制开关为**单向**操作：开启后 `wal_level=logical` 不可回退，并触发项目内所有 Compute 的滚动重启 Operation。状态 2026-12-08：已实现为 `UpdateProjectRequest.enable_logical_replication` → `Project.logical_replication`；`loadConfig` 在 spec 设置中加入 `wal_level=logical`，项目未处于 Suspended 时，更新为每个端点调度一个 `restart_compute`。

@@ -228,6 +228,9 @@ type UpdateProjectInput struct {
 	// compute of the project, which restarts them. It cannot be turned
 	// off; false changes nothing.
 	EnableLogicalReplication bool
+	// ProtectedChildPasswords, if set, says whether child branches of
+	// protected branches get new role passwords.
+	ProtectedChildPasswords *bool
 }
 
 // ProjectResult is a project and the Operations a change triggered.
@@ -271,6 +274,9 @@ func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in Update
 		}
 		if in.Limits != nil {
 			p.Limits = *in.Limits
+		}
+		if in.ProtectedChildPasswords != nil {
+			p.ProtectedChildPasswords = *in.ProtectedChildPasswords
 		}
 		if err := p.Limits.CheckHistoryRetention(p.HistoryRetention); err != nil {
 			return ProjectResult{}, err

@@ -115,6 +115,16 @@ message CreateBranchResponse {
   Branch branch = 1;
   repeated pigeon.endpoint.v1.Endpoint endpoints = 2;
   repeated pigeon.operation.v1.Operation operations = 3;
+  // New passwords of the roles a child of a protected branch inherits,
+  // when the project has protected_child_passwords. Pigeon does not keep
+  // them: an Idempotency-Key replay returns none.
+  repeated RolePassword role_passwords = 4;
+}
+
+// A role and its new plaintext password.
+message RolePassword {
+  string role_name = 1;
+  string password = 2;
 }
 
 message GetBranchRequest {

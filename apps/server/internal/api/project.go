@@ -106,6 +106,10 @@ func (s projectServer) UpdateProject(ctx context.Context, req *projectv1.UpdateP
 		in.Limits = &v
 	}
 	in.EnableLogicalReplication = req.GetEnableLogicalReplication()
+	if req.HasProtectedChildPasswords() {
+		v := req.GetProtectedChildPasswords()
+		in.ProtectedChildPasswords = &v
+	}
 	res, err := s.svc.UpdateProject(ctx, idempotency(ctx), in)
 	if err != nil {
 		return nil, err

@@ -31,11 +31,17 @@ type BranchResult struct {
 	Branch     core.Branch
 	Endpoints  []core.Endpoint
 	Operations []core.Operation
+	// RolePasswords holds the new passwords CreateBranch gave the roles
+	// a child of a protected branch inherits, by role name. Pigeon does
+	// not keep them, so an idempotent replay returns none.
+	RolePasswords map[string]string `json:"-"`
 }
 
 // CreateBranch creates a copy-on-write child of a branch with the parent's
 // roles and databases. It schedules create_timeline and, with an endpoint,
-// start_compute.
+// start_compute. When the parent is protected and the project has
+// ProtectedChildPasswords, every role the child inherits gets a new
+// password; compute_ctl sets it when the child's compute starts.
 func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateBranchInput) (BranchResult, error) {
 	if in.Name != "" {
 		if err := validateName("branch", in.Name, core.MaxBranchNameLen); err != nil {
@@ -105,6 +111,12 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 		if err := tx.CopyBranchAccess(ctx, parent.ID, b.ID, at); err != nil {
 			return BranchResult{}, err
 		}
+		var passwords map[string]string
+		if parent.Protected && p.ProtectedChildPasswords {
+			if passwords, err = s.regeneratePasswords(ctx, tx, b.ID, at); err != nil {
+				return BranchResult{}, err
+			}
+		}
 		for i := range eps {
 			if err := tx.CreateEndpoint(ctx, &eps[i]); err != nil {
 				return BranchResult{}, err
@@ -114,8 +126,29 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 		if err != nil {
 			return BranchResult{}, err
 		}
-		return BranchResult{Branch: b, Endpoints: eps, Operations: created}, nil
+		return BranchResult{Branch: b, Endpoints: eps, Operations: created, RolePasswords: passwords}, nil
 	})
+}
+
+// regeneratePasswords gives every live role of a branch a new password and
+// returns them by role name.
+func (s *Service) regeneratePasswords(ctx context.Context, tx core.Tx, branchID string, at time.Time) (map[string]string, error) {
+	roles, err := tx.ListRoles(ctx, branchID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(roles))
+	for _, r := range roles {
+		pw, verifier, err := s.newSecret()
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.PutRole(ctx, branchID, r.Name, verifier, at); err != nil {
+			return nil, err
+		}
+		out[r.Name] = pw
+	}
+	return out, nil
 }
 
 // parentBranch returns the named branch of p, or p's default branch.

@@ -121,6 +121,7 @@ type Project struct {
 	DeletedAt               *time.Time
 	PurgedAt                *time.Time
 	LogicalReplication      bool
+	ProtectedChildPasswords bool
 }
 
 type Role struct {

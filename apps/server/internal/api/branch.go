@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
@@ -39,6 +41,15 @@ func (s branchServer) CreateBranch(ctx context.Context, req *branchv1.CreateBran
 	out.SetBranch(branchToProto(&res.Branch))
 	out.SetEndpoints(endpointsToProto(res.Endpoints))
 	out.SetOperations(operationsToProto(res.Operations))
+	names := slices.Sorted(maps.Keys(res.RolePasswords))
+	pws := make([]*branchv1.RolePassword, 0, len(names))
+	for _, n := range names {
+		pw := &branchv1.RolePassword{}
+		pw.SetRoleName(n)
+		pw.SetPassword(res.RolePasswords[n])
+		pws = append(pws, pw)
+	}
+	out.SetRolePasswords(pws)
 	return out, nil
 }
 

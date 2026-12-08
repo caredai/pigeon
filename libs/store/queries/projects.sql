@@ -60,7 +60,8 @@ DELETE FROM ip_allow_rules WHERE project_id = @project_id;
 -- name: UpdateProject :execrows
 UPDATE projects
 SET name = @name, history_retention_seconds = @history_retention_seconds, limits = @limits, defaults = @defaults,
-    logical_replication = logical_replication OR @logical_replication, updated_at = @updated_at
+    logical_replication = logical_replication OR @logical_replication,
+    protected_child_passwords = @protected_child_passwords, updated_at = @updated_at
 WHERE id = @id AND deleted_at IS NULL;
 
 -- name: GetProjectByTenant :one

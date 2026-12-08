@@ -67,6 +67,9 @@ type Project struct {
 	// LogicalReplication runs every compute with wal_level=logical. It is
 	// one-way: once set, it stays set.
 	LogicalReplication bool
+	// ProtectedChildPasswords gives a child branch of a protected branch
+	// new passwords for the roles it inherits.
+	ProtectedChildPasswords bool
 }
 
 // IsDeleted reports whether the project was soft-deleted.

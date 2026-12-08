@@ -208,3 +208,61 @@ func TestDeleteBranch(t *testing.T) {
 	}
 	e.checkJobs(t, pid)
 }
+
+// A child of a protected branch gets new role passwords only when the
+// project asks for them; other children keep the parent's.
+func TestProtectedChildPasswords(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	res := e.newProject(t)
+	pid, main := res.Project.ID, res.Branch
+	verifier := func(branchID string) string {
+		t.Helper()
+		roles, err := e.svc.ListRoles(ctx, pid, branchID)
+		if err != nil || len(roles) != 1 {
+			t.Fatalf("roles %v %v", roles, err)
+		}
+		return roles[0].SCRAMVerifier
+	}
+	child := func() control.BranchResult {
+		t.Helper()
+		br, err := e.svc.CreateBranch(ctx, noIdem, control.CreateBranchInput{ProjectID: pid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.store.FinishOperations()
+		return br
+	}
+	parent := verifier(main.ID)
+
+	// The setting is on but main is not protected.
+	if _, err := e.svc.UpdateProject(ctx, noIdem, control.UpdateProjectInput{ProjectID: pid, ProtectedChildPasswords: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if br := child(); br.RolePasswords != nil || verifier(br.Branch.ID) != parent {
+		t.Errorf("unprotected parent: %v", br.RolePasswords)
+	}
+
+	if _, err := e.svc.UpdateBranch(ctx, noIdem, control.UpdateBranchInput{ProjectID: pid, BranchID: main.ID, Protected: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	br := child()
+	if len(br.RolePasswords) != 1 {
+		t.Fatalf("passwords %v", br.RolePasswords)
+	}
+	if got := verifier(br.Branch.ID); got == parent {
+		t.Error("child kept the parent's verifier")
+	}
+	if verifier(main.ID) != parent {
+		t.Error("parent's verifier changed")
+	}
+
+	// Turned off again.
+	upd, err := e.svc.UpdateProject(ctx, noIdem, control.UpdateProjectInput{ProjectID: pid, ProtectedChildPasswords: ptr(false)})
+	if err != nil || upd.Project.ProtectedChildPasswords {
+		t.Fatalf("turn off: %+v %v", upd.Project, err)
+	}
+	if br := child(); br.RolePasswords != nil || verifier(br.Branch.ID) != parent {
+		t.Errorf("setting off: %v", br.RolePasswords)
+	}
+}

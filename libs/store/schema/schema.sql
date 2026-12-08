@@ -27,6 +27,7 @@ CREATE TABLE projects (
     purged_at                 timestamptz,
     -- wal_level=logical on every compute; once on, never off.
     logical_replication       boolean     NOT NULL DEFAULT false,
+    protected_child_passwords boolean     NOT NULL DEFAULT false,
     CONSTRAINT projects_purged_check CHECK (purged_at IS NULL OR deleted_at IS NOT NULL)
 );
 

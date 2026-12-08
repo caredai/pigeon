@@ -131,6 +131,7 @@ func TestCoreStoreRoundTrip(t *testing.T) {
 	err = s.InTx(ctx, func(tx core.Tx) error {
 		p.Name, p.UpdatedAt = "renamed", now.Add(time.Second)
 		p.Limits.Suspended = true
+		p.LogicalReplication, p.ProtectedChildPasswords = true, true
 		if err := tx.UpdateProject(ctx, &p); err != nil {
 			return err
 		}
@@ -158,6 +159,10 @@ func TestCoreStoreRoundTrip(t *testing.T) {
 		if err != nil || got.Name != "renamed" || !got.Limits.Suspended {
 			t.Errorf("updated project: %+v %v", got, err)
 		}
+		if !got.LogicalReplication || !got.ProtectedChildPasswords {
+			t.Errorf("project flags: %+v", got)
+		}
+
 		if _, err := tx.GetBranch(ctx, child.ID); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("deleted branch: %v", err)
 		}
@@ -170,6 +175,22 @@ func TestCoreStoreRoundTrip(t *testing.T) {
 		b, deleted, err := tx.GetBranchWithDeleted(ctx, child.ID)
 		if err != nil || !deleted || b.Name != "feature" {
 			t.Errorf("deleted branch with deleted: %+v %v %v", b, deleted, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Logical replication cannot be turned off.
+	err = s.InTx(ctx, func(tx core.Tx) error {
+		off := p
+		off.LogicalReplication, off.ProtectedChildPasswords = false, false
+		if err := tx.UpdateProject(ctx, &off); err != nil {
+			return err
+		}
+		got, err := tx.GetProject(ctx, p.ID)
+		if err != nil || !got.LogicalReplication || got.ProtectedChildPasswords {
+			t.Errorf("flags after turning off: %+v %v", got, err)
 		}
 		return nil
 	})

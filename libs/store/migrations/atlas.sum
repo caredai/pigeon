@@ -1,4 +1,4 @@
-h1:kLbS6cr+TN38ScU8a2M9hchSyDGV0DO60BRAO4ghcQk=
+h1:4/BCjll5l7V6W3Hx76JmA15lWZ0zRCUOnMnSowlfcBs=
 20261208023050_initial.sql h1:P6w7gEg00AXuGSmE6l96D630E0tYl+UdeDyhADtBInQ=
 20261208052937_ip_allow_patterns.sql h1:r/t0S0CsWvPtMrWRMWMKe2wjIvFkzVceTC1OrKPER+g=
 20261208053218_endpoints_failed_idx.sql h1:u9UmBO+OP7HH5Lzm6TFZagHqDzM51rxw1msxSORbSlk=
@@ -12,3 +12,4 @@ h1:kLbS6cr+TN38ScU8a2M9hchSyDGV0DO60BRAO4ghcQk=
 20261208104327_timeline_safekeepers.sql h1:Ohv3W+TtrpeXXpWH8Rh986GfHOLntCkgVSBy55yikiY=
 20261208200526_time_travel_computes.sql h1:8tjBdprzcvKXC+Ffbx1eAvG1+QyDZHzAxzXt+yyIJ2E=
 20261208201051_project_logical_replication.sql h1:M12sEs8GZskOlBHiFcVRNlpUgVHTxckz/LQnnh1+SkQ=
+20261208201704_project_protected_child_passwords.sql h1:n+LlUkNqNDUjQFq2B3xzJBgS/rS7R2EuZpsWI2BrcbE=

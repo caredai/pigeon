@@ -95,6 +95,7 @@ func projectToProto(p *core.Project) *projectv1.Project {
 		out.SetDeleteTime(timestamp(*p.DeletedAt))
 	}
 	out.SetLogicalReplication(p.LogicalReplication)
+	out.SetProtectedChildPasswords(p.ProtectedChildPasswords)
 	return out
 }
 

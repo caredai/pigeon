@@ -418,6 +418,7 @@ func (tx *Tx) UpdateProject(_ context.Context, p *core.Project) error {
 	}
 	cur.Name, cur.HistoryRetention, cur.Limits, cur.Defaults, cur.UpdatedAt = p.Name, p.HistoryRetention, p.Limits, p.Defaults, p.UpdatedAt
 	cur.LogicalReplication = cur.LogicalReplication || p.LogicalReplication
+	cur.ProtectedChildPasswords = p.ProtectedChildPasswords
 	tx.st.projects[p.ID] = cur
 	return nil
 }

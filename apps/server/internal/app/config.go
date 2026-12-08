@@ -1,0 +1,116 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/caredai/pigeon/libs/crypto"
+)
+
+// Config is the process configuration. cli fills it from flags and
+// PIGEON_* environment variables.
+type Config struct {
+	Role     Role
+	HTTPAddr string
+	Version  string
+
+	// DatabaseURL is the metadata store (PostgreSQL 17/18).
+	DatabaseURL string
+	// SkipMigrationCheck starts without checking that `atlas migrate
+	// apply` is up to date.
+	SkipMigrationCheck bool
+	// RiverSchema holds River's tables (jobs.DefaultSchema if empty).
+	RiverSchema string
+	// MaxWorkers caps the Operations a worker runs at once.
+	MaxWorkers int
+
+	// SigningKeyFile or SigningKeyPEM is the Ed25519 key (PKCS #8 PEM)
+	// for spec-pull, compute_ctl and storage tokens. Every process of a
+	// deployment needs the same key.
+	SigningKeyFile string
+	SigningKeyPEM  string
+	// ProxyToken authenticates the proxy (NEON_PROXY_TO_CONTROLPLANE_TOKEN).
+	ProxyToken string
+	// SpecURL is Pigeon's base URL as computes reach it
+	// (compute_ctl --control-plane-uri), without a trailing slash.
+	SpecURL string
+	// SpecTokenTTL bounds a compute's spec-pull token.
+	SpecTokenTTL time.Duration
+	// WakeTimeout bounds one wake-up.
+	WakeTimeout time.Duration
+
+	Docker  DockerConfig
+	Storage StorageConfig
+}
+
+// DockerConfig configures the Docker compute runtime (libs/runtime/docker).
+type DockerConfig struct {
+	Image         string
+	Network       string
+	PublishPorts  bool
+	HostIP        string
+	Instance      string
+	EnforceLimits bool
+}
+
+// StorageConfig is the static storage topology served in compute specs
+// until storage_controller's notify hooks are persisted.
+type StorageConfig struct {
+	// PageserverURL is the pageserver's libpq address,
+	// postgresql://host:port.
+	PageserverURL string
+	PageserverID  uint64
+	// Safekeepers are "host:port" of the safekeepers.
+	Safekeepers []string
+}
+
+func (r Role) servesAPI() bool   { return r == RoleAll || r == RoleAPI }
+func (r Role) runsWorkers() bool { return r == RoleAll || r == RoleWorker }
+
+// Validate checks the settings the role needs.
+func (c *Config) Validate() error {
+	var errs []error
+	need := func(ok bool, what string) {
+		if !ok {
+			errs = append(errs, fmt.Errorf("%s is required", what))
+		}
+	}
+	need(c.DatabaseURL != "", "database URL (--database-url, PIGEON_DATABASE_URL)")
+	need(c.SigningKeyFile != "" || c.SigningKeyPEM != "", "signing key (--signing-key-file or PIGEON_SIGNING_KEY)")
+	need(c.Docker.Image != "", "compute image (--compute-image)")
+	if c.SpecURL == "" {
+		need(false, "spec URL (--spec-url)")
+	} else if u, err := url.Parse(c.SpecURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.HasSuffix(c.SpecURL, "/") {
+		errs = append(errs, fmt.Errorf("spec URL %q must be an http(s) URL without a trailing slash", c.SpecURL))
+	}
+	if c.SpecTokenTTL <= 0 || c.WakeTimeout <= 0 {
+		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))
+	}
+	if c.Role.servesAPI() {
+		need(c.ProxyToken != "", "proxy token (PIGEON_PROXY_TOKEN)")
+		need(c.Storage.PageserverURL != "", "pageserver URL (--pageserver-url)")
+		need(len(c.Storage.Safekeepers) > 0, "safekeepers (--safekeepers)")
+	}
+	return errors.Join(errs...)
+}
+
+// signer loads the signing key.
+func (c *Config) signer() (*crypto.Signer, error) {
+	pem := []byte(c.SigningKeyPEM)
+	if c.SigningKeyFile != "" {
+		b, err := os.ReadFile(c.SigningKeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("signing key: %w", err)
+		}
+		pem = b
+	}
+	s, err := crypto.ParseSignerPEM(pem)
+	if err != nil {
+		return nil, fmt.Errorf("signing key: %w", err)
+	}
+	return s, nil
+}

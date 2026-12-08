@@ -1,0 +1,100 @@
+package app
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testKeyPEM(t *testing.T) string {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+func validConfig(t *testing.T, role Role) Config {
+	return Config{
+		Role:          role,
+		DatabaseURL:   "postgres://localhost/pigeon",
+		SigningKeyPEM: testKeyPEM(t),
+		ProxyToken:    "secret",
+		SpecURL:       "http://pigeon:8080",
+		SpecTokenTTL:  time.Hour,
+		WakeTimeout:   time.Minute,
+		Docker:        DockerConfig{Image: "compute-node-v19:local"},
+		Storage:       StorageConfig{PageserverURL: "postgresql://pageserver:6400", PageserverID: 1, Safekeepers: []string{"sk:5454"}},
+	}
+}
+
+func TestConfigValidate(t *testing.T) {
+	for _, role := range []Role{RoleAll, RoleAPI, RoleWorker} {
+		cfg := validConfig(t, role)
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("%s: %v", role, err)
+		}
+	}
+	// A worker needs neither the proxy token nor the storage topology.
+	w := validConfig(t, RoleWorker)
+	w.ProxyToken, w.Storage = "", StorageConfig{}
+	if err := w.Validate(); err != nil {
+		t.Errorf("worker: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		mutate func(*Config)
+		want   string
+	}{
+		"no database":       {func(c *Config) { c.DatabaseURL = "" }, "database URL"},
+		"no key":            {func(c *Config) { c.SigningKeyPEM = "" }, "signing key"},
+		"no image":          {func(c *Config) { c.Docker.Image = "" }, "compute image"},
+		"no spec URL":       {func(c *Config) { c.SpecURL = "" }, "spec URL"},
+		"slash spec URL":    {func(c *Config) { c.SpecURL = "http://pigeon:8080/" }, "trailing slash"},
+		"bad spec URL":      {func(c *Config) { c.SpecURL = "pigeon:8080" }, "http(s) URL"},
+		"no proxy token":    {func(c *Config) { c.ProxyToken = "" }, "proxy token"},
+		"no pageserver":     {func(c *Config) { c.Storage.PageserverURL = "" }, "pageserver URL"},
+		"no safekeepers":    {func(c *Config) { c.Storage.Safekeepers = nil }, "safekeepers"},
+		"zero wake timeout": {func(c *Config) { c.WakeTimeout = 0 }, "must be positive"},
+	} {
+		cfg := validConfig(t, RoleAll)
+		tc.mutate(&cfg)
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestConfigSigner(t *testing.T) {
+	cfg := validConfig(t, RoleAll)
+	if _, err := cfg.signer(); err != nil {
+		t.Fatal(err)
+	}
+	// The file wins over the environment.
+	path := filepath.Join(t.TempDir(), "key.pem")
+	if err := os.WriteFile(path, []byte(cfg.SigningKeyPEM), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.SigningKeyFile, cfg.SigningKeyPEM = path, "garbage"
+	if _, err := cfg.signer(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.SigningKeyFile = filepath.Join(t.TempDir(), "missing.pem")
+	if _, err := cfg.signer(); err == nil {
+		t.Error("missing key file accepted")
+	}
+	cfg.SigningKeyFile, cfg.SigningKeyPEM = "", "garbage"
+	if _, err := cfg.signer(); err == nil {
+		t.Error("bad PEM accepted")
+	}
+}

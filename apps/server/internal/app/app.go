@@ -11,6 +11,16 @@ import (
 	"net/http"
 	"sync/atomic"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/caredai/pigeon/apps/server/internal/hook"
+	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/crypto"
+	"github.com/caredai/pigeon/libs/jobs"
+	"github.com/caredai/pigeon/libs/neon/computespec"
+	"github.com/caredai/pigeon/libs/runtime/docker"
+	"github.com/caredai/pigeon/libs/store"
 )
 
 // Role selects which parts of the control plane a process runs.
@@ -31,46 +41,193 @@ func ParseRole(s string) (Role, error) {
 	return "", fmt.Errorf("unknown role %q (want all, api or worker)", s)
 }
 
-// Config is the process configuration.
-type Config struct {
-	Role     Role
-	HTTPAddr string
-	Version  string
+// shutdownTimeout bounds each shutdown step: draining HTTP requests (a
+// wake-up can take WakeTimeout) and finishing running Operations.
+const shutdownTimeout = 30 * time.Second
+
+// process is what serve runs besides the health endpoints.
+type process struct {
+	// routes register the role's HTTP handlers.
+	routes []func(*http.ServeMux)
+	// jobs executes Operations; nil in the api role.
+	jobs *jobs.Client
+	// closers are closed in reverse order after shutdown.
+	closers []func()
 }
 
-// Run serves until ctx is done. Every role serves /healthz and /readyz; the
-// api role will also serve the Connect and REST APIs.
+func (p *process) close() {
+	for i := len(p.closers) - 1; i >= 0; i-- {
+		p.closers[i]()
+	}
+}
+
+// Run serves until ctx is done. Every role serves /healthz and /readyz.
+// The api role serves the data-plane hooks (spec pull, proxy cplane-v1)
+// and will serve the Connect and REST APIs; the worker role executes
+// Operations. Both need the compute runtime: wake-up starts computes
+// synchronously.
 func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	p, err := assemble(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	defer p.close()
 	ln, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		return err
 	}
-	return serve(ctx, cfg, log, ln)
+	return serve(ctx, cfg, log, ln, p)
 }
 
-func serve(ctx context.Context, cfg Config, log *slog.Logger, ln net.Listener) error {
+// assemble connects to the store and wires the role's components.
+func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, err error) {
+	p := &process{}
+	defer func() {
+		if err != nil {
+			p.close()
+		}
+	}()
+
+	signer, err := cfg.signer()
+	if err != nil {
+		return nil, err
+	}
+	pool, err := openPool(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	p.closers = append(p.closers, pool.Close)
+	if cfg.SkipMigrationCheck {
+		log.Warn("skipping the migration check")
+	} else if err := store.CheckMigrations(ctx, pool); err != nil {
+		return nil, err
+	}
+	coreStore := store.NewCoreStore(pool)
+
+	runtime, dockerClient, err := docker.NewFromEnv(docker.Config{
+		Image:         cfg.Docker.Image,
+		Network:       cfg.Docker.Network,
+		PublishPorts:  cfg.Docker.PublishPorts,
+		HostIP:        cfg.Docker.HostIP,
+		Instance:      cfg.Docker.Instance,
+		EnforceLimits: cfg.Docker.EnforceLimits,
+	})
+	if err != nil {
+		return nil, err
+	}
+	p.closers = append(p.closers, func() { _ = dockerClient.Close() })
+
+	hc := &http.Client{}
+	computes := control.NewComputes(coreStore, runtime, control.ComputesConfig{
+		SpecURL: cfg.SpecURL,
+		SpecToken: func(computeID string) (string, error) {
+			return signer.SpecToken(computeID, time.Now(), cfg.SpecTokenTTL)
+		},
+		Probe:       ComputeCtlProbe(signer, hc),
+		Terminate:   ComputeCtlTerminator(signer, hc),
+		Log:         log,
+		WakeTimeout: cfg.WakeTimeout,
+	})
+
+	if cfg.Role.runsWorkers() {
+		if err := jobs.Migrate(ctx, pool, cfg.RiverSchema); err != nil {
+			return nil, err
+		}
+		p.jobs, err = jobs.New(pool, coreStore, jobs.Config{
+			Schema:     cfg.RiverSchema,
+			Handlers:   computes.OperationHandlers(),
+			MaxWorkers: cfg.MaxWorkers,
+			Logger:     log,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if cfg.Role.servesAPI() {
+		h, err := hook.New(hook.Config{
+			Computes:   computes,
+			Topology:   cfg.Storage.topology(),
+			JWKS:       crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}},
+			ProxyToken: cfg.ProxyToken,
+			Log:        log,
+		})
+		if err != nil {
+			return nil, err
+		}
+		p.routes = append(p.routes, h.Register)
+	}
+	return p, nil
+}
+
+func openPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	pc, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("database URL: %w", err)
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, pc)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	return pool, nil
+}
+
+// topology is the static single-pageserver topology.
+func (s StorageConfig) topology() hook.StaticTopology {
+	return hook.StaticTopology{
+		Pageservers: []computespec.Shard{{PageserverID: s.PageserverID, LibpqURL: s.PageserverURL}},
+		Safekeepers: s.Safekeepers,
+	}
+}
+
+func serve(ctx context.Context, cfg Config, log *slog.Logger, ln net.Listener, p *process) error {
 	var ready atomic.Bool
 	srv := &http.Server{
-		Handler:           NewMux(&ready),
+		Handler:           NewMux(&ready, p.routes...),
 		ReadHeaderTimeout: 10 * time.Second,
+	}
+	if p.jobs != nil {
+		// River stops hard when its start context ends; Stop below ends it
+		// gracefully instead.
+		if err := p.jobs.Start(context.WithoutCancel(ctx)); err != nil {
+			_ = ln.Close()
+			return err
+		}
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	ready.Store(true)
 	log.Info("pigeon started", "role", cfg.Role, "addr", ln.Addr().String(), "version", cfg.Version)
 
+	var serveErr error
 	select {
-	case err := <-errc:
-		return err
+	case serveErr = <-errc:
 	case <-ctx.Done():
 	}
 	ready.Store(false)
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return err
+	var errs []error
+	if serveErr == nil {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+		errs = append(errs, srv.Shutdown(sctx))
+		cancel()
+		if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
+			errs = append(errs, err)
+		}
+	} else {
+		errs = append(errs, serveErr)
 	}
-	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
+	if p.jobs != nil {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+		errs = append(errs, p.jobs.Stop(sctx))
+		cancel()
+	}
+	if err := errors.Join(errs...); err != nil {
 		return err
 	}
 	log.Info("pigeon stopped")
@@ -96,4 +253,28 @@ func NewMux(ready *atomic.Bool, register ...func(*http.ServeMux)) *http.ServeMux
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	return mux
+}
+
+// Migrate brings River's tables up to date after checking that the Atlas
+// migrations (`atlas migrate apply`) are. Worker processes also run it at
+// startup; running it ahead of a rollout keeps that a no-op.
+func Migrate(ctx context.Context, cfg Config, log *slog.Logger) error {
+	if cfg.DatabaseURL == "" {
+		return errors.New("database URL (--database-url, PIGEON_DATABASE_URL) is required")
+	}
+	pool, err := openPool(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if !cfg.SkipMigrationCheck {
+		if err := store.CheckMigrations(ctx, pool); err != nil {
+			return err
+		}
+	}
+	if err := jobs.Migrate(ctx, pool, cfg.RiverSchema); err != nil {
+		return err
+	}
+	log.Info("River migrations applied")
+	return nil
 }

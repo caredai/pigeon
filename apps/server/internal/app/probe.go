@@ -51,3 +51,26 @@ func ComputeCtlProbe(signer *crypto.Signer, hc *http.Client) control.ComputeProb
 		return false, nil
 	}
 }
+
+// terminateTimeout bounds one /terminate call; mode fast waits up to 30 s.
+const terminateTimeout = 40 * time.Second
+
+// ComputeCtlTerminator returns a control.ComputeTerminator that asks the
+// compute's compute_ctl to shut Postgres down (/terminate?mode=fast), so
+// the last WAL reaches the safekeepers before the runtime stops the
+// compute.
+func ComputeCtlTerminator(signer *crypto.Signer, hc *http.Client) control.ComputeTerminator {
+	token := func(_ context.Context, computeID string) (string, error) {
+		return signer.ComputeToken(computeID, time.Now(), time.Minute)
+	}
+	return func(ctx context.Context, c core.ComputeInstance) error {
+		if c.HTTPAddr == "" {
+			return errors.New("compute has no HTTP address")
+		}
+		ctx, cancel := context.WithTimeout(ctx, terminateTimeout)
+		defer cancel()
+		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.ComputeID, HTTP: hc, Token: token}
+		_, err := cl.Terminate(ctx, computectl.TerminateFast)
+		return err
+	}
+}

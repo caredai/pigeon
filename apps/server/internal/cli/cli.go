@@ -7,10 +7,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"os/signal"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/caredai/pigeon/apps/server/internal/app"
 )
@@ -18,9 +22,13 @@ import (
 // Version is set at link time with -ldflags "-X …/cli.Version=…".
 var Version = "dev"
 
+// EnvPrefix prefixes the environment variable of every flag: --spec-url is
+// also PIGEON_SPEC_URL. A flag on the command line wins.
+const EnvPrefix = "PIGEON_"
+
 // Execute runs the command line and returns the process exit code.
 func Execute(args []string, stdout, stderr io.Writer) int {
-	root := newRoot(stdout, stderr)
+	root := newRoot(stdout, stderr, os.LookupEnv, app.Run, app.Migrate)
 	root.SetArgs(args)
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(stderr, "pigeon:", err)
@@ -29,7 +37,10 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func newRoot(stdout, stderr io.Writer) *cobra.Command {
+// lookupEnv is os.LookupEnv; tests substitute a map.
+type lookupEnv func(string) (string, bool)
+
+func newRoot(stdout, stderr io.Writer, env lookupEnv, serve, migrate runFunc) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "pigeon",
 		Short:         "Pigeon serverless PostgreSQL control plane",
@@ -46,35 +57,116 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 			fmt.Fprintln(cmd.OutOrStdout(), Version)
 		},
 	})
-	root.AddCommand(newServe(stderr))
+	root.AddCommand(newServe(stderr, env, serve), newMigrate(stderr, env, migrate))
 	return root
 }
 
-func newServe(stderr io.Writer) *cobra.Command {
+// runFunc is app.Run or app.Migrate; tests substitute a recorder.
+type runFunc func(context.Context, app.Config, *slog.Logger) error
+
+func newServe(stderr io.Writer, env lookupEnv, run runFunc) *cobra.Command {
 	cfg := app.Config{}
 	var role string
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Run the control plane",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			r, err := app.ParseRole(role)
-			if err != nil {
+		Long: `Run the control plane. Every flag can also be set with an environment
+variable: --spec-url is PIGEON_SPEC_URL. Secrets are read only from the
+environment: PIGEON_SIGNING_KEY (Ed25519 PKCS #8 PEM, unless
+--signing-key-file is set) and PIGEON_PROXY_TOKEN.`,
+		Args: cobra.NoArgs,
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			if err := bindEnv(cmd.Flags(), env); err != nil {
 				return err
 			}
+			cfg.SigningKeyPEM, _ = env(EnvPrefix + "SIGNING_KEY")
+			cfg.ProxyToken, _ = env(EnvPrefix + "PROXY_TOKEN")
+			r, err := app.ParseRole(role)
 			cfg.Role = r
-			cfg.Version = Version
-			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
-			defer stop()
-			log := slog.New(slog.NewJSONHandler(stderr, nil))
-			err = app.Run(ctx, cfg, log)
-			if errors.Is(err, context.Canceled) {
-				return nil
-			}
 			return err
 		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runWithSignals(cmd, stderr, cfg, run)
+		},
 	}
-	cmd.Flags().StringVar(&role, "role", string(app.RoleAll), "process role: all, api or worker")
-	cmd.Flags().StringVar(&cfg.HTTPAddr, "http-addr", ":8080", "address of the API and health endpoints")
+	f := cmd.Flags()
+	f.StringVar(&role, "role", string(app.RoleAll), "process role: all, api or worker")
+	f.StringVar(&cfg.HTTPAddr, "http-addr", ":8080", "address of the API, hooks and health endpoints")
+	addStoreFlags(f, &cfg)
+	f.IntVar(&cfg.MaxWorkers, "max-workers", 0, "Operations a worker runs at once (0: the jobs default)")
+	f.StringVar(&cfg.SigningKeyFile, "signing-key-file", "", "Ed25519 signing key, PKCS #8 PEM (or PIGEON_SIGNING_KEY)")
+	f.StringVar(&cfg.SpecURL, "spec-url", "", "Pigeon's base URL as computes reach it, for the spec pull")
+	f.DurationVar(&cfg.SpecTokenTTL, "spec-token-ttl", 24*time.Hour, "lifetime of a compute's spec-pull token")
+	f.DurationVar(&cfg.WakeTimeout, "wake-timeout", 60*time.Second, "limit on one compute wake-up")
+	f.StringVar(&cfg.Docker.Image, "compute-image", "", "compute image, e.g. a local build of compute-node-v19")
+	f.StringVar(&cfg.Docker.Network, "docker-network", "", "Docker network computes join (empty: the default bridge)")
+	f.BoolVar(&cfg.Docker.PublishPorts, "docker-publish-ports", false, "publish compute ports on --docker-host-ip, for a Pigeon and proxy on the host")
+	f.StringVar(&cfg.Docker.HostIP, "docker-host-ip", "127.0.0.1", "host IP published compute ports bind to")
+	f.StringVar(&cfg.Docker.Instance, "docker-instance", "default", "label that tells apart Pigeon instances sharing a Docker daemon")
+	f.BoolVar(&cfg.Docker.EnforceLimits, "docker-enforce-limits", false, "cap compute CPU and memory at the endpoint's maximum CU")
+	f.StringVar(&cfg.Storage.PageserverURL, "pageserver-url", "", "pageserver libpq address, postgresql://host:port")
+	f.Uint64Var(&cfg.Storage.PageserverID, "pageserver-id", 1, "pageserver node ID")
+	f.StringSliceVar(&cfg.Storage.Safekeepers, "safekeepers", nil, "safekeeper host:port list, comma-separated")
 	return cmd
+}
+
+func newMigrate(stderr io.Writer, env lookupEnv, run runFunc) *cobra.Command {
+	cfg := app.Config{}
+	cmd := &cobra.Command{
+		Use:   "migrate",
+		Short: "Apply River's migrations after checking the Atlas migrations",
+		Long: `Apply River's migrations. The metadata schema itself is migrated with
+` + "`atlas migrate apply`" + ` (libs/store/migrations); this command checks that it
+ran first. Flags can also be set as PIGEON_<FLAG> environment variables.`,
+		Args:    cobra.NoArgs,
+		PreRunE: func(cmd *cobra.Command, _ []string) error { return bindEnv(cmd.Flags(), env) },
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runWithSignals(cmd, stderr, cfg, run)
+		},
+	}
+	addStoreFlags(cmd.Flags(), &cfg)
+	return cmd
+}
+
+func addStoreFlags(f *pflag.FlagSet, cfg *app.Config) {
+	f.StringVar(&cfg.DatabaseURL, "database-url", "", "metadata store, postgres://… (PostgreSQL 17 or 18)")
+	f.BoolVar(&cfg.SkipMigrationCheck, "skip-migration-check", false, "start without checking the Atlas migrations")
+	f.StringVar(&cfg.RiverSchema, "river-schema", "river", "schema of River's tables")
+}
+
+func runWithSignals(cmd *cobra.Command, stderr io.Writer, cfg app.Config, run runFunc) error {
+	cfg.Version = Version
+	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	log := slog.New(slog.NewJSONHandler(stderr, nil))
+	err := run(ctx, cfg, log)
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
+}
+
+// bindEnv sets every flag not given on the command line from its
+// PIGEON_<FLAG> environment variable, if set.
+func bindEnv(fs *pflag.FlagSet, env lookupEnv) error {
+	var errs []error
+	fs.VisitAll(func(f *pflag.Flag) {
+		if f.Changed {
+			return
+		}
+		name := EnvVar(f.Name)
+		v, ok := env(name)
+		if !ok {
+			return
+		}
+		if err := f.Value.Set(v); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		}
+	})
+	return errors.Join(errs...)
+}
+
+// EnvVar is the environment variable of a flag.
+func EnvVar(flag string) string {
+	return EnvPrefix + strings.ToUpper(strings.ReplaceAll(flag, "-", "_"))
 }

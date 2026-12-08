@@ -50,7 +50,7 @@ func TestServeShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	go func() { done <- serve(ctx, Config{Role: RoleAll}, log, ln) }()
+	go func() { done <- serve(ctx, Config{Role: RoleAll}, log, ln, &process{}) }()
 
 	resp, err := http.Get("http://" + ln.Addr().String() + "/healthz")
 	if err != nil {

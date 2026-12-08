@@ -61,3 +61,39 @@ func TestComputeCtlProbe(t *testing.T) {
 		t.Errorf("other compute: ready %v err %v", ready, err)
 	}
 }
+
+func TestComputeCtlTerminator(t *testing.T) {
+	signer, err := crypto.GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		var c crypto.ComputeClaims
+		if r.Method != http.MethodPost || r.URL.Path != "/terminate" || r.URL.Query().Get("mode") != "fast" ||
+			crypto.Verify(tok, crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}}, &c) != nil || c.ComputeID != "compute-1" {
+			http.Error(w, `{"error":"bad request"}`, http.StatusBadRequest)
+			return
+		}
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"lsn":"0/169AD58"}`))
+	}))
+	defer srv.Close()
+
+	term := ComputeCtlTerminator(signer, srv.Client())
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	ctx := context.Background()
+	if err := term(ctx, core.ComputeInstance{ComputeID: "compute-1", HTTPAddr: addr}); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls = %d", calls.Load())
+	}
+	if err := term(ctx, core.ComputeInstance{ComputeID: "compute-2", HTTPAddr: addr}); err == nil {
+		t.Error("terminate with a refused token succeeded")
+	}
+	if err := term(ctx, core.ComputeInstance{ComputeID: "compute-1"}); err == nil {
+		t.Error("terminate without an address succeeded")
+	}
+}

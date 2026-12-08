@@ -182,8 +182,10 @@ type DataAPIInstance struct {
 	// ConfigHash is the DataAPILaunch.Hash it runs.
 	ConfigHash string
 	Phase      ComputePhase
-	// Addr is PostgREST's API (host:port), AdminAddr its admin server
-	// (/ready, /live), both reachable by Pigeon; empty until known.
+	// Addr is PostgREST's API (host:port), set while some replica
+	// serves, also during a rollout. AdminAddr is its admin server
+	// (/ready, /live), set only once the current configuration runs. Both
+	// are reachable by Pigeon; empty until then.
 	Addr      string
 	AdminAddr string
 	Error     string

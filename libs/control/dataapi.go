@@ -799,7 +799,8 @@ func (c *Computes) DataAPITarget(ctx context.Context, endpointID, database strin
 		return "", fmt.Errorf("%w: postgrest of branch %s is not running", ErrDataAPIUnavailable, branchID)
 	case err != nil:
 		return "", err
-	case inst.Addr == "" || inst.Phase != core.ComputePhaseRunning:
+	case inst.Addr == "":
+		// A rolling update keeps Addr while the old pod serves.
 		return "", fmt.Errorf("%w: postgrest of branch %s is %s", ErrDataAPIUnavailable, branchID, inst.Phase)
 	}
 	return inst.Addr, nil

@@ -58,6 +58,20 @@ func (b *Branch) CanBeParent() error {
 	return nil
 }
 
+// CanDelete reports whether the branch may be deleted: not the default
+// branch, not protected, and without children.
+func (b *Branch) CanDelete(hasChildren bool) error {
+	switch {
+	case b.Default:
+		return invalidf("the default branch cannot be deleted")
+	case b.Protected:
+		return invalidf("protected branches cannot be deleted")
+	case hasChildren:
+		return invalidf("branch %s has children and cannot be deleted", b.ID)
+	}
+	return nil
+}
+
 // SetExpiry sets or clears (ttl == 0) the branch's expiry at now.
 // hasChildren must say whether the branch is a parent.
 func (b *Branch) SetExpiry(ttl time.Duration, now time.Time, hasChildren bool) error {

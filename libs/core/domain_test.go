@@ -153,6 +153,26 @@ func TestBranchRestoreRules(t *testing.T) {
 	}
 }
 
+func TestBranchCanDelete(t *testing.T) {
+	cases := []struct {
+		name        string
+		b           Branch
+		hasChildren bool
+		ok          bool
+	}{
+		{"plain", Branch{ID: "b"}, false, true},
+		{"default", Branch{ID: "b", Default: true}, false, false},
+		{"protected", Branch{ID: "b", Protected: true}, false, false},
+		{"parent", Branch{ID: "b"}, true, false},
+	}
+	for _, c := range cases {
+		err := c.b.CanDelete(c.hasChildren)
+		if c.ok != (err == nil) || (err != nil && !errors.Is(err, ErrInvalidArgument)) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
 func TestComputeLifecycle(t *testing.T) {
 	e := Endpoint{ID: "ep-a", State: ComputeInit}
 	if _, err := e.Transition(ComputeStarting, "", t0); err == nil {

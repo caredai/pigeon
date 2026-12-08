@@ -1,0 +1,133 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// ErrNotFound is returned by Store when a resource does not exist (or is
+// soft-deleted, where the method says so). The API layer maps it to
+// NOT_FOUND.
+var ErrNotFound = errors.New("not found")
+
+// ErrAlreadyExists is returned by Store when a write violates a uniqueness
+// rule: a branch name taken in the project, a second default branch, or a
+// second read_write endpoint on a branch. The API layer maps it to
+// ALREADY_EXISTS.
+var ErrAlreadyExists = errors.New("already exists")
+
+// Store is the metadata store port. All access goes through a transaction:
+// a business write, the Operations it triggers, the jobs that execute them
+// (see Jobs) and the idempotency record commit or roll back together
+// (architecture §1.3 rules 6 and 7).
+type Store interface {
+	// InTx runs fn in a read-write transaction and commits if fn returns
+	// nil. tx is valid only while fn runs.
+	InTx(ctx context.Context, fn func(tx Tx) error) error
+	// ReadTx runs fn in a read-only transaction.
+	ReadTx(ctx context.Context, fn func(tx Tx) error) error
+}
+
+// Tx is one transaction of the metadata store. Methods that read a single
+// resource return ErrNotFound when it does not exist. IDs are UUIDv7
+// strings, except endpoint IDs ("ep-…").
+type Tx interface {
+	// CreateProject inserts p.
+	CreateProject(ctx context.Context, p *Project) error
+	// GetProject returns a project, including a soft-deleted one.
+	GetProject(ctx context.Context, id string) (Project, error)
+	// LockProject is GetProject plus a row lock held until the transaction
+	// ends. Every mutation of a project's resources takes it first, which
+	// serializes the Operation conflict check per project.
+	LockProject(ctx context.Context, id string) (Project, error)
+	// ListProjects pages through projects in ID order.
+	ListProjects(ctx context.Context, p ListProjectsParams) ([]Project, error)
+	// UpdateProject writes the mutable fields of a live project: Name,
+	// HistoryRetention, Limits, Defaults and UpdatedAt.
+	UpdateProject(ctx context.Context, p *Project) error
+	// SoftDeleteProject sets deleted_at on a live project.
+	SoftDeleteProject(ctx context.Context, id string, at time.Time) error
+
+	// CreateTimeline inserts t.
+	CreateTimeline(ctx context.Context, t *Timeline) error
+
+	// CreateBranch inserts b. A taken name or a second default branch
+	// returns ErrAlreadyExists.
+	CreateBranch(ctx context.Context, b *Branch) error
+	// GetBranch returns a live branch.
+	GetBranch(ctx context.Context, id string) (Branch, error)
+	// ListBranches returns a project's live branches in ID order.
+	ListBranches(ctx context.Context, projectID string) ([]Branch, error)
+	// CountBranches counts a project's live branches.
+	CountBranches(ctx context.Context, projectID string) (BranchCounts, error)
+	// HasChildBranches reports whether a branch has live children.
+	HasChildBranches(ctx context.Context, id string) (bool, error)
+	// UpdateBranch writes the mutable fields of a live branch: Name,
+	// Protected, ExpiresAt, TTL and UpdatedAt.
+	UpdateBranch(ctx context.Context, b *Branch) error
+	// SoftDeleteBranch sets deleted_at on a live branch.
+	SoftDeleteBranch(ctx context.Context, id string, at time.Time) error
+	// CopyBranchAccess copies the parent's roles and databases to a new
+	// child branch (architecture §4.5).
+	CopyBranchAccess(ctx context.Context, parentID, childID string, at time.Time) error
+
+	// CreateEndpoint inserts e. A second read_write endpoint on a branch
+	// returns ErrAlreadyExists.
+	CreateEndpoint(ctx context.Context, e *Endpoint) error
+	// GetEndpoint returns a live endpoint.
+	GetEndpoint(ctx context.Context, id string) (Endpoint, error)
+	// ListEndpoints returns a project's live endpoints in ID order, only
+	// those of branchID if it is not empty.
+	ListEndpoints(ctx context.Context, projectID, branchID string) ([]Endpoint, error)
+	// UpdateEndpointSettings writes Bounds, SuspendTimeoutSeconds and
+	// UpdatedAt of a live endpoint. It leaves the compute state alone.
+	UpdateEndpointSettings(ctx context.Context, e *Endpoint) error
+	// SoftDeleteEndpoint sets deleted_at on a live endpoint.
+	SoftDeleteEndpoint(ctx context.Context, id string, at time.Time) error
+
+	// CreateOperation inserts op. Its status must be OperationScheduling.
+	CreateOperation(ctx context.Context, op *Operation) error
+	// GetOperation returns an Operation of a project.
+	GetOperation(ctx context.Context, projectID, id string) (Operation, error)
+	// ListOperations pages through a project's Operations, newest first,
+	// starting below beforeID (all when empty).
+	ListOperations(ctx context.Context, projectID, beforeID string, limit int) ([]Operation, error)
+	// ListUnfinishedOperations returns a project's non-terminal Operations
+	// in ID order.
+	ListUnfinishedOperations(ctx context.Context, projectID string) ([]Operation, error)
+
+	// GetIdempotencyRecord returns the record for (principal, key) unless it
+	// expired at now.
+	GetIdempotencyRecord(ctx context.Context, principal, key string, now time.Time) (IdempotencyRecord, error)
+	// PutIdempotencyRecord inserts r, or replaces an expired record with the
+	// same key. It returns false if a live record already holds the key.
+	PutIdempotencyRecord(ctx context.Context, r *IdempotencyRecord) (bool, error)
+}
+
+// ListProjectsParams selects a page of projects.
+type ListProjectsParams struct {
+	// AfterID is the last ID of the previous page; empty for the first.
+	AfterID     string
+	Limit       int
+	ShowDeleted bool
+}
+
+// BranchCounts are the counts ProjectLimits caps.
+type BranchCounts struct {
+	Total      int
+	Unarchived int
+	Roots      int
+}
+
+// IdempotencyRecord remembers the outcome of a mutating request so a retry
+// with the same Idempotency-Key replays it (architecture §4.3).
+type IdempotencyRecord struct {
+	// Principal is the authenticated caller; keys are scoped to it.
+	Principal   string
+	Key         string
+	RequestHash []byte
+	Response    []byte
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+}

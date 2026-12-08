@@ -1,5 +1,6 @@
 // Local Nx plugin: every go.mod under apps/ or libs/ is one Nx project.
-// Targets: build, test, lint, tidy-check, and buf-lint where buf.yaml exists.
+// Targets: build, test, lint, tidy-check, buf-lint where buf.yaml exists, and
+// sqlc-check where sqlc.yaml exists.
 // Dependencies come from relative `replace` directives in go.mod.
 'use strict';
 
@@ -13,7 +14,7 @@ function projectName(root) {
   return root.split('/').slice(1).join('-');
 }
 
-function goTargets(root, hasBuf) {
+function goTargets(root, hasBuf, hasSqlc) {
   const run = (command) => ({
     executor: 'nx:run-commands',
     options: { command, cwd: root, env: { CGO_ENABLED: '0' } },
@@ -21,7 +22,7 @@ function goTargets(root, hasBuf) {
   const targets = {
     build: run('go build ./...'),
     test: run('go test ./...'),
-    lint: run('golangci-lint run ./...'),
+    lint: run('golangci-lint run --allow-parallel-runners ./...'),
     'tidy-check': {
       executor: 'nx:run-commands',
       options: { command: 'go mod tidy -diff', cwd: root, env: { GOWORK: 'off', CGO_ENABLED: '0' } },
@@ -30,6 +31,10 @@ function goTargets(root, hasBuf) {
   if (hasBuf) {
     targets['buf-lint'] = run('buf lint && buf format --diff --exit-code');
   }
+  if (hasSqlc) {
+    // Fails if generated code is stale or a query no longer matches the schema.
+    targets['sqlc-check'] = run('sqlc diff && sqlc vet');
+  }
   return targets;
 }
 
@@ -37,6 +42,7 @@ const createNodesFn = (configFiles, _options, context) =>
   configFiles.map((file) => {
     const root = path.posix.dirname(file);
     const hasBuf = fs.existsSync(path.join(context.workspaceRoot, root, 'buf.yaml'));
+    const hasSqlc = fs.existsSync(path.join(context.workspaceRoot, root, 'sqlc.yaml'));
     return [
       file,
       {
@@ -46,7 +52,7 @@ const createNodesFn = (configFiles, _options, context) =>
             root,
             projectType: root.startsWith('apps/') ? 'application' : 'library',
             tags: ['lang:go'],
-            targets: goTargets(root, hasBuf),
+            targets: goTargets(root, hasBuf, hasSqlc),
           },
         },
       },

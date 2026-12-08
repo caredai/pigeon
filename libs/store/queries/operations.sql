@@ -1,0 +1,31 @@
+-- name: CreateOperation :exec
+INSERT INTO operations (id, project_id, branch_id, endpoint_id, action, status, created_at, updated_at)
+VALUES (@id, @project_id, @branch_id, @endpoint_id, @action, 'scheduling', @created_at, @created_at);
+
+-- name: GetOperation :one
+SELECT * FROM operations WHERE project_id = @project_id AND id = @id;
+
+-- Newest first. Pass the last id of the previous page, or the max UUID.
+-- name: ListOperations :many
+SELECT * FROM operations
+WHERE project_id = @project_id AND id < @before_id
+ORDER BY id DESC
+LIMIT @page_size;
+
+-- name: UpdateOperationStatus :execrows
+UPDATE operations
+SET status = @status, error = @error, attempt = attempt + (@status = 'running')::int, updated_at = @updated_at
+WHERE id = @id AND status = @from_status;
+
+-- name: ListUnfinishedOperations :many
+SELECT * FROM operations
+WHERE project_id = @project_id AND status IN ('scheduling', 'running', 'error', 'cancelling')
+ORDER BY id;
+
+-- name: PutIdempotencyKey :execrows
+INSERT INTO idempotency_keys (principal, key, request_hash, response, created_at, expires_at)
+VALUES (@principal, @key, @request_hash, @response, @created_at, @expires_at)
+ON CONFLICT DO NOTHING;
+
+-- name: GetIdempotencyKey :one
+SELECT * FROM idempotency_keys WHERE principal = @principal AND key = @key AND expires_at > @now;

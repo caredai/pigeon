@@ -6,4 +6,5 @@ use (
 	./libs/core
 	./libs/pgident
 	./libs/proto
+	./libs/store
 )

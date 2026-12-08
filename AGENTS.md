@@ -155,7 +155,7 @@ These rules come from [architecture](docs/architecture.md) §1.3 and §3.1; that
 - Explicit SQL, no ORM: Atlas schema in `libs/store/schema/`, `sqlc` + `pgx/v5`, UUIDv7 keys.
 - Every mutation of data-plane state is an `Operation` executed by River and enqueued in the same transaction as the business write. The proxy hot path (auth, wake-up) is the only synchronous exception.
 - Only `apps/server` initializes the OTel SDK. Control-plane metrics never carry `project_id` / `branch_id` labels.
-- Verification: `pnpm install` once, then `pnpm nx affected -t build test lint tidy-check buf-lint` (or `pnpm nx run-many -t …` for everything). `mise install` sets up the pinned toolchain. Each module also works on its own with `go test ./...` and `golangci-lint run`. After editing a `.proto`, run `buf generate` in `libs/proto` and commit `gen/`.
+- Verification: `pnpm install` once, then `pnpm nx affected -t build test lint tidy-check buf-lint` (or `pnpm nx run-many -t …` for everything). `mise install` sets up the pinned toolchain. Each module also works on its own with `go test ./...` and `golangci-lint run`. After editing a `.proto`, run `buf generate` in `libs/proto` and commit `gen/`. After editing `libs/store/schema/schema.sql`, run `atlas migrate diff <name> --env local` (it starts a throwaway `postgres:18` container) and `sqlc generate` in `libs/store`, and commit `migrations/` and `db/`. The store tests run only when `PIGEON_TEST_DATABASE_URL` points at a PostgreSQL 17/18 database they may write to; each test uses its own schema.
 
 ## Documentation Conventions
 

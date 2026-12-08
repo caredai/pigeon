@@ -160,7 +160,7 @@ docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
 - 显式 SQL，不用 ORM：Atlas 管理 `libs/store/schema/` 中的 schema，查询用 `sqlc` + `pgx/v5`，主键用 UUIDv7。
 - 所有改变数据面状态的写操作都是一个 `Operation`，由 River 执行，并且和业务写入在同一事务里入队。唯一的同步例外是 proxy 热路径（认证、唤醒）。
 - 只有 `apps/server` 初始化 OTel SDK。控制面指标不得带 `project_id` / `branch_id` 标签。
-- 验证：先执行一次 `pnpm install`，再运行 `pnpm nx affected -t build test lint tidy-check buf-lint`（全量用 `pnpm nx run-many -t …`）。`mise install` 安装锁定版本的工具链。每个模块也可以单独运行 `go test ./...` 和 `golangci-lint run`。修改 `.proto` 后，在 `libs/proto` 中运行 `buf generate` 并提交 `gen/`。
+- 验证：先执行一次 `pnpm install`，再运行 `pnpm nx affected -t build test lint tidy-check buf-lint`（全量用 `pnpm nx run-many -t …`）。`mise install` 安装锁定版本的工具链。每个模块也可以单独运行 `go test ./...` 和 `golangci-lint run`。修改 `.proto` 后，在 `libs/proto` 中运行 `buf generate` 并提交 `gen/`。修改 `libs/store/schema/schema.sql` 后，在 `libs/store` 中运行 `atlas migrate diff <name> --env local`（会启动一个临时的 `postgres:18` 容器）和 `sqlc generate`，并提交 `migrations/` 与 `db/`。store 的测试只在 `PIGEON_TEST_DATABASE_URL` 指向一个可写的 PostgreSQL 17/18 数据库时运行，每个测试使用独立的 schema。
 
 ## 文档约定
 

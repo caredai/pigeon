@@ -1,0 +1,169 @@
+-- Pigeon metadata store, declarative schema (architecture §4). Atlas diffs
+-- this file against migrations/ to produce new migrations; sqlc reads it to
+-- type the queries. Target: PostgreSQL 17 and 18.
+--
+-- Conventions:
+--   * Pigeon IDs are UUIDv7, generated in Go.
+--   * Neon IDs (tenant, timeline) are 32-char lower-case hex text.
+--   * LSNs are bigint (every real LSN is below 2^63).
+--   * Status and kind columns are text with CHECK constraints, not enums,
+--     so adding a value is a plain migration.
+
+CREATE TABLE projects (
+    id                        uuid        PRIMARY KEY,
+    name                      text        NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
+    region_id                 text        NOT NULL,
+    tenant_id                 text        NOT NULL UNIQUE CHECK (tenant_id ~ '^[0-9a-f]{32}$'),
+    pg_version                integer     NOT NULL CHECK (pg_version IN (17, 19)),
+    history_retention_seconds bigint      NOT NULL CHECK (history_retention_seconds >= 0),
+    -- ProjectLimits and ProjectDefaults are pushed and read as a whole.
+    limits                    jsonb       NOT NULL,
+    defaults                  jsonb       NOT NULL,
+    created_at                timestamptz NOT NULL,
+    updated_at                timestamptz NOT NULL,
+    deleted_at                timestamptz
+);
+
+CREATE INDEX projects_purge_idx ON projects (deleted_at) WHERE deleted_at IS NOT NULL;
+
+-- Immutable storage objects. A branch points at its current timeline;
+-- restores create a new timeline and swap the pointer.
+CREATE TABLE timelines (
+    timeline_id          text        PRIMARY KEY CHECK (timeline_id ~ '^[0-9a-f]{32}$'),
+    project_id           uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    ancestor_timeline_id text        REFERENCES timelines (timeline_id),
+    ancestor_lsn         bigint      CHECK (ancestor_lsn >= 0),
+    archived             boolean     NOT NULL DEFAULT false,
+    created_at           timestamptz NOT NULL,
+    deleted_at           timestamptz,
+    CHECK ((ancestor_timeline_id IS NULL) = (ancestor_lsn IS NULL))
+);
+
+CREATE INDEX timelines_project_idx ON timelines (project_id);
+CREATE INDEX timelines_ancestor_idx ON timelines (ancestor_timeline_id) WHERE ancestor_timeline_id IS NOT NULL;
+
+CREATE TABLE branches (
+    id                  uuid        PRIMARY KEY,
+    project_id          uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    name                text        NOT NULL CHECK (length(name) BETWEEN 1 AND 256),
+    kind                text        NOT NULL CHECK (kind IN ('standard', 'schema_only', 'backup')),
+    parent_id           uuid        REFERENCES branches (id),
+    current_timeline_id text        NOT NULL REFERENCES timelines (timeline_id),
+    is_default          boolean     NOT NULL DEFAULT false,
+    protected           boolean     NOT NULL DEFAULT false,
+    archived            boolean     NOT NULL DEFAULT false,
+    expires_at          timestamptz,
+    ttl_seconds         bigint      CHECK (ttl_seconds > 0 AND ttl_seconds <= 2592000),
+    created_at          timestamptz NOT NULL,
+    updated_at          timestamptz NOT NULL,
+    deleted_at          timestamptz,
+    CHECK ((expires_at IS NULL) = (ttl_seconds IS NULL)),
+    CHECK (NOT (expires_at IS NOT NULL AND (is_default OR protected))),
+    CHECK (kind <> 'schema_only' OR parent_id IS NULL)
+);
+
+CREATE UNIQUE INDEX branches_name_idx ON branches (project_id, name) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX branches_default_idx ON branches (project_id) WHERE is_default AND deleted_at IS NULL;
+CREATE INDEX branches_parent_idx ON branches (parent_id) WHERE parent_id IS NOT NULL;
+CREATE INDEX branches_expiry_idx ON branches (expires_at) WHERE expires_at IS NOT NULL AND deleted_at IS NULL;
+
+CREATE TABLE endpoints (
+    id                      text             PRIMARY KEY CHECK (id ~ '^ep-[a-z0-9-]+$' AND length(id) <= 56),
+    project_id              uuid             NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    branch_id               uuid             NOT NULL REFERENCES branches (id),
+    type                    text             NOT NULL CHECK (type IN ('read_write', 'read_only')),
+    min_cu                  double precision NOT NULL CHECK (min_cu > 0),
+    max_cu                  double precision NOT NULL CHECK (max_cu >= min_cu),
+    suspend_timeout_seconds bigint           NOT NULL CHECK (suspend_timeout_seconds >= -1),
+    -- Allowlisted user pg_settings, name → value.
+    pg_settings             jsonb            NOT NULL DEFAULT '{}',
+    state                   text             NOT NULL CHECK (state IN ('init', 'starting', 'active', 'suspending', 'idle', 'restarting', 'failed')),
+    generation              bigint           NOT NULL DEFAULT 0,
+    compute_id              text,
+    image_version           text,
+    last_started_at         timestamptz,
+    created_at              timestamptz      NOT NULL,
+    updated_at              timestamptz      NOT NULL,
+    deleted_at              timestamptz
+);
+
+CREATE UNIQUE INDEX endpoints_primary_idx ON endpoints (branch_id) WHERE type = 'read_write' AND deleted_at IS NULL;
+CREATE UNIQUE INDEX endpoints_compute_idx ON endpoints (compute_id) WHERE compute_id IS NOT NULL;
+CREATE INDEX endpoints_project_idx ON endpoints (project_id) WHERE deleted_at IS NULL;
+-- The scale-to-zero worker scans running computes.
+CREATE INDEX endpoints_running_idx ON endpoints (state) WHERE state IN ('starting', 'active', 'restarting', 'suspending');
+
+-- Branch-scoped roles. Only SCRAM-SHA-256 verifiers are stored.
+CREATE TABLE roles (
+    branch_id      uuid        NOT NULL REFERENCES branches (id) ON DELETE CASCADE,
+    name           text        NOT NULL CHECK (length(name) BETWEEN 1 AND 63),
+    scram_verifier text        NOT NULL CHECK (scram_verifier LIKE 'SCRAM-SHA-256$%'),
+    created_at     timestamptz NOT NULL,
+    updated_at     timestamptz NOT NULL,
+    PRIMARY KEY (branch_id, name)
+);
+
+CREATE TABLE databases (
+    branch_id  uuid        NOT NULL,
+    name       text        NOT NULL CHECK (length(name) BETWEEN 1 AND 63),
+    owner_name text        NOT NULL,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (branch_id, name),
+    FOREIGN KEY (branch_id, owner_name) REFERENCES roles (branch_id, name) ON DELETE RESTRICT
+);
+
+CREATE TABLE ip_allow_rules (
+    project_id               uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    cidr                     cidr        NOT NULL,
+    protected_branches_only  boolean     NOT NULL DEFAULT false,
+    created_at               timestamptz NOT NULL,
+    PRIMARY KEY (project_id, cidr)
+);
+
+-- Request deduplication for Idempotency-Key. Written in the same
+-- transaction as the business write and its Operations.
+CREATE TABLE idempotency_keys (
+    principal    text        NOT NULL,
+    key          text        NOT NULL CHECK (length(key) BETWEEN 1 AND 255),
+    request_hash bytea       NOT NULL,
+    response     bytea       NOT NULL,
+    created_at   timestamptz NOT NULL,
+    expires_at   timestamptz NOT NULL,
+    PRIMARY KEY (principal, key)
+);
+
+CREATE INDEX idempotency_keys_expiry_idx ON idempotency_keys (expires_at);
+
+-- Operations are also the audit log, so they keep no foreign keys to
+-- branches or endpoints that may be deleted.
+CREATE TABLE operations (
+    id          uuid        PRIMARY KEY,
+    project_id  uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    branch_id   uuid,
+    endpoint_id text,
+    action      text        NOT NULL,
+    status      text        NOT NULL CHECK (status IN ('scheduling', 'running', 'finished', 'skipped', 'failed', 'error', 'cancelling', 'cancelled')),
+    error       text        NOT NULL DEFAULT '',
+    attempt     integer     NOT NULL DEFAULT 0,
+    created_at  timestamptz NOT NULL,
+    updated_at  timestamptz NOT NULL
+);
+
+CREATE INDEX operations_project_idx ON operations (project_id, id DESC);
+-- Lock checks look only at unfinished Operations.
+CREATE INDEX operations_unfinished_idx ON operations (project_id, branch_id)
+    WHERE status IN ('scheduling', 'running', 'error', 'cancelling');
+
+-- Compute start/suspend/CU events, kept so metering can replay history.
+CREATE TABLE compute_events (
+    id          uuid             PRIMARY KEY,
+    project_id  uuid             NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    branch_id   uuid             NOT NULL,
+    endpoint_id text             NOT NULL,
+    compute_id  text             NOT NULL,
+    kind        text             NOT NULL CHECK (kind IN ('start', 'suspend', 'cu_change')),
+    cu          double precision CHECK (cu > 0),
+    at          timestamptz      NOT NULL
+);
+
+CREATE INDEX compute_events_project_idx ON compute_events (project_id, at);

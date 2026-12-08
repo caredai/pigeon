@@ -19,10 +19,14 @@ message Operation {
   string endpoint_id = 4;
   Action action = 5;
   Status status = 6;
-  // Set when status is FAILED or ERROR.
+  // Set when status is FAILED or ERROR, and when the Operation was
+  // SKIPPED because the one it depends on failed.
   string error = 7;
   google.protobuf.Timestamp create_time = 8;
   google.protobuf.Timestamp update_time = 9;
+  // An earlier Operation of the same request that this one needs: if that
+  // one fails or is cancelled, this one is skipped. Empty when none.
+  string depends_on = 10;
 }
 
 // Terminal states: FINISHED and SKIPPED are success; FAILED, ERROR and

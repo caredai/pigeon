@@ -184,6 +184,7 @@ type Operation struct {
 	xxx_hidden_Error       *string                `protobuf:"bytes,7,opt,name=error"`
 	xxx_hidden_CreateTime  *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=create_time,json=createTime"`
 	xxx_hidden_UpdateTime  *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=update_time,json=updateTime"`
+	xxx_hidden_DependsOn   *string                `protobuf:"bytes,10,opt,name=depends_on,json=dependsOn"`
 	XXX_raceDetectHookData protoimpl.RaceDetectHookData
 	XXX_presence           [1]uint32
 	unknownFields          protoimpl.UnknownFields
@@ -297,39 +298,49 @@ func (x *Operation) GetUpdateTime() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Operation) GetDependsOn() string {
+	if x != nil {
+		if x.xxx_hidden_DependsOn != nil {
+			return *x.xxx_hidden_DependsOn
+		}
+		return ""
+	}
+	return ""
+}
+
 func (x *Operation) SetId(v string) {
 	x.xxx_hidden_Id = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 10)
 }
 
 func (x *Operation) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 10)
 }
 
 func (x *Operation) SetBranchId(v string) {
 	x.xxx_hidden_BranchId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 10)
 }
 
 func (x *Operation) SetEndpointId(v string) {
 	x.xxx_hidden_EndpointId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 10)
 }
 
 func (x *Operation) SetAction(v Action) {
 	x.xxx_hidden_Action = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 10)
 }
 
 func (x *Operation) SetStatus(v Status) {
 	x.xxx_hidden_Status = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 10)
 }
 
 func (x *Operation) SetError(v string) {
 	x.xxx_hidden_Error = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 10)
 }
 
 func (x *Operation) SetCreateTime(v *timestamppb.Timestamp) {
@@ -338,6 +349,11 @@ func (x *Operation) SetCreateTime(v *timestamppb.Timestamp) {
 
 func (x *Operation) SetUpdateTime(v *timestamppb.Timestamp) {
 	x.xxx_hidden_UpdateTime = v
+}
+
+func (x *Operation) SetDependsOn(v string) {
+	x.xxx_hidden_DependsOn = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 9, 10)
 }
 
 func (x *Operation) HasId() bool {
@@ -403,6 +419,13 @@ func (x *Operation) HasUpdateTime() bool {
 	return x.xxx_hidden_UpdateTime != nil
 }
 
+func (x *Operation) HasDependsOn() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 9)
+}
+
 func (x *Operation) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Id = nil
@@ -446,6 +469,11 @@ func (x *Operation) ClearUpdateTime() {
 	x.xxx_hidden_UpdateTime = nil
 }
 
+func (x *Operation) ClearDependsOn() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 9)
+	x.xxx_hidden_DependsOn = nil
+}
+
 type Operation_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -458,10 +486,14 @@ type Operation_builder struct {
 	EndpointId *string
 	Action     *Action
 	Status     *Status
-	// Set when status is FAILED or ERROR.
+	// Set when status is FAILED or ERROR, and when the Operation was
+	// SKIPPED because the one it depends on failed.
 	Error      *string
 	CreateTime *timestamppb.Timestamp
 	UpdateTime *timestamppb.Timestamp
+	// An earlier Operation of the same request that this one needs: if that
+	// one fails or is cancelled, this one is skipped. Empty when none.
+	DependsOn *string
 }
 
 func (b0 Operation_builder) Build() *Operation {
@@ -469,35 +501,39 @@ func (b0 Operation_builder) Build() *Operation {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Id != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 10)
 		x.xxx_hidden_Id = b.Id
 	}
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 10)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	if b.BranchId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 10)
 		x.xxx_hidden_BranchId = b.BranchId
 	}
 	if b.EndpointId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 10)
 		x.xxx_hidden_EndpointId = b.EndpointId
 	}
 	if b.Action != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 10)
 		x.xxx_hidden_Action = *b.Action
 	}
 	if b.Status != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 10)
 		x.xxx_hidden_Status = *b.Status
 	}
 	if b.Error != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 10)
 		x.xxx_hidden_Error = b.Error
 	}
 	x.xxx_hidden_CreateTime = b.CreateTime
 	x.xxx_hidden_UpdateTime = b.UpdateTime
+	if b.DependsOn != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 9, 10)
+		x.xxx_hidden_DependsOn = b.DependsOn
+	}
 	return m0
 }
 
@@ -921,7 +957,7 @@ var File_pigeon_operation_v1_operation_proto protoreflect.FileDescriptor
 
 const file_pigeon_operation_v1_operation_proto_rawDesc = "" +
 	"\n" +
-	"#pigeon/operation/v1/operation.proto\x12\x13pigeon.operation.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf2\x02\n" +
+	"#pigeon/operation/v1/operation.proto\x12\x13pigeon.operation.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x91\x03\n" +
 	"\tOperation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -935,7 +971,10 @@ const file_pigeon_operation_v1_operation_proto_rawDesc = "" +
 	"\vcreate_time\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"createTime\x12;\n" +
 	"\vupdate_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"updateTime\"q\n" +
+	"updateTime\x12\x1d\n" +
+	"\n" +
+	"depends_on\x18\n" +
+	" \x01(\tR\tdependsOn\"q\n" +
 	"\x13GetOperationRequest\x12*\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x12.\n" +

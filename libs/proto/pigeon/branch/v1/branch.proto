@@ -194,13 +194,15 @@ message RestoreBranchRequest {
     (buf.validate.field).required = true,
     (buf.validate.field).string.uuid = true
   ];
-  // The branch itself (restore to its own history, which needs source_lsn
-  // and preserve_under_name) or its parent.
+  // The branch itself (restore to its own history, which needs
+  // source_lsn or source_timestamp, and preserve_under_name) or its
+  // parent.
   string source_branch_id = 3 [
     (buf.validate.field).required = true,
     (buf.validate.field).string.uuid = true
   ];
-  // Point of the source branch as "X/X" (hex); default: its head.
+  // Point of the source branch as "X/X" (hex). Without it and without
+  // source_timestamp: the source's head.
   string source_lsn = 4 [(buf.validate.field).string.pattern = "^[0-9A-Fa-f]{1,8}/[0-9A-Fa-f]{1,8}$"];
   // Keeps the old data as a backup branch of this name, without a
   // compute. Required for a restore to the branch's own history and for a
@@ -209,6 +211,18 @@ message RestoreBranchRequest {
     min_len: 1
     max_len: 256
   }];
+  // Point of the source branch as a time: the request resolves it to the
+  // LSN of the last commit at or before it. It must not be in the future
+  // and must lie inside the history the source branch keeps; otherwise
+  // the request fails with INVALID_ARGUMENT (FAILED_PRECONDITION if that
+  // history holds no commit at all).
+  google.protobuf.Timestamp source_timestamp = 6;
+
+  option (buf.validate.message).cel = {
+    id: "restore_branch.point"
+    message: "set at most one of source_lsn and source_timestamp"
+    expression: "this.source_lsn == '' || !has(this.source_timestamp)"
+  };
 }
 
 message RestoreBranchResponse {

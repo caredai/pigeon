@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/caredai/pigeon/libs/crypto"
+	"github.com/caredai/pigeon/libs/jobs"
 )
 
 // Config is the process configuration. cli fills it from flags and
@@ -48,6 +49,16 @@ type Config struct {
 	SpecTokenTTL time.Duration
 	// WakeTimeout bounds one wake-up.
 	WakeTimeout time.Duration
+	// ScaleToZeroInterval is how often the worker suspends idle computes;
+	// 0 disables scale-to-zero.
+	ScaleToZeroInterval time.Duration
+	// ReaperInterval is how often the worker cleans up after computes that
+	// died; 0 disables the reaper.
+	ReaperInterval time.Duration
+	// ComputeStaleAfter is how long an endpoint may stay starting,
+	// restarting or suspending before the reaper takes it over. It must
+	// exceed WakeTimeout.
+	ComputeStaleAfter time.Duration
 
 	Docker  DockerConfig
 	Storage StorageConfig
@@ -105,6 +116,14 @@ func (c *Config) Validate() error {
 		if u, err := url.Parse(c.Storage.ControllerURL); c.Storage.ControllerURL == "" || err != nil ||
 			(u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			errs = append(errs, fmt.Errorf("storage controller URL (--storcon-url) %q must be an http(s) URL", c.Storage.ControllerURL))
+		}
+		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval} {
+			if d != 0 && d < jobs.MinPeriodicInterval {
+				errs = append(errs, fmt.Errorf("sweep interval %s must be 0 (off) or at least %s", d, jobs.MinPeriodicInterval))
+			}
+		}
+		if c.ReaperInterval != 0 && c.ComputeStaleAfter <= c.WakeTimeout {
+			errs = append(errs, fmt.Errorf("compute stale-after %s must exceed the wake timeout %s", c.ComputeStaleAfter, c.WakeTimeout))
 		}
 	}
 	if c.Role.servesAPI() {

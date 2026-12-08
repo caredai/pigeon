@@ -135,6 +135,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 		WakeTimeout: cfg.WakeTimeout,
 	})
 
+	var svc *control.Service
 	if cfg.Role.runsWorkers() {
 		if err := jobs.Migrate(ctx, pool, cfg.RiverSchema); err != nil {
 			return nil, err
@@ -146,29 +147,36 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 		})
 		handlers := computes.OperationHandlers()
 		maps.Copy(handlers, control.NewStorageOps(coreStore, storage, control.StorageOpsConfig{Log: log}).OperationHandlers())
+		// The sweeps schedule through a Service on the same jobs client,
+		// which exists only after jobs.New; they run only after Start.
+		var sweeper *control.Sweeper
 		p.jobs, err = jobs.New(pool, coreStore, jobs.Config{
 			Schema:     cfg.RiverSchema,
 			Handlers:   handlers,
+			Periodic:   sweepTasks(cfg, func() *control.Sweeper { return sweeper }, log),
 			MaxWorkers: cfg.MaxWorkers,
 			Logger:     log,
 		})
 		if err != nil {
 			return nil, err
 		}
+		svc = control.New(coreStore, p.jobs, serviceConfig(cfg))
+		sweeper = control.NewSweeper(svc, runtime, control.SweeperConfig{
+			Activity:   ComputeCtlActivity(signer, hc),
+			StaleAfter: cfg.ComputeStaleAfter,
+			Log:        log,
+		})
 	}
 	if cfg.Role.servesAPI() {
 		// The api role only enqueues Operations; in the all role the
-		// worker client does both.
-		enqueuer := p.jobs
-		if enqueuer == nil {
-			if enqueuer, err = jobs.New(pool, nil, jobs.Config{Schema: cfg.RiverSchema, Logger: log}); err != nil {
+		// worker's Service does both.
+		if svc == nil {
+			enqueuer, err := jobs.New(pool, nil, jobs.Config{Schema: cfg.RiverSchema, Logger: log})
+			if err != nil {
 				return nil, err
 			}
+			svc = control.New(coreStore, enqueuer, serviceConfig(cfg))
 		}
-		svc := control.New(coreStore, enqueuer, control.Config{
-			RegionID:               cfg.RegionID,
-			AllowBaselinePgVersion: cfg.AllowBaselinePgVersion,
-		})
 		a, err := api.New(api.Config{Service: svc, Token: cfg.APIToken, Log: log})
 		if err != nil {
 			return nil, err
@@ -188,6 +196,31 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 		p.routes = append(p.routes, h.Register)
 	}
 	return p, nil
+}
+
+func serviceConfig(cfg Config) control.Config {
+	return control.Config{RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion}
+}
+
+// sweepTasks are the worker's periodic compute sweeps (architecture §4.4).
+// sweeper returns the Sweeper, which is built after the jobs client.
+func sweepTasks(cfg Config, sweeper func() *control.Sweeper, log *slog.Logger) []jobs.PeriodicTask {
+	var tasks []jobs.PeriodicTask
+	add := func(name string, every time.Duration, run func(*control.Sweeper, context.Context) (int, error)) {
+		if every == 0 {
+			return
+		}
+		tasks = append(tasks, jobs.PeriodicTask{Name: name, Interval: every, Run: func(ctx context.Context) error {
+			n, err := run(sweeper(), ctx)
+			if n > 0 {
+				log.Info("compute sweep", "task", name, "scheduled", n)
+			}
+			return err
+		}})
+	}
+	add("scale_to_zero", cfg.ScaleToZeroInterval, (*control.Sweeper).SuspendIdle)
+	add("compute_reaper", cfg.ReaperInterval, (*control.Sweeper).Reap)
+	return tasks
 }
 
 func openPool(ctx context.Context, url string) (*pgxpool.Pool, error) {

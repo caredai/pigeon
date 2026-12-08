@@ -81,6 +81,10 @@ func TestConfigValidate(t *testing.T) {
 		"bad storcon":       {func(c *Config) { c.Storage.ControllerURL = "storcon:1234" }, "storage controller URL"},
 		"no safekeepers":    {func(c *Config) { c.Storage.Safekeepers = nil }, "safekeepers"},
 		"zero wake timeout": {func(c *Config) { c.WakeTimeout = 0 }, "must be positive"},
+		"short sweep":       {func(c *Config) { c.ScaleToZeroInterval = 10 * time.Millisecond }, "sweep interval"},
+		"early reaper": {func(c *Config) {
+			c.ReaperInterval, c.ComputeStaleAfter = time.Minute, c.WakeTimeout
+		}, "stale-after"},
 	} {
 		cfg := validConfig(t, RoleAll)
 		tc.mutate(&cfg)

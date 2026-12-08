@@ -56,6 +56,9 @@ func TestServeFlagsAndEnv(t *testing.T) {
 	if cfg.SpecTokenTTL != 24*time.Hour || cfg.RiverSchema != "river" || cfg.Docker.HostIP != "127.0.0.1" || cfg.RegionID != "local" {
 		t.Errorf("defaults: %+v", cfg)
 	}
+	if cfg.ScaleToZeroInterval != 15*time.Second || cfg.ReaperInterval != time.Minute || cfg.ComputeStaleAfter != 5*time.Minute {
+		t.Errorf("sweep defaults: %+v", cfg)
+	}
 
 	if _, err := run(t, map[string]string{"PIGEON_WAKE_TIMEOUT": "soon"}, "serve"); err == nil || !strings.Contains(err.Error(), "PIGEON_WAKE_TIMEOUT") {
 		t.Errorf("bad env value: %v", err)

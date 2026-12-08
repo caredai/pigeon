@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -72,5 +73,36 @@ func ComputeCtlTerminator(signer *crypto.Signer, hc *http.Client) control.Comput
 		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.ComputeID, HTTP: hc, Token: token}
 		_, err := cl.Terminate(ctx, computectl.TerminateFast)
 		return err
+	}
+}
+
+// ComputeCtlActivity returns a control.ComputeActivity that reads
+// last_active from the compute's compute_ctl /status (neon
+// libs/compute_api/src/responses.rs), or start_time before the first
+// activity. A compute that is not running reports an error, so the
+// scale-to-zero sweep leaves it to the reaper.
+func ComputeCtlActivity(signer *crypto.Signer, hc *http.Client) control.ComputeActivity {
+	token := func(_ context.Context, computeID string) (string, error) {
+		return signer.ComputeToken(computeID, time.Now(), time.Minute)
+	}
+	return func(ctx context.Context, c core.ComputeInstance) (time.Time, error) {
+		if c.HTTPAddr == "" {
+			return time.Time{}, errors.New("compute has no HTTP address")
+		}
+		ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
+		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.ComputeID, HTTP: hc, Token: token}
+		st, err := cl.Status(ctx)
+		switch {
+		case err != nil:
+			return time.Time{}, err
+		case st.Status != computectl.StatusRunning:
+			return time.Time{}, fmt.Errorf("compute_ctl is %s", st.Status)
+		case st.LastActive != nil:
+			return *st.LastActive, nil
+		case !st.StartTime.IsZero():
+			return st.StartTime, nil
+		}
+		return time.Time{}, errors.New("compute_ctl reports no start time")
 	}
 }

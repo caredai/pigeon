@@ -57,6 +57,7 @@ func TestAssembleAndServe(t *testing.T) {
 	storconCalls := make(chan string, 16)
 	storconSrv := fakeStorcon(t, storconCalls)
 	cfg.Storage.ControllerURL = storconSrv.URL
+	cfg.ScaleToZeroInterval, cfg.ReaperInterval, cfg.ComputeStaleAfter = time.Second, time.Second, 2*cfg.WakeTimeout
 
 	// The schema exists, but Atlas has not recorded it: startup refuses.
 	pool, err := openPool(ctx, cfg.DatabaseURL)
@@ -104,6 +105,7 @@ func TestAssembleAndServe(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			started := time.Now()
 			sctx, cancel := context.WithCancel(ctx)
 			done := make(chan error, 1)
 			go func() { done <- serve(sctx, cfg, log, ln, p) }()
@@ -144,6 +146,9 @@ func TestAssembleAndServe(t *testing.T) {
 			}
 			if role == RoleAll {
 				checkStorage(t, base, cfg.APIToken, pool, storconCalls)
+			}
+			if role.runsWorkers() {
+				checkSweeps(t, pool, riverSchema, started)
 			}
 			cancel()
 			if err := <-done; err != nil {
@@ -256,5 +261,28 @@ func checkAPI(t *testing.T, base, token string, create bool) {
 	code, body := call("CreateProject", `{"name":"demo","historyRetentionSeconds":"86400","limits":{"maxCu":4}}`, token)
 	if code != http.StatusOK || !strings.Contains(body, `"ACTION_START_COMPUTE"`) {
 		t.Errorf("create: %d %s", code, body)
+	}
+}
+
+// checkSweeps waits until River's leader has run both compute sweeps since
+// since. A run
+// may fail when no Docker daemon answers the reaper; it still ran.
+func checkSweeps(t *testing.T, pool *pgxpool.Pool, riverSchema string, since time.Time) {
+	t.Helper()
+	q := "SELECT count(DISTINCT args->>'task') FROM " + pgx.Identifier{riverSchema, "river_job"}.Sanitize() +
+		" WHERE kind = 'periodic' AND finalized_at > $1"
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var n int
+		if err := pool.QueryRow(context.Background(), q, since).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 2 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of 2 sweeps ran in 30s", n)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }

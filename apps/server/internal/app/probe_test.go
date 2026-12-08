@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
@@ -95,5 +96,51 @@ func TestComputeCtlTerminator(t *testing.T) {
 	}
 	if err := term(ctx, core.ComputeInstance{ComputeID: "compute-1"}); err == nil {
 		t.Error("terminate without an address succeeded")
+	}
+}
+
+func TestComputeCtlActivity(t *testing.T) {
+	signer, err := crypto.GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		var c crypto.ComputeClaims
+		if r.URL.Path != "/status" || crypto.Verify(tok, crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}}, &c) != nil || c.ComputeID != "compute-1" {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(status.Load().(string)))
+	}))
+	defer srv.Close()
+
+	activity := ComputeCtlActivity(signer, srv.Client())
+	inst := core.ComputeInstance{ComputeID: "compute-1", HTTPAddr: strings.TrimPrefix(srv.URL, "http://")}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		body string
+		want string
+	}{
+		{`{"status":"running","start_time":"2026-12-07T10:00:00Z","last_active":"2026-12-07T11:00:00Z"}`, "2026-12-07T11:00:00Z"},
+		{`{"status":"running","start_time":"2026-12-07T10:00:00Z","last_active":null}`, "2026-12-07T10:00:00Z"},
+		{`{"status":"running"}`, ""},
+		{`{"status":"terminated","start_time":"2026-12-07T10:00:00Z"}`, ""},
+	} {
+		status.Store(tc.body)
+		got, err := activity(ctx, inst)
+		if tc.want == "" {
+			if err == nil {
+				t.Errorf("%s: no error", tc.body)
+			}
+			continue
+		}
+		if err != nil || got.Format(time.RFC3339) != tc.want {
+			t.Errorf("%s: %s %v", tc.body, got, err)
+		}
+	}
+	if _, err := activity(ctx, core.ComputeInstance{ComputeID: "compute-1"}); err == nil {
+		t.Error("no address")
 	}
 }

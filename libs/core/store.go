@@ -85,6 +85,27 @@ type Tx interface {
 	UpdateEndpointSettings(ctx context.Context, e *Endpoint) error
 	// SoftDeleteEndpoint sets deleted_at on a live endpoint.
 	SoftDeleteEndpoint(ctx context.Context, id string, at time.Time) error
+	// GetEndpointByComputeID returns the live endpoint whose current
+	// compute is computeID.
+	GetEndpointByComputeID(ctx context.Context, computeID string) (Endpoint, error)
+	// TransitionEndpoint writes e's State, ComputeID, LastStartedAt and
+	// UpdatedAt and bumps the stored generation if it is still from, and
+	// reports whether it did. Callers move e with Endpoint.Transition
+	// first, which sets e.Generation to from+1.
+	TransitionEndpoint(ctx context.Context, e *Endpoint, from uint64) (bool, error)
+	// CountActiveComputes counts a project's running computes on
+	// non-default branches (ComputeState.IsRunning), which
+	// ProjectLimits.MaxActiveComputes caps.
+	CountActiveComputes(ctx context.Context, projectID string) (int, error)
+
+	// ListRoles returns a branch's roles by name.
+	ListRoles(ctx context.Context, branchID string) ([]Role, error)
+	// GetRole returns one role of a branch.
+	GetRole(ctx context.Context, branchID, name string) (Role, error)
+	// ListDatabases returns a branch's databases by name.
+	ListDatabases(ctx context.Context, branchID string) ([]Database, error)
+	// ListIPAllowRules returns a project's IP allowlist by pattern.
+	ListIPAllowRules(ctx context.Context, projectID string) ([]IPAllowRule, error)
 
 	// CreateOperation inserts op. Its status must be OperationScheduling.
 	CreateOperation(ctx context.Context, op *Operation) error

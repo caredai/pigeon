@@ -35,7 +35,10 @@ func NewStore() *Store { return &Store{state: newState()} }
 
 type idemKey struct{ principal, key string }
 
-type access struct{ roles, databases []string }
+type access struct {
+	roles     []core.Role
+	databases []core.Database
+}
 
 type state struct {
 	projects   map[string]core.Project
@@ -47,6 +50,7 @@ type state struct {
 	operations map[string]core.Operation
 	idem       map[idemKey]core.IdempotencyRecord
 	access     map[string]access
+	ipRules    map[string][]core.IPAllowRule
 }
 
 func newState() *state {
@@ -60,6 +64,7 @@ func newState() *state {
 		operations: map[string]core.Operation{},
 		idem:       map[idemKey]core.IdempotencyRecord{},
 		access:     map[string]access{},
+		ipRules:    map[string][]core.IPAllowRule{},
 	}
 }
 
@@ -76,6 +81,7 @@ func (s *state) clone() *state {
 		operations: maps.Clone(s.operations),
 		idem:       maps.Clone(s.idem),
 		access:     maps.Clone(s.access),
+		ipRules:    maps.Clone(s.ipRules),
 	}
 }
 
@@ -171,20 +177,61 @@ func (s *Store) Counts() (projects, branches, endpoints int) {
 	return projects, branches, endpoints
 }
 
-// SetBranchAccess sets the roles and databases of a branch, to check that
-// CopyBranchAccess copies them.
+// FakeVerifier is the SCRAM verifier SetBranchAccess gives its roles.
+const FakeVerifier = "SCRAM-SHA-256$4096:c2FsdA==$c3RvcmVk:c2VydmVy"
+
+// SetBranchAccess sets the roles and databases of a branch by name, to
+// check that CopyBranchAccess copies them. Roles get FakeVerifier; every
+// database is owned by the first role.
 func (s *Store) SetBranchAccess(branchID string, roles, databases []string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.state.access[branchID] = access{roles: roles, databases: databases}
+	a := access{}
+	for _, r := range roles {
+		a.roles = append(a.roles, core.Role{Name: r, SCRAMVerifier: FakeVerifier})
+	}
+	for _, d := range databases {
+		owner := ""
+		if len(roles) > 0 {
+			owner = roles[0]
+		}
+		a.databases = append(a.databases, core.Database{Name: d, Owner: owner})
+	}
+	s.SetBranchRoles(branchID, a.roles, a.databases)
 }
 
-// BranchAccess returns what SetBranchAccess or CopyBranchAccess stored.
+// SetBranchRoles sets the roles and databases of a branch.
+func (s *Store) SetBranchRoles(branchID string, roles []core.Role, databases []core.Database) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.access[branchID] = access{roles: slices.Clone(roles), databases: slices.Clone(databases)}
+}
+
+// BranchAccess returns the role and database names of a branch.
 func (s *Store) BranchAccess(branchID string) (roles, databases []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a := s.state.access[branchID]
-	return a.roles, a.databases
+	for _, r := range a.roles {
+		roles = append(roles, r.Name)
+	}
+	for _, d := range a.databases {
+		databases = append(databases, d.Name)
+	}
+	return roles, databases
+}
+
+// SetIPAllowRules sets a project's IP allowlist.
+func (s *Store) SetIPAllowRules(projectID string, rules []core.IPAllowRule) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.ipRules[projectID] = slices.Clone(rules)
+}
+
+// Endpoint returns an endpoint as stored, including a deleted one.
+func (s *Store) Endpoint(id string) (core.Endpoint, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.state.endpoints[id]
+	return e, ok
 }
 
 var errReadOnly = errors.New("controltest: write in a read-only transaction")
@@ -475,6 +522,86 @@ func (tx *Tx) SoftDeleteEndpoint(_ context.Context, id string, _ time.Time) erro
 	}
 	tx.st.endpDel[id] = true
 	return nil
+}
+
+// GetEndpointByComputeID implements core.Tx.
+func (tx *Tx) GetEndpointByComputeID(_ context.Context, computeID string) (core.Endpoint, error) {
+	for id, e := range tx.st.endpoints {
+		if computeID != "" && e.ComputeID == computeID && !tx.st.endpDel[id] {
+			return e, nil
+		}
+	}
+	return core.Endpoint{}, notFound("endpoint of compute", computeID)
+}
+
+// TransitionEndpoint implements core.Tx.
+func (tx *Tx) TransitionEndpoint(_ context.Context, e *core.Endpoint, from uint64) (bool, error) {
+	if err := tx.write(); err != nil {
+		return false, err
+	}
+	cur, ok := tx.st.endpoints[e.ID]
+	if !ok || cur.Generation != from {
+		return false, nil
+	}
+	if e.ComputeID != "" {
+		for id, o := range tx.st.endpoints {
+			if id != e.ID && o.ComputeID == e.ComputeID {
+				return false, exists("compute %s", e.ComputeID)
+			}
+		}
+	}
+	cur.State, cur.ComputeID, cur.UpdatedAt = e.State, e.ComputeID, e.UpdatedAt
+	if !e.LastStartedAt.IsZero() {
+		cur.LastStartedAt = e.LastStartedAt
+	}
+	cur.Generation = from + 1
+	tx.st.endpoints[e.ID] = cur
+	return true, nil
+}
+
+// CountActiveComputes implements core.Tx.
+func (tx *Tx) CountActiveComputes(_ context.Context, projectID string) (int, error) {
+	n := 0
+	for id, e := range tx.st.endpoints {
+		if e.ProjectID != projectID || tx.st.endpDel[id] || !e.State.IsRunning() {
+			continue
+		}
+		if b, ok := tx.st.branches[e.BranchID]; ok && !b.Default {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// ListRoles implements core.Tx.
+func (tx *Tx) ListRoles(_ context.Context, branchID string) ([]core.Role, error) {
+	out := slices.Clone(tx.st.access[branchID].roles)
+	slices.SortFunc(out, func(a, b core.Role) int { return cmp.Compare(a.Name, b.Name) })
+	return append([]core.Role{}, out...), nil
+}
+
+// GetRole implements core.Tx.
+func (tx *Tx) GetRole(_ context.Context, branchID, name string) (core.Role, error) {
+	for _, r := range tx.st.access[branchID].roles {
+		if r.Name == name {
+			return r, nil
+		}
+	}
+	return core.Role{}, notFound("role", name)
+}
+
+// ListDatabases implements core.Tx.
+func (tx *Tx) ListDatabases(_ context.Context, branchID string) ([]core.Database, error) {
+	out := slices.Clone(tx.st.access[branchID].databases)
+	slices.SortFunc(out, func(a, b core.Database) int { return cmp.Compare(a.Name, b.Name) })
+	return append([]core.Database{}, out...), nil
+}
+
+// ListIPAllowRules implements core.Tx.
+func (tx *Tx) ListIPAllowRules(_ context.Context, projectID string) ([]core.IPAllowRule, error) {
+	out := slices.Clone(tx.st.ipRules[projectID])
+	slices.SortFunc(out, func(a, b core.IPAllowRule) int { return cmp.Compare(a.Pattern, b.Pattern) })
+	return append([]core.IPAllowRule{}, out...), nil
 }
 
 // CreateOperation implements core.Tx.

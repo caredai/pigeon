@@ -8,11 +8,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/caredai/pigeon/libs/computeplan"
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/pgident"
 	"github.com/caredai/pigeon/libs/store"
+	"github.com/caredai/pigeon/libs/store/db"
 )
 
 func newCoreStore(t *testing.T) *store.CoreStore {
@@ -311,6 +313,141 @@ func TestCoreStoreOperationOrdering(t *testing.T) {
 		bad.Status = core.OperationRunning
 		if _, err := tx.UpdateOperationStatus(ctx, &bad, core.OperationFinished); err == nil {
 			t.Error("finished → running accepted")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The proxy and spec-pull lookups: endpoint by compute ID, the generation
+// compare-and-set, admission counting, and branch access.
+func TestCoreStoreComputeAccess(t *testing.T) {
+	st := newStore(t)
+	s := store.NewCoreStore(st.Pool())
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	p := core.Project{
+		ID: uuid.Must(uuid.NewV7()).String(), Name: "access", RegionID: "local", TenantID: pgident.NewTenantID(),
+		PgVersion: 19, CreatedAt: now, UpdatedAt: now,
+	}
+	tl := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, CreatedAt: now}
+	main := core.Branch{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "main", Kind: core.BranchStandard,
+		CurrentTimelineID: tl.ID, Default: true, CreatedAt: now, UpdatedAt: now,
+	}
+	devTL := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, AncestorTimelineID: tl.ID, CreatedAt: now}
+	dev := core.Branch{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "dev", Kind: core.BranchStandard,
+		ParentID: main.ID, CurrentTimelineID: devTL.ID, CreatedAt: now, UpdatedAt: now,
+	}
+	bounds := computeplan.Bounds{Min: 0.25, Max: 1}
+	epMain := core.Endpoint{ID: "ep-main", ProjectID: p.ID, BranchID: main.ID, Type: core.EndpointReadWrite, Bounds: bounds, State: core.ComputeInit, CreatedAt: now, UpdatedAt: now}
+	epDev := core.Endpoint{ID: "ep-dev", ProjectID: p.ID, BranchID: dev.ID, Type: core.EndpointReadWrite, Bounds: bounds, State: core.ComputeInit, CreatedAt: now, UpdatedAt: now}
+	err := s.InTx(ctx, func(tx core.Tx) error {
+		for _, f := range []func() error{
+			func() error { return tx.CreateProject(ctx, &p) },
+			func() error { return tx.CreateTimeline(ctx, &tl) },
+			func() error { return tx.CreateBranch(ctx, &main) },
+			func() error { return tx.CreateTimeline(ctx, &devTL) },
+			func() error { return tx.CreateBranch(ctx, &dev) },
+			func() error { return tx.CreateEndpoint(ctx, &epMain) },
+			func() error { return tx.CreateEndpoint(ctx, &epDev) },
+		} {
+			if err := f(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = st.InTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
+		bid := uuid.MustParse(main.ID)
+		if err := q.UpsertRole(ctx, db.UpsertRoleParams{BranchID: bid, Name: "owner", ScramVerifier: "SCRAM-SHA-256$4096:c2FsdA==$a:b", Now: now}); err != nil {
+			return err
+		}
+		if err := q.CreateDatabase(ctx, db.CreateDatabaseParams{BranchID: bid, Name: "app", OwnerName: "owner", Now: now}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO ip_allow_rules (project_id, pattern, protected_branches_only, created_at)
+			VALUES ($1, '10.0.0.0/8', false, $2), ($1, '192.168.1.1', true, $2)`, uuid.MustParse(p.ID), now)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = s.InTx(ctx, func(tx core.Tx) error {
+		for _, e := range []*core.Endpoint{&epMain, &epDev} {
+			from := e.Generation
+			if _, err := e.Transition(core.ComputeStarting, "c-"+e.ID, now); err != nil {
+				return err
+			}
+			if ok, err := tx.TransitionEndpoint(ctx, e, from); err != nil || !ok {
+				t.Errorf("transition %s: %v %v", e.ID, ok, err)
+			}
+		}
+		// A stale generation loses.
+		stale := epMain
+		if ok, err := tx.TransitionEndpoint(ctx, &stale, 0); err != nil || ok {
+			t.Errorf("stale transition: %v %v", ok, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = s.ReadTx(ctx, func(tx core.Tx) error {
+		got, err := tx.GetEndpointByComputeID(ctx, "c-ep-main")
+		if err != nil || !reflect.DeepEqual(got, epMain) {
+			t.Errorf("by compute ID:\n got %+v %v\nwant %+v", got, err, epMain)
+		}
+		for _, id := range []string{"", "c-unknown"} {
+			if _, err := tx.GetEndpointByComputeID(ctx, id); !errors.Is(err, core.ErrNotFound) {
+				t.Errorf("compute %q: %v", id, err)
+			}
+		}
+		// Only the dev branch's compute counts.
+		if n, err := tx.CountActiveComputes(ctx, p.ID); err != nil || n != 1 {
+			t.Errorf("active computes: %d %v", n, err)
+		}
+		roles, err := tx.ListRoles(ctx, main.ID)
+		if err != nil || len(roles) != 1 || roles[0].Name != "owner" || roles[0].SCRAMVerifier == "" {
+			t.Errorf("roles: %+v %v", roles, err)
+		}
+		if r, err := tx.GetRole(ctx, main.ID, "owner"); err != nil || r != roles[0] {
+			t.Errorf("role: %+v %v", r, err)
+		}
+		if _, err := tx.GetRole(ctx, main.ID, "nobody"); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("missing role: %v", err)
+		}
+		dbs, err := tx.ListDatabases(ctx, main.ID)
+		if err != nil || !reflect.DeepEqual(dbs, []core.Database{{Name: "app", Owner: "owner"}}) {
+			t.Errorf("databases: %+v %v", dbs, err)
+		}
+		rules, err := tx.ListIPAllowRules(ctx, p.ID)
+		want := []core.IPAllowRule{{Pattern: "10.0.0.0/8"}, {Pattern: "192.168.1.1", ProtectedBranchesOnly: true}}
+		if err != nil || !reflect.DeepEqual(rules, want) {
+			t.Errorf("rules: %+v %v", rules, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A deleted endpoint is not found by its compute ID.
+	err = s.InTx(ctx, func(tx core.Tx) error { return tx.SoftDeleteEndpoint(ctx, epDev.ID, now) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.ReadTx(ctx, func(tx core.Tx) error {
+		if _, err := tx.GetEndpointByComputeID(ctx, "c-ep-dev"); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("deleted endpoint: %v", err)
 		}
 		return nil
 	})

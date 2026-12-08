@@ -599,6 +599,115 @@ func (t *Tx) SoftDeleteEndpoint(ctx context.Context, id string, at time.Time) er
 	return affected(n, err, "delete endpoint %s", id)
 }
 
+// GetEndpointByComputeID implements core.Tx. A soft-deleted endpoint is
+// reported as ErrNotFound.
+func (t *Tx) GetEndpointByComputeID(ctx context.Context, computeID string) (core.Endpoint, error) {
+	if computeID == "" {
+		return core.Endpoint{}, fmt.Errorf("store: empty compute ID: %w", core.ErrNotFound)
+	}
+	r, err := t.q.GetEndpointByComputeID(ctx, &computeID)
+	if err != nil {
+		return core.Endpoint{}, mapErr(err, "endpoint of compute %s", computeID)
+	}
+	if r.DeletedAt != nil {
+		return core.Endpoint{}, fmt.Errorf("store: endpoint of compute %s: %w", computeID, core.ErrNotFound)
+	}
+	return toEndpoint(r), nil
+}
+
+// TransitionEndpoint implements core.Tx.
+func (t *Tx) TransitionEndpoint(ctx context.Context, e *core.Endpoint, from uint64) (bool, error) {
+	var started *time.Time
+	if !e.LastStartedAt.IsZero() {
+		started = &e.LastStartedAt
+	}
+	n, err := t.q.TransitionEndpoint(ctx, db.TransitionEndpointParams{
+		State: string(e.State), ComputeID: optString(e.ComputeID), LastStartedAt: started,
+		UpdatedAt: e.UpdatedAt, ID: e.ID, Generation: int64(from),
+	})
+	if err != nil {
+		return false, mapErr(err, "transition endpoint %s", e.ID)
+	}
+	return n == 1, nil
+}
+
+// CountActiveComputes implements core.Tx.
+func (t *Tx) CountActiveComputes(ctx context.Context, projectID string) (int, error) {
+	pid, err := parseID("project", projectID)
+	if err != nil {
+		return 0, err
+	}
+	n, err := t.q.CountActiveComputes(ctx, pid)
+	if err != nil {
+		return 0, mapErr(err, "count active computes of project %s", projectID)
+	}
+	return int(n), nil
+}
+
+// ListRoles implements core.Tx.
+func (t *Tx) ListRoles(ctx context.Context, branchID string) ([]core.Role, error) {
+	bid, err := parseID("branch", branchID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.q.ListRoles(ctx, bid)
+	if err != nil {
+		return nil, mapErr(err, "list roles of branch %s", branchID)
+	}
+	out := make([]core.Role, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, core.Role{Name: r.Name, SCRAMVerifier: r.ScramVerifier})
+	}
+	return out, nil
+}
+
+// GetRole implements core.Tx.
+func (t *Tx) GetRole(ctx context.Context, branchID, name string) (core.Role, error) {
+	bid, err := parseID("branch", branchID)
+	if err != nil {
+		return core.Role{}, err
+	}
+	r, err := t.q.GetRole(ctx, db.GetRoleParams{BranchID: bid, Name: name})
+	if err != nil {
+		return core.Role{}, mapErr(err, "role %q of branch %s", name, branchID)
+	}
+	return core.Role{Name: r.Name, SCRAMVerifier: r.ScramVerifier}, nil
+}
+
+// ListDatabases implements core.Tx.
+func (t *Tx) ListDatabases(ctx context.Context, branchID string) ([]core.Database, error) {
+	bid, err := parseID("branch", branchID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.q.ListDatabases(ctx, bid)
+	if err != nil {
+		return nil, mapErr(err, "list databases of branch %s", branchID)
+	}
+	out := make([]core.Database, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, core.Database{Name: r.Name, Owner: r.OwnerName})
+	}
+	return out, nil
+}
+
+// ListIPAllowRules implements core.Tx.
+func (t *Tx) ListIPAllowRules(ctx context.Context, projectID string) ([]core.IPAllowRule, error) {
+	pid, err := parseID("project", projectID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.q.ListIPAllowRules(ctx, pid)
+	if err != nil {
+		return nil, mapErr(err, "list IP allow rules of project %s", projectID)
+	}
+	out := make([]core.IPAllowRule, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, core.IPAllowRule{Pattern: r.Pattern, ProtectedBranchesOnly: r.ProtectedBranchesOnly})
+	}
+	return out, nil
+}
+
 func toOperation(r db.Operation) core.Operation {
 	return core.Operation{
 		ID:         r.ID.String(),

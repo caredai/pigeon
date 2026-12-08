@@ -24,6 +24,9 @@
 // branch's computes), and checks that the values are masked, that the foreign key still holds
 // and is validated, that the internal role is gone, and that the parent is
 // unchanged; then it replaces the rules and masks the branch again.
+// TestDataAPI enables the Data API with an Ed25519
+// JWKS and checks row-level security per user through the gateway
+// (architecture §4.7); it needs postgrest/postgrest:v16.7 locally.
 //
 // The test runs only with PIGEON_TEST_E2E=1, and skips when the Neon
 // storage image or the compute image is not present locally. It never

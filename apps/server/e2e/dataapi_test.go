@@ -39,6 +39,9 @@ type withOperations interface {
 func TestDataAPI(t *testing.T) {
 	s := newStack(t)
 	ctx := context.Background()
+	if missing, err := dockertest.MissingImages(ctx, "postgrest/postgrest:v16.7"); err != nil || len(missing) > 0 {
+		t.Skipf("postgrest/postgrest:v16.7 is not present locally (%v)", err)
+	}
 	hc := &http.Client{Timeout: time.Minute}
 	token := env("PIGEON_API_TOKEN", "dev-api-token")
 	dataAPI := branchv1connect.NewDataAPIServiceClient(hc, s.api, connect.WithInterceptors(

@@ -94,12 +94,11 @@ pigeon/
 │   │   ├── pigeon/
 │   │   │   ├── project/v1/               # Project（↔ Tenant）、Limits / Defaults、Suspended、删除与恢复、逻辑复制开关
 │   │   │   ├── branch/v1/                # Branch（稳定 ID → 当前 Timeline）、统一 Restore（含 Reset from Parent）、
-│   │   │   │                             #   TTL、Archive、Protected、Schema-only
+│   │   │   │                             #   TTL、Archive、Protected、Schema-only、Data API（§4.7）
 │   │   │   ├── endpoint/v1/              # Compute（主/只读副本）、CU 上下限、Scale-to-Zero、Restart、维护窗口
 │   │   │   ├── access/v1/                # PG Role、密码、Database、IP Allow
 │   │   │   ├── operation/v1/             # 长时操作资源（AIP-151）：状态、错误、关联资源
-│   │   │   ├── metering/v1/              # 标准化用量事件结构（UsageEvent / UsageBatch）
-│   │   │   └── dataapi/v1/               # Phase 3：托管 PostgREST Data API 配置
+│   │   │   └── metering/v1/              # 标准化用量事件结构（UsageEvent / UsageBatch）
 │   │   ├── gen/                          # 生成的 Go Opaque API + connect-go
 │   │   └── descriptor/pigeon.binpb
 │   │
@@ -327,6 +326,20 @@ Project (1:1 Neon Tenant, pg_version 创建后不可变且当前只接受 19, re
 - **`pg_settings`。** `Endpoint.pg_settings`（`CreateEndpoint` 与 `UpdateEndpoint` 的设置）从经过审核的白名单（`computeplan.UserSettings`）设置 PostgreSQL 日志参数：`log_min_duration_statement`（慢查询阈值）、`log_statement`、`log_lock_waits`、`log_temp_files`、`log_autovacuum_min_duration`、`log_min_messages`、`log_min_error_statement`、`log_parameter_max_length`、`log_parameter_max_length_on_error`、`log_checkpoints` 与 `log_replication_commands`，各有取值范围或枚举。其中没有 Pigeon 管理的参数；它们加入 Compute spec 的设置，变更通过 `apply_config` 生效。
 - **隔离。** 该管线的 Pigeon 自有指标（`pigeon.tenant_telemetry.scrapes`、`.exports`、`.log_records`、`.log_connections`）只带来源、信号与结果，从不带项目标签。
 - **未完成。** `auto_explain`（需要 `shared_preload_libraries`，目前只有 `neon`）；Datadog 与 gRPC 导出器；重试与持久缓冲；NeonVM `extraNetwork` 下 syslog 的来源 IP 可能与 Pigeon 对应的地址不同（`libs/runtime/neonvm`）；Docker 运行时的路径（没有 rsyslogd 与 VM exporter，只有 `compute_ctl` 指标）；按项目限速；syslog 监听端的 TLS 与鉴权；主机指标（没有 node_exporter）；自定义资源属性；PostgreSQL 为 syslog 拆分的消息的重组；`SetTelemetryExport` 的幂等哈希包含请求头；compose 端到端测试。
+
+### 4.7 托管 Data API
+
+每个分支可以运行一个 PostgREST，通过 HTTP 提供其中一个数据库的访问，用租户自己的身份提供方签发的 JWT 鉴权，与 Neon 的 Data API 相同。状态 2026-12-08：Docker 与 NeonVM 两种运行时均已完成。
+
+- **API。** `pigeon.branch.v1.DataAPIService`：`PUT|GET|DELETE /v1/projects/{project_id}/branches/{branch_id}/data_api`、`POST …/data_api/refresh` 与 `GET …/data_api/advisors`。一个分支至多一个 Data API，服务一个数据库（分支有多个数据库时必须指定）。配置项包括身份提供方的 JWKS（`jwks_urls` 或内联 `jwks`，至少其一）、提供方名称、可选的 `jwt_audience`、暴露的 schema（默认 `public`）、匿名角色（默认 `anonymous`）、`max_rows` 与 `schema_auto_reload`。Operation 完成前 `status` 为 `PROVISIONING`，之后为 `READY`，或带 `error` 的 `FAILED`。公开 URL 为 `<--data-api-url>/<endpoint_id>/<database>/rest/v1`。启用、修改、刷新、停用都与变更一同提交一个 `apply_data_api` Operation；Data API 需要分支的 `read_write` endpoint。
+- **角色。** 分支有 Data API 时，计算规格中加入两个保留角色（`hook.SpecInput`）。`pigeon_data_api` 是只供 Pigeon 使用的超级用户：`apply_data_api` 用它直连计算节点的 PostgreSQL 地址，从不经过 proxy，proxy 的访问控制也不认识这个角色。`authenticator` 是 PostgREST 登录用的角色，经 proxy（`--data-api-proxy-addr`，`options=endpoint=<id>`）访问数据库：proxy 像对待任何客户端一样唤醒挂起的计算节点，并用 `get_endpoint_access_control` 为它返回的 verifier 校验密码。规格把它连同 JWKS 列在 `local_proxy_config`（`PlainRoles`）里，因此它既不能绕过行级安全，也不能在没有 Data API 时登录。两个密码都按 Data API 随机生成，用 `PIGEON_SECRETS_KEY` 密封存储（`libs/crypto`，绑定分支与角色），所以 Data API 必须配置该密钥。proxy 的 IP 白名单作用于 PostgREST 自身的地址而不是 HTTP 客户端的地址，因此一个项目不能同时使用二者：项目有 IP 白名单时拒绝启用 Data API，有分支启用了 Data API 时拒绝带规则的 `SetIPAllowlist`（`FAILED_PRECONDITION`）。
+- **数据库准备。** `apply_data_api`（`libs/neon/dataapi`）创建扩展 `pg_session_jwt`（计算镜像中为 0.5.0；`pg_session_jwt.jwk` 未设置时，`auth.user_id()` 返回 PostgREST 的 `request.jwt.claims` 中的 `sub`），在缺失时以 `NOLOGIN` 创建匿名角色与 `authenticated`，若它们已作为可登录、超级用户、`BYPASSRLS` 或 `neon_superuser` 成员存在则拒绝。它以 `INHERIT FALSE, SET TRUE` 把这些角色授予 `authenticator`，使 PostgREST 只能 `SET ROLE` 到它们，并授予 `auth` schema 的 `USAGE`。开启 `schema_auto_reload` 时安装在 DDL 时 `NOTIFY pgrst` 的事件触发器。表权限与策略由租户自行管理。
+- **PostgREST。** `core.DataAPIRuntime` 为每个分支运行一个 `postgrest/postgrest:v16.7`，通过 `PGRST_*` 变量配置：`db-uri`（经 proxy，连接池 10，空闲 30 s 关闭连接，计算节点仍可挂起）、`jwt-secret`（JWKS，由 Pigeon 用与遥测导出相同的受控客户端从 URL 拉取：除非 `--data-api-allow-insecure-jwks`，只允许 `https` 与公网地址，至多 64 KiB，并合并各来源）、`jwt-role-claim-key=.role`、`jwt-aud`、`db-schemas`、`db-anon-role`、`db-max-rows`、`db-channel-enabled` 与 `openapi-server-proxy-uri`。实例带有其配置的哈希，重复的 apply 不做任何改动。Docker 运行时（`libs/runtime/docker`）在计算网络上启动容器 `pigeon-data-api-<branch_id>`，带独立的实例标签；刷新 schema 发送 `SIGUSR1`。NeonVM 运行时（`libs/runtime/neonvm`）在 `--data-api-namespace` 中维护同名 `data-api-<branch_id>` 的 Secret（变量）、单副本 Deployment（`maxUnavailable: 0`，管理端口 3001 上 `/ready` 就绪探针与 `/live` 存活探针，非 root，只读根文件系统，不挂载 ServiceAccount token）与 ClusterIP Service；Kubernetes 不能向容器发信号，因此刷新会滚动 Deployment，每个新 Pod 加载完 schema 缓存后才接流量。`apply_data_api` 等到 `/ready` 通过后才报告 `READY`。
+- **网关。** api 角色在其 HTTP 端口上提供 `--data-api-url` 的路径，位于 API 鉴权之外：JWT 由 PostgREST 自己校验。`apps/server/internal/gateway` 把 `/<endpoint_id>/<database>/rest/v1/<path>` 映射到分支的 PostgREST（`control.Computes.DataAPITarget`），地址缓存 5 s，PostgREST 无应答时丢弃缓存。错误使用 PostgREST 的 JSON 格式，代码为 `PGRST_GATEWAY`：未知 endpoint、数据库或已停用的 Data API 为 `404`，项目挂起或已删除为 `403`，PostgREST 启动中为带 `Retry-After` 的 `503`，其余为 `502`。
+- **Advisors。** `GetDataAPIAdvisors` 通过管理角色在 Data API 的数据库上运行以 Supabase splinter 命名的安全检查：针对暴露 schema 的十一项检查，从未启用行级安全的表（`rls_disabled_in_public`）、未生效或恒为真的策略、`SECURITY DEFINER` 视图与函数，到可变 `search_path`、`public` 中的扩展以及缺失的 schema 或表授权。每条结果带级别、对象、说明与修复建议。
+- **清理。** 停用、删除分支、删除项目都会调度 `apply_data_api`，在 Data API 不复存在时停止 PostgREST；恢复项目会再次调度它，从而重新启动。周期任务 `data_api_reaper`（`--data-api-reap-interval`，默认 5 min）停止 Data API 已不存在的实例。
+- **测试。** 使用假运行时与假管理器的控制面测试（`libs/control`）；Docker 运行时对真实 Docker 的测试；NeonVM 运行时在 k3d 集群上的测试，用一个 `postgres:17` Pod 代替 proxy（`TestDataAPICluster`）；以及 compose 栈上 `apps/server/e2e` 的 `TestDataAPI`：Ed25519 JWKS、带 `auth.user_id()` 策略的表、两个用户的 JWT 各自只看到自己的行、受策略检查的插入、拒绝匿名与外部密钥签发的 token、advisor 结果、启用期间拒绝 IP 白名单、停用后路由消失、删除项目后容器被移除。
+- **待办。** JWKS URL 只在启用、修改与刷新时拉取，没有定时刷新；`jwt_audience` 只能是单个值；子分支在 catalog 中继承保留角色，但不继承 Data API；proxy 的 `GET endpoints/{id}/jwks` 仍不返回密钥，因为未使用 `local_proxy`；Docker 运行时下密钥可通过 `docker inspect` 看到；每次 Kubernetes apply 都会重启 Pod；Deployment 已不存在的 Secret 或 Service 不会被回收；网关没有按项目的限流。Neon 的 Data API 运行在 PostgreSQL 17 及更早版本上，Pigeon 的运行在 PostgreSQL 19 上。
 
 ---
 

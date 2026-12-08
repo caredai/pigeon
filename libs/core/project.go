@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -122,31 +123,129 @@ type ProjectLimits struct {
 	Suspended bool
 }
 
-// Validate checks the limits for internal consistency.
-func (l ProjectLimits) Validate() error {
-	if l.MinCU < 0 || l.MaxCU < 0 || (l.MaxCU > 0 && l.MinCU > l.MaxCU) {
-		return invalidf("limits: compute range %v–%v", l.MinCU, l.MaxCU)
+// MaxHistoryRetention is the longest history window (pitr_interval) a
+// project may keep: Neon's largest plan offers 30 days
+// (docs/neon/postgres/04-backup-and-restore/pitr-and-time-travel.md).
+const MaxHistoryRetention = 30 * 24 * time.Hour
+
+// maxClusterSizeMiB is the largest neon.max_cluster_size (an int GUC in
+// MiB) that max_schema_only_branch_bytes may translate to.
+const maxClusterSizeMiB = math.MaxInt32
+
+// Validate checks every field of the limits on its own, against the
+// technical compute rules pl, and against each other:
+//   - min_cu and max_cu are 0 (no cap) or sizes pl offers (0.25, 0.5 or
+//     whole CU from pl.MinCU to pl.MaxFixedCU), min_cu ≤ max_cu, and at
+//     least one compute size satisfies both (with allow_fixed_size_compute
+//     counted in);
+//   - the suspend timeout bounds are 0 or whole seconds within
+//     computeplan's 60 s–7 d, and min ≤ max;
+//   - counts are not negative, max_roles_per_branch is at most
+//     MaxRolesPerBranch, and max_unarchived_branches and max_root_branches
+//     do not exceed max_branches;
+//   - history_retention_max is whole seconds up to MaxHistoryRetention,
+//     sizes are not negative, max_schema_only_branch_bytes fits
+//     neon.max_cluster_size and does not exceed storage_quota_bytes.
+func (l ProjectLimits) Validate(pl computeplan.Limits) error {
+	var errs []error
+	bad := func(format string, args ...any) { errs = append(errs, invalidf("limits: "+format, args...)) }
+	for name, c := range map[string]computeplan.CU{"min_cu": l.MinCU, "max_cu": l.MaxCU} {
+		if c != 0 && (!computeplan.ValidSize(c) || c < pl.MinCU || c > pl.MaxFixedCU) {
+			bad("%s %v must be 0 or 0.25, 0.5 or a whole number of CU from %v to %v", name, float64(c), float64(pl.MinCU), float64(pl.MaxFixedCU))
+		}
 	}
-	if l.SuspendTimeoutMin < 0 || l.SuspendTimeoutMax < 0 ||
-		(l.SuspendTimeoutMax > 0 && l.SuspendTimeoutMin > l.SuspendTimeoutMax) {
-		return invalidf("limits: suspend timeout range %v–%v", l.SuspendTimeoutMin, l.SuspendTimeoutMax)
+	if l.MaxCU > 0 && l.MinCU > l.MaxCU {
+		bad("min_cu %v is above max_cu %v", float64(l.MinCU), float64(l.MaxCU))
+	} else if len(errs) == 0 && !l.anyComputeFits(pl) {
+		bad("no compute size fits min_cu %v, max_cu %v and allow_fixed_size_compute %t", float64(l.MinCU), float64(l.MaxCU), l.AllowFixedSizeCompute)
 	}
-	for name, n := range map[string]int{
-		"max_active_computes": l.MaxActiveComputes, "max_branches": l.MaxBranches,
-		"max_unarchived_branches": l.MaxUnarchivedBranches, "max_root_branches": l.MaxRootBranches,
-		"max_read_replicas_per_branch": l.MaxReadReplicasPerBranch, "max_roles_per_branch": l.MaxRolesPerBranch,
+	for name, d := range map[string]time.Duration{"suspend_timeout_min": l.SuspendTimeoutMin, "suspend_timeout_max": l.SuspendTimeoutMax} {
+		if d != 0 && (d%time.Second != 0 || d < computeplan.MinSuspendSeconds*time.Second || d > computeplan.MaxSuspendSeconds*time.Second) {
+			bad("%s %v must be 0 or whole seconds from %ds to %ds", name, d, computeplan.MinSuspendSeconds, computeplan.MaxSuspendSeconds)
+		}
+	}
+	if l.SuspendTimeoutMax > 0 && l.SuspendTimeoutMin > l.SuspendTimeoutMax {
+		bad("suspend timeout range %v–%v", l.SuspendTimeoutMin, l.SuspendTimeoutMax)
+	}
+	for _, c := range []struct {
+		name string
+		n    int
+	}{
+		{"max_active_computes", l.MaxActiveComputes},
+		{"max_branches", l.MaxBranches},
+		{"max_unarchived_branches", l.MaxUnarchivedBranches},
+		{"max_root_branches", l.MaxRootBranches},
+		{"max_read_replicas_per_branch", l.MaxReadReplicasPerBranch},
+		{"max_roles_per_branch", l.MaxRolesPerBranch},
 	} {
-		if n < 0 {
-			return invalidf("limits: %s is negative", name)
+		if c.n < 0 {
+			bad("%s is negative", c.name)
 		}
 	}
 	if l.MaxRolesPerBranch > MaxRolesPerBranch {
-		return invalidf("limits: max_roles_per_branch above %d", MaxRolesPerBranch)
+		bad("max_roles_per_branch above %d", MaxRolesPerBranch)
 	}
-	if l.HistoryRetentionMax < 0 || l.StorageQuotaBytes < 0 || l.MaxSchemaOnlyBranchBytes < 0 {
-		return invalidf("limits: negative retention or size")
+	if l.MaxBranches > 0 {
+		if l.MaxUnarchivedBranches > l.MaxBranches {
+			bad("max_unarchived_branches %d is above max_branches %d", l.MaxUnarchivedBranches, l.MaxBranches)
+		}
+		if l.MaxRootBranches > l.MaxBranches {
+			bad("max_root_branches %d is above max_branches %d", l.MaxRootBranches, l.MaxBranches)
+		}
 	}
-	return nil
+	if l.HistoryRetentionMax < 0 || l.HistoryRetentionMax%time.Second != 0 || l.HistoryRetentionMax > MaxHistoryRetention {
+		bad("history_retention_max %v must be whole seconds from 0 to %v", l.HistoryRetentionMax, MaxHistoryRetention)
+	}
+	if l.StorageQuotaBytes < 0 || l.MaxSchemaOnlyBranchBytes < 0 {
+		bad("negative storage size")
+	}
+	if l.MaxSchemaOnlyBranchBytes > maxClusterSizeMiB<<20 {
+		bad("max_schema_only_branch_bytes above %d MiB", maxClusterSizeMiB)
+	}
+	if l.StorageQuotaBytes > 0 && l.MaxSchemaOnlyBranchBytes > l.StorageQuotaBytes {
+		bad("max_schema_only_branch_bytes %d is above storage_quota_bytes %d", l.MaxSchemaOnlyBranchBytes, l.StorageQuotaBytes)
+	}
+	return errors.Join(errs...)
+}
+
+// anyComputeFits reports whether some compute size satisfies the CU caps:
+// an autoscaling size (at most pl.MaxAutoscalingCU), or, with
+// AllowFixedSizeCompute, a fixed size from pl.MinFixedCU to pl.MaxFixedCU.
+// The caps themselves are valid sizes.
+func (l ProjectLimits) anyComputeFits(pl computeplan.Limits) bool {
+	lo := max(l.MinCU, pl.MinCU)
+	hi := pl.MaxFixedCU
+	if l.MaxCU > 0 {
+		hi = l.MaxCU
+	}
+	if lo <= hi && lo <= pl.MaxAutoscalingCU {
+		return true
+	}
+	if !l.AllowFixedSizeCompute {
+		return false
+	}
+	lo = max(lo, pl.MinFixedCU, pl.MaxAutoscalingCU+1)
+	return computeplan.CU(math.Ceil(float64(lo))) <= min(hi, pl.MaxFixedCU)
+}
+
+// FitBounds moves b into the CU caps: the server's default compute size
+// for a project that sets none. A result above pl.MaxAutoscalingCU becomes
+// the smallest fixed size the caps allow.
+func (l ProjectLimits) FitBounds(b computeplan.Bounds, pl computeplan.Limits) computeplan.Bounds {
+	if l.MinCU > 0 && b.Min < l.MinCU {
+		b.Min = l.MinCU
+	}
+	if l.MaxCU > 0 && b.Max > l.MaxCU {
+		b.Max = l.MaxCU
+	}
+	if b.Max < b.Min {
+		b.Max = b.Min
+	}
+	if b.Min > pl.MaxAutoscalingCU {
+		fixed := computeplan.CU(math.Ceil(float64(max(b.Min, pl.MinFixedCU))))
+		b = computeplan.Bounds{Min: fixed, Max: fixed}
+	}
+	return b
 }
 
 // CheckCompute checks a compute's size bounds and suspend timeout against
@@ -187,8 +286,8 @@ func (l ProjectLimits) CheckCompute(b computeplan.Bounds, suspendSeconds int64, 
 
 // CheckHistoryRetention checks a history window against the limits.
 func (l ProjectLimits) CheckHistoryRetention(d time.Duration) error {
-	if d < 0 {
-		return invalidf("history retention is negative")
+	if d < 0 || d%time.Second != 0 || d > MaxHistoryRetention {
+		return invalidf("history retention %v must be whole seconds from 0 to %v", d, MaxHistoryRetention)
 	}
 	if l.HistoryRetentionMax > 0 && d > l.HistoryRetentionMax {
 		return limitf("history retention %v is above the project maximum %v", d, l.HistoryRetentionMax)

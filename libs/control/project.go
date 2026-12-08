@@ -89,7 +89,12 @@ func (s *Service) CreateProject(ctx context.Context, idem Idempotency, in Create
 		return CreateProjectResult{}, err
 	}
 	if in.Defaults.Bounds == (computeplan.Bounds{}) {
-		in.Defaults.Bounds = defaultBounds(in.Limits)
+		// DefaultBounds moved into the CU limits; a fixed size must
+		// disable suspension.
+		in.Defaults.Bounds = in.Limits.FitBounds(DefaultBounds, s.cfg.ComputeLimits)
+		if in.Defaults.Bounds.IsFixedSize(s.cfg.ComputeLimits) && in.Defaults.SuspendTimeoutSeconds == computeplan.SuspendDefault {
+			in.Defaults.SuspendTimeoutSeconds = computeplan.SuspendDisabled
+		}
 	}
 	if err := validateName("project", in.Name, MaxProjectNameLen); err != nil {
 		return CreateProjectResult{}, err
@@ -100,7 +105,7 @@ func (s *Service) CreateProject(ctx context.Context, idem Idempotency, in Create
 	if err := core.ValidatePgVersion(in.PgVersion, s.cfg.AllowBaselinePgVersion); err != nil {
 		return CreateProjectResult{}, err
 	}
-	if err := in.Limits.Validate(); err != nil {
+	if err := in.Limits.Validate(s.cfg.ComputeLimits); err != nil {
 		return CreateProjectResult{}, err
 	}
 	if err := in.Limits.CheckHistoryRetention(in.HistoryRetention); err != nil {
@@ -198,21 +203,6 @@ func normalizeWindow(w *core.MaintenanceWindow) (*core.MaintenanceWindow, error)
 	return &n, nil
 }
 
-// defaultBounds clamps DefaultBounds to the project's CU limits.
-func defaultBounds(l core.ProjectLimits) computeplan.Bounds {
-	b := DefaultBounds
-	if l.MinCU > 0 && b.Min < l.MinCU {
-		b.Min = l.MinCU
-	}
-	if l.MaxCU > 0 && b.Max > l.MaxCU {
-		b.Max = l.MaxCU
-	}
-	if b.Max < b.Min {
-		b.Max = b.Min
-	}
-	return b
-}
-
 // GetProject returns a project, including a soft-deleted one.
 func (s *Service) GetProject(ctx context.Context, id string) (core.Project, error) {
 	return read(s, ctx, func(tx core.Tx) (core.Project, error) {
@@ -280,7 +270,7 @@ func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in Update
 		}
 	}
 	if in.Limits != nil {
-		if err := in.Limits.Validate(); err != nil {
+		if err := in.Limits.Validate(s.cfg.ComputeLimits); err != nil {
 			return ProjectResult{}, err
 		}
 	}

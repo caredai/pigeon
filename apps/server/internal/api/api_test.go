@@ -171,6 +171,28 @@ func TestValidation(t *testing.T) {
 	_, err = c.projects.CreateProject(ctx, bad)
 	wantCode(t, "pg 16", err, connect.CodeInvalidArgument)
 
+	for name, mod := range map[string]func(*projectv1.ProjectLimits){
+		"limits min_cu > max_cu":    func(l *projectv1.ProjectLimits) { l.SetMinCu(8); l.SetMaxCu(4) },
+		"limits odd CU":             func(l *projectv1.ProjectLimits) { l.SetMaxCu(1.5) },
+		"limits suspend below 60 s": func(l *projectv1.ProjectLimits) { l.SetSuspendTimeoutMinSeconds(30) },
+		"limits suspend min > max": func(l *projectv1.ProjectLimits) {
+			l.SetSuspendTimeoutMinSeconds(600)
+			l.SetSuspendTimeoutMaxSeconds(300)
+		},
+		"limits unarchived > branches":   func(l *projectv1.ProjectLimits) { l.SetMaxBranches(2); l.SetMaxUnarchivedBranches(3) },
+		"limits history above 30 days":   func(l *projectv1.ProjectLimits) { l.SetHistoryRetentionMaxSeconds(2592001) },
+		"limits schema-only above quota": func(l *projectv1.ProjectLimits) { l.SetStorageQuotaBytes(1); l.SetMaxSchemaOnlyBranchBytes(2) },
+		"limits roles above 500":         func(l *projectv1.ProjectLimits) { l.SetMaxRolesPerBranch(501) },
+		"limits no size fits":            func(l *projectv1.ProjectLimits) { l.SetMinCu(20); l.SetMaxCu(0) },
+	} {
+		req := createProjectRequest("demo")
+		lim := testLimits()
+		mod(lim)
+		req.SetLimits(lim)
+		_, err = c.projects.CreateProject(ctx, req)
+		wantCode(t, name, err, connect.CodeInvalidArgument)
+	}
+
 	get := &projectv1.GetProjectRequest{}
 	get.SetProjectId("not-a-uuid")
 	_, err = c.projects.GetProject(ctx, get)

@@ -127,6 +127,10 @@ func TestCreateProjectValidation(t *testing.T) {
 		{"baseline pg 17", control.CreateProjectInput{Name: "p", PgVersion: 17}, core.ErrInvalidArgument},
 		{"bad limits", control.CreateProjectInput{Name: "p", Limits: core.ProjectLimits{MinCU: 4, MaxCU: 2}}, core.ErrInvalidArgument},
 		{"history above max", control.CreateProjectInput{Name: "p", HistoryRetention: 8 * 24 * time.Hour, Limits: testLimits}, core.ErrLimitExceeded},
+		{"history above 30 days", control.CreateProjectInput{Name: "p", HistoryRetention: 31 * 24 * time.Hour}, core.ErrInvalidArgument},
+		{"no compute size fits", control.CreateProjectInput{Name: "p", Limits: core.ProjectLimits{MinCU: 20}}, core.ErrInvalidArgument},
+		{"unarchived above branches", control.CreateProjectInput{Name: "p", Limits: core.ProjectLimits{MaxBranches: 2, MaxUnarchivedBranches: 3}}, core.ErrInvalidArgument},
+		{"schema-only above quota", control.CreateProjectInput{Name: "p", Limits: core.ProjectLimits{StorageQuotaBytes: 1 << 30, MaxSchemaOnlyBranchBytes: 2 << 30}}, core.ErrInvalidArgument},
 		{
 			"defaults above max_cu",
 			control.CreateProjectInput{Name: "p", Limits: testLimits, Defaults: core.ProjectDefaults{Bounds: computeplan.Bounds{Min: 4, Max: 10}}},
@@ -183,6 +187,22 @@ func TestJobFailureRollsBack(t *testing.T) {
 	}
 	if n := len(e.store.Operations(res.Project.ID)); n != 2 {
 		t.Fatalf("operations left behind: %d", n)
+	}
+}
+
+// A project whose limits allow only fixed sizes gets the smallest one as
+// its default, with suspension disabled.
+func TestCreateProjectFixedSizeDefaults(t *testing.T) {
+	e := newEnv(t)
+	res, err := e.svc.CreateProject(context.Background(), noIdem, control.CreateProjectInput{
+		Name: "big", Limits: core.ProjectLimits{MinCU: 20, AllowFixedSizeCompute: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := res.Project.Defaults
+	if d.Bounds != (computeplan.Bounds{Min: 20, Max: 20}) || d.SuspendTimeoutSeconds != computeplan.SuspendDisabled {
+		t.Errorf("defaults %+v", d)
 	}
 }
 

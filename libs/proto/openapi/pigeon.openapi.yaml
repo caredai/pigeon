@@ -1265,6 +1265,8 @@ components:
           title: history_retention_seconds
           format: int64
           description: |
+            At most 30 days (2592000) and history_retention_max_seconds.
+            int64.lte = 2592000
             int64.gte = 0
         limits:
           title: limits
@@ -1557,7 +1559,10 @@ components:
           title: min_cu
           minimum: 0
           format: double
-          description: Compute size bounds in CU.
+          description: |-
+            Compute size bounds in CU: 0 (no cap), 0.25, 0.5 or a whole number of
+             CU within the server's compute limits (up to 56 by default);
+             min_cu ≤ max_cu.
         maxCu:
           type: number
           title: max_cu
@@ -1571,6 +1576,7 @@ components:
           title: suspend_timeout_min_seconds
           format: int64
           description: |
+            0 (no cap) or 60–604800, and min ≤ max.
             int64.gte = 0
         suspendTimeoutMaxSeconds:
           type: string
@@ -1591,6 +1597,8 @@ components:
           title: history_retention_max_seconds
           format: int64
           description: |
+            At most 30 days (2592000).
+            int64.lte = 2592000
             int64.gte = 0
         storageQuotaBytes:
           type: string
@@ -1603,6 +1611,7 @@ components:
           title: max_schema_only_branch_bytes
           format: int64
           description: |
+            At most storage_quota_bytes when that is set.
             int64.gte = 0
         maxBranches:
           type: integer
@@ -1614,11 +1623,13 @@ components:
           title: max_unarchived_branches
           minimum: 0
           format: int32
+          description: At most max_branches when that is set.
         maxRootBranches:
           type: integer
           title: max_root_branches
           minimum: 0
           format: int32
+          description: At most max_branches when that is set.
         maxReadReplicasPerBranch:
           type: integer
           title: max_read_replicas_per_branch
@@ -1627,6 +1638,7 @@ components:
         maxRolesPerBranch:
           type: integer
           title: max_roles_per_branch
+          maximum: 500
           minimum: 0
           format: int32
         suspended:
@@ -1635,10 +1647,19 @@ components:
           description: When true, Pigeon refuses connections and suspends every compute.
       title: ProjectLimits
       additionalProperties: false
-      description: |-
+      description: |
         Hard caps the upstream platform translates from its plans (architecture
          §5.2). Pigeon enforces them on every write. Zero means "no extra cap" for
-         counts and sizes unless noted.
+         counts and sizes unless noted. Rules that depend on the server's compute
+         limits (which sizes exist, whether any size fits min_cu, max_cu and
+         allow_fixed_size_compute) are checked by the server and fail with
+         INVALID_ARGUMENT.
+        project_limits.branch_counts // max_unarchived_branches and max_root_branches must not exceed max_branches
+        project_limits.cu_range // min_cu must not exceed max_cu
+        project_limits.cu_size // min_cu and max_cu must be 0, 0.25, 0.5 or a whole number of CU
+        project_limits.schema_only_quota // max_schema_only_branch_bytes must not exceed storage_quota_bytes
+        project_limits.suspend_bounds // suspend timeout bounds must be 0 or 60-604800 seconds
+        project_limits.suspend_range // suspend_timeout_min_seconds must not exceed suspend_timeout_max_seconds
     pigeon.project.v1.RecoverProjectRequest:
       type: object
       properties:
@@ -1682,6 +1703,8 @@ components:
           title: history_retention_seconds
           format: int64
           description: |
+            At most 30 days (2592000) and history_retention_max_seconds.
+            int64.lte = 2592000
             int64.gte = 0
         defaults:
           title: defaults
@@ -1884,6 +1907,8 @@ paths:
                   title: history_retention_seconds
                   format: int64
                   description: |
+                    At most 30 days (2592000) and history_retention_max_seconds.
+                    int64.lte = 2592000
                     int64.gte = 0
                 defaults:
                   title: defaults

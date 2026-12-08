@@ -618,7 +618,10 @@ func (b0 MaintenanceWindow_builder) Build() *MaintenanceWindow {
 
 // Hard caps the upstream platform translates from its plans (architecture
 // §5.2). Pigeon enforces them on every write. Zero means "no extra cap" for
-// counts and sizes unless noted.
+// counts and sizes unless noted. Rules that depend on the server's compute
+// limits (which sizes exist, whether any size fits min_cu, max_cu and
+// allow_fixed_size_compute) are checked by the server and fail with
+// INVALID_ARGUMENT.
 type ProjectLimits struct {
 	state                                 protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_MinCu                      float64                `protobuf:"fixed64,1,opt,name=min_cu,json=minCu"`
@@ -1055,22 +1058,29 @@ func (x *ProjectLimits) ClearSuspended() {
 type ProjectLimits_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// Compute size bounds in CU.
-	MinCu                      *float64
-	MaxCu                      *float64
-	AllowFixedSizeCompute      *bool
-	SuspendTimeoutMinSeconds   *int64
-	SuspendTimeoutMaxSeconds   *int64
-	AllowDisableSuspend        *bool
-	MaxActiveComputes          *int32
+	// Compute size bounds in CU: 0 (no cap), 0.25, 0.5 or a whole number of
+	// CU within the server's compute limits (up to 56 by default);
+	// min_cu ≤ max_cu.
+	MinCu                 *float64
+	MaxCu                 *float64
+	AllowFixedSizeCompute *bool
+	// 0 (no cap) or 60–604800, and min ≤ max.
+	SuspendTimeoutMinSeconds *int64
+	SuspendTimeoutMaxSeconds *int64
+	AllowDisableSuspend      *bool
+	MaxActiveComputes        *int32
+	// At most 30 days (2592000).
 	HistoryRetentionMaxSeconds *int64
 	StorageQuotaBytes          *int64
-	MaxSchemaOnlyBranchBytes   *int64
-	MaxBranches                *int32
-	MaxUnarchivedBranches      *int32
-	MaxRootBranches            *int32
-	MaxReadReplicasPerBranch   *int32
-	MaxRolesPerBranch          *int32
+	// At most storage_quota_bytes when that is set.
+	MaxSchemaOnlyBranchBytes *int64
+	MaxBranches              *int32
+	// At most max_branches when that is set.
+	MaxUnarchivedBranches *int32
+	// At most max_branches when that is set.
+	MaxRootBranches          *int32
+	MaxReadReplicasPerBranch *int32
+	MaxRolesPerBranch        *int32
 	// When true, Pigeon refuses connections and suspends every compute.
 	Suspended *bool
 }
@@ -1553,7 +1563,8 @@ type CreateProjectRequest_builder struct {
 
 	Name *string
 	// Default 19.
-	PgVersion               *int32
+	PgVersion *int32
+	// At most 30 days (2592000) and history_retention_max_seconds.
 	HistoryRetentionSeconds *int64
 	Limits                  *ProjectLimits
 	// Unset compute bounds default to 0.25–2 CU clamped to the limits.
@@ -2571,7 +2582,8 @@ type UpdateProjectRequest_builder struct {
 
 	ProjectId *string
 	// Unset fields stay unchanged.
-	Name                    *string
+	Name *string
+	// At most 30 days (2592000) and history_retention_max_seconds.
 	HistoryRetentionSeconds *int64
 	// Apply to computes created afterwards only.
 	Defaults *ProjectDefaults
@@ -3056,7 +3068,7 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\bweekdays\x18\x01 \x03(\x05B\x14\xbaH\x11\x92\x01\x0e\b\x01\x10\a\x18\x01\"\x06\x1a\x04\x18\a(\x01R\bweekdays\x12H\n" +
 	"\n" +
 	"start_time\x18\x02 \x01(\tB)\xbaH&\xc8\x01\x01r!2\x1f^([01][0-9]|2[0-3]):[0-5][0-9]$R\tstartTime\x12D\n" +
-	"\bend_time\x18\x03 \x01(\tB)\xbaH&\xc8\x01\x01r!2\x1f^([01][0-9]|2[0-3]):[0-5][0-9]$R\aendTime\"\xa4\a\n" +
+	"\bend_time\x18\x03 \x01(\tB)\xbaH&\xc8\x01\x01r!2\x1f^([01][0-9]|2[0-3]):[0-5][0-9]$R\aendTime\"\xba\x10\n" +
 	"\rProjectLimits\x12%\n" +
 	"\x06min_cu\x18\x01 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05minCu\x12%\n" +
 	"\x06max_cu\x18\x02 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05maxCu\x127\n" +
@@ -3064,26 +3076,33 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\x1bsuspend_timeout_min_seconds\x18\x04 \x01(\x03B\a\xbaH\x04\"\x02(\x00R\x18suspendTimeoutMinSeconds\x12F\n" +
 	"\x1bsuspend_timeout_max_seconds\x18\x05 \x01(\x03B\a\xbaH\x04\"\x02(\x00R\x18suspendTimeoutMaxSeconds\x122\n" +
 	"\x15allow_disable_suspend\x18\x06 \x01(\bR\x13allowDisableSuspend\x127\n" +
-	"\x13max_active_computes\x18\a \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\x11maxActiveComputes\x12J\n" +
-	"\x1dhistory_retention_max_seconds\x18\b \x01(\x03B\a\xbaH\x04\"\x02(\x00R\x1ahistoryRetentionMaxSeconds\x127\n" +
+	"\x13max_active_computes\x18\a \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\x11maxActiveComputes\x12O\n" +
+	"\x1dhistory_retention_max_seconds\x18\b \x01(\x03B\f\xbaH\t\"\a\x18\x80\x9a\x9e\x01(\x00R\x1ahistoryRetentionMaxSeconds\x127\n" +
 	"\x13storage_quota_bytes\x18\t \x01(\x03B\a\xbaH\x04\"\x02(\x00R\x11storageQuotaBytes\x12G\n" +
 	"\x1cmax_schema_only_branch_bytes\x18\n" +
 	" \x01(\x03B\a\xbaH\x04\"\x02(\x00R\x18maxSchemaOnlyBranchBytes\x12*\n" +
 	"\fmax_branches\x18\v \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\vmaxBranches\x12?\n" +
 	"\x17max_unarchived_branches\x18\f \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\x15maxUnarchivedBranches\x123\n" +
 	"\x11max_root_branches\x18\r \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\x0fmaxRootBranches\x12G\n" +
-	"\x1cmax_read_replicas_per_branch\x18\x0e \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\x18maxReadReplicasPerBranch\x128\n" +
-	"\x14max_roles_per_branch\x18\x0f \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\x11maxRolesPerBranch\x12\x1c\n" +
-	"\tsuspended\x18\x10 \x01(\bR\tsuspended\"\xa9\x01\n" +
+	"\x1cmax_read_replicas_per_branch\x18\x0e \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\x18maxReadReplicasPerBranch\x12;\n" +
+	"\x14max_roles_per_branch\x18\x0f \x01(\x05B\n" +
+	"\xbaH\a\x1a\x05\x18\xf4\x03(\x00R\x11maxRolesPerBranch\x12\x1c\n" +
+	"\tsuspended\x18\x10 \x01(\bR\tsuspended:\x8b\t\xbaH\x87\t\x1aj\n" +
+	"\x17project_limits.cu_range\x12\x1dmin_cu must not exceed max_cu\x1a0this.max_cu == 0.0 || this.min_cu <= this.max_cu\x1a\xc3\x01\n" +
+	"\x16project_limits.cu_size\x12>min_cu and max_cu must be 0, 0.25, 0.5 or a whole number of CU\x1ai[this.min_cu, this.max_cu].all(c, c == 0.0 || c == 0.25 || c == 0.5 || (c >= 1.0 && double(int(c)) == c))\x1a\xc7\x01\n" +
+	"\x1dproject_limits.suspend_bounds\x125suspend timeout bounds must be 0 or 60-604800 seconds\x1ao[this.suspend_timeout_min_seconds, this.suspend_timeout_max_seconds].all(s, s == 0 || (s >= 60 && s <= 604800))\x1a\xd6\x01\n" +
+	"\x1cproject_limits.suspend_range\x12Gsuspend_timeout_min_seconds must not exceed suspend_timeout_max_seconds\x1amthis.suspend_timeout_max_seconds == 0 || this.suspend_timeout_min_seconds <= this.suspend_timeout_max_seconds\x1a\xe8\x01\n" +
+	"\x1cproject_limits.branch_counts\x12Jmax_unarchived_branches and max_root_branches must not exceed max_branches\x1a|this.max_branches == 0 || (this.max_unarchived_branches <= this.max_branches && this.max_root_branches <= this.max_branches)\x1a\xc4\x01\n" +
+	" project_limits.schema_only_quota\x12@max_schema_only_branch_bytes must not exceed storage_quota_bytes\x1a^this.storage_quota_bytes == 0 || this.max_schema_only_branch_bytes <= this.storage_quota_bytes\"\xa9\x01\n" +
 	"\x0fProjectDefaults\x12%\n" +
 	"\x06min_cu\x18\x01 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05minCu\x12%\n" +
 	"\x06max_cu\x18\x02 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05maxCu\x12H\n" +
-	"\x17suspend_timeout_seconds\x18\x03 \x01(\x03B\x10\xbaH\r\"\v(\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01R\x15suspendTimeoutSeconds\"\xff\x03\n" +
+	"\x17suspend_timeout_seconds\x18\x03 \x01(\x03B\x10\xbaH\r\"\v(\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01R\x15suspendTimeoutSeconds\"\x84\x04\n" +
 	"\x14CreateProjectRequest\x12 \n" +
 	"\x04name\x18\x01 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x10\x01\x18@R\x04name\x12(\n" +
 	"\n" +
-	"pg_version\x18\x02 \x01(\x05B\t\xbaH\x06\x1a\x040\x110\x13R\tpgVersion\x12C\n" +
-	"\x19history_retention_seconds\x18\x03 \x01(\x03B\a\xbaH\x04\"\x02(\x00R\x17historyRetentionSeconds\x12@\n" +
+	"pg_version\x18\x02 \x01(\x05B\t\xbaH\x06\x1a\x040\x110\x13R\tpgVersion\x12H\n" +
+	"\x19history_retention_seconds\x18\x03 \x01(\x03B\f\xbaH\t\"\a\x18\x80\x9a\x9e\x01(\x00R\x17historyRetentionSeconds\x12@\n" +
 	"\x06limits\x18\x04 \x01(\v2 .pigeon.project.v1.ProjectLimitsB\x06\xbaH\x03\xc8\x01\x01R\x06limits\x12>\n" +
 	"\bdefaults\x18\x05 \x01(\v2\".pigeon.project.v1.ProjectDefaultsR\bdefaults\x12+\n" +
 	"\vbranch_name\x18\x06 \x01(\tB\n" +
@@ -3119,12 +3138,12 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\fshow_deleted\x18\x03 \x01(\bR\vshowDeleted\"v\n" +
 	"\x14ListProjectsResponse\x126\n" +
 	"\bprojects\x18\x01 \x03(\v2\x1a.pigeon.project.v1.ProjectR\bprojects\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xef\x03\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xf4\x03\n" +
 	"\x14UpdateProjectRequest\x12*\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x12\x1d\n" +
-	"\x04name\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18@R\x04name\x12C\n" +
-	"\x19history_retention_seconds\x18\x03 \x01(\x03B\a\xbaH\x04\"\x02(\x00R\x17historyRetentionSeconds\x12>\n" +
+	"\x04name\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18@R\x04name\x12H\n" +
+	"\x19history_retention_seconds\x18\x03 \x01(\x03B\f\xbaH\t\"\a\x18\x80\x9a\x9e\x01(\x00R\x17historyRetentionSeconds\x12>\n" +
 	"\bdefaults\x18\x04 \x01(\v2\".pigeon.project.v1.ProjectDefaultsR\bdefaults\x128\n" +
 	"\x06limits\x18\x05 \x01(\v2 .pigeon.project.v1.ProjectLimitsR\x06limits\x12<\n" +
 	"\x1aenable_logical_replication\x18\x06 \x01(\bR\x18enableLogicalReplication\x12:\n" +

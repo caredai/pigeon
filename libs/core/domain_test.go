@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -79,22 +80,84 @@ func TestCheckCompute(t *testing.T) {
 }
 
 func TestLimitsValidate(t *testing.T) {
-	if err := (ProjectLimits{MinCU: 0.25, MaxCU: 16, MaxRolesPerBranch: 500}).Validate(); err != nil {
-		t.Fatal(err)
+	pl := computeplan.DefaultLimits
+	for _, l := range []ProjectLimits{
+		{},
+		{MinCU: 0.25, MaxCU: 16, MaxRolesPerBranch: 500},
+		{MinCU: 2, MaxCU: 2},
+		{MinCU: 18, AllowFixedSizeCompute: true},
+		{MinCU: 8, MaxCU: 32, AllowFixedSizeCompute: true},
+		{SuspendTimeoutMin: time.Minute, SuspendTimeoutMax: 7 * 24 * time.Hour},
+		{MaxBranches: 10, MaxUnarchivedBranches: 10, MaxRootBranches: 3},
+		{MaxUnarchivedBranches: 50, MaxRootBranches: 5},
+		{HistoryRetentionMax: MaxHistoryRetention},
+		{StorageQuotaBytes: 10 << 30, MaxSchemaOnlyBranchBytes: 10 << 30},
+		{MaxSchemaOnlyBranchBytes: 1 << 30},
+	} {
+		if err := l.Validate(pl); err != nil {
+			t.Errorf("%+v: %v", l, err)
+		}
 	}
 	for _, l := range []ProjectLimits{
 		{MinCU: 4, MaxCU: 2},
+		{MinCU: -1},
+		{MinCU: 0.1},
+		{MaxCU: 1.5},
+		{MaxCU: 64},
+		{MinCU: 17},
+		{MinCU: 17, MaxCU: 17, AllowFixedSizeCompute: true},
+		{MinCU: 20},
 		{SuspendTimeoutMin: time.Hour, SuspendTimeoutMax: time.Minute},
+		{SuspendTimeoutMin: time.Second},
+		{SuspendTimeoutMax: 8 * 24 * time.Hour},
+		{SuspendTimeoutMax: 90*time.Second + time.Millisecond},
 		{MaxBranches: -1},
+		{MaxActiveComputes: -1},
 		{MaxRolesPerBranch: 501},
+		{MaxBranches: 5, MaxUnarchivedBranches: 6},
+		{MaxBranches: 5, MaxRootBranches: 6},
 		{StorageQuotaBytes: -1},
+		{MaxSchemaOnlyBranchBytes: -1},
+		{StorageQuotaBytes: 1 << 30, MaxSchemaOnlyBranchBytes: 2 << 30},
+		{MaxSchemaOnlyBranchBytes: (math.MaxInt32 + 1) << 20},
+		{HistoryRetentionMax: -time.Second},
+		{HistoryRetentionMax: MaxHistoryRetention + time.Second},
+		{HistoryRetentionMax: time.Hour + time.Millisecond},
 	} {
-		if err := l.Validate(); !errors.Is(err, ErrInvalidArgument) {
+		if err := l.Validate(pl); !errors.Is(err, ErrInvalidArgument) {
 			t.Errorf("%+v: %v", l, err)
 		}
 	}
 	if err := (ProjectLimits{HistoryRetentionMax: 24 * time.Hour}).CheckHistoryRetention(48 * time.Hour); !errors.Is(err, ErrLimitExceeded) {
 		t.Error(err)
+	}
+	for _, d := range []time.Duration{-time.Second, MaxHistoryRetention + time.Second, time.Millisecond} {
+		if err := (ProjectLimits{}).CheckHistoryRetention(d); !errors.Is(err, ErrInvalidArgument) {
+			t.Errorf("history %v: %v", d, err)
+		}
+	}
+}
+
+func TestFitBounds(t *testing.T) {
+	pl := computeplan.DefaultLimits
+	def := computeplan.Bounds{Min: 0.25, Max: 2}
+	for _, c := range []struct {
+		l    ProjectLimits
+		want computeplan.Bounds
+	}{
+		{ProjectLimits{}, def},
+		{ProjectLimits{MinCU: 1, MaxCU: 8}, computeplan.Bounds{Min: 1, Max: 2}},
+		{ProjectLimits{MaxCU: 0.5}, computeplan.Bounds{Min: 0.25, Max: 0.5}},
+		{ProjectLimits{MinCU: 10}, computeplan.Bounds{Min: 10, Max: 10}},
+		{ProjectLimits{MinCU: 8, MaxCU: 32, AllowFixedSizeCompute: true}, computeplan.Bounds{Min: 8, Max: 8}},
+		{ProjectLimits{MinCU: 24, AllowFixedSizeCompute: true}, computeplan.Bounds{Min: 24, Max: 24}},
+	} {
+		if got := c.l.FitBounds(def, pl); got != c.want {
+			t.Errorf("%+v: %+v, want %+v", c.l, got, c.want)
+		}
+		if err := c.l.Validate(pl); err != nil {
+			t.Errorf("%+v: %v", c.l, err)
+		}
 	}
 }
 

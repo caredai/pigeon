@@ -67,8 +67,10 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalidBounds, fmt.Sprintf(format, args...))
 }
 
-// validSize reports whether c is a size Neon offers: 0.25, 0.5, or a whole
+// ValidSize reports whether c is a size Neon offers: 0.25, 0.5, or a whole
 // number of CU.
+func ValidSize(c CU) bool { return validSize(c) }
+
 func validSize(c CU) bool {
 	if c == 0.25 || c == 0.5 {
 		return true

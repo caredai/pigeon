@@ -76,29 +76,76 @@ message MaintenanceWindow {
 
 // Hard caps the upstream platform translates from its plans (architecture
 // §5.2). Pigeon enforces them on every write. Zero means "no extra cap" for
-// counts and sizes unless noted.
+// counts and sizes unless noted. Rules that depend on the server's compute
+// limits (which sizes exist, whether any size fits min_cu, max_cu and
+// allow_fixed_size_compute) are checked by the server and fail with
+// INVALID_ARGUMENT.
 message ProjectLimits {
-  // Compute size bounds in CU.
+  // Compute size bounds in CU: 0 (no cap), 0.25, 0.5 or a whole number of
+  // CU within the server's compute limits (up to 56 by default);
+  // min_cu ≤ max_cu.
   double min_cu = 1 [(buf.validate.field).double.gte = 0];
   double max_cu = 2 [(buf.validate.field).double.gte = 0];
   bool allow_fixed_size_compute = 3;
+  // 0 (no cap) or 60–604800, and min ≤ max.
   int64 suspend_timeout_min_seconds = 4 [(buf.validate.field).int64.gte = 0];
   int64 suspend_timeout_max_seconds = 5 [(buf.validate.field).int64.gte = 0];
   bool allow_disable_suspend = 6;
   int32 max_active_computes = 7 [(buf.validate.field).int32.gte = 0];
 
-  int64 history_retention_max_seconds = 8 [(buf.validate.field).int64.gte = 0];
+  // At most 30 days (2592000).
+  int64 history_retention_max_seconds = 8 [(buf.validate.field).int64 = {
+    gte: 0
+    lte: 2592000
+  }];
   int64 storage_quota_bytes = 9 [(buf.validate.field).int64.gte = 0];
+  // At most storage_quota_bytes when that is set.
   int64 max_schema_only_branch_bytes = 10 [(buf.validate.field).int64.gte = 0];
 
   int32 max_branches = 11 [(buf.validate.field).int32.gte = 0];
+  // At most max_branches when that is set.
   int32 max_unarchived_branches = 12 [(buf.validate.field).int32.gte = 0];
+  // At most max_branches when that is set.
   int32 max_root_branches = 13 [(buf.validate.field).int32.gte = 0];
   int32 max_read_replicas_per_branch = 14 [(buf.validate.field).int32.gte = 0];
-  int32 max_roles_per_branch = 15 [(buf.validate.field).int32.gte = 0];
+  int32 max_roles_per_branch = 15 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 500
+  }];
 
   // When true, Pigeon refuses connections and suspends every compute.
   bool suspended = 16;
+
+  option (buf.validate.message).cel = {
+    id: "project_limits.cu_range"
+    message: "min_cu must not exceed max_cu"
+    expression: "this.max_cu == 0.0 || this.min_cu <= this.max_cu"
+  };
+  option (buf.validate.message).cel = {
+    id: "project_limits.cu_size"
+    message: "min_cu and max_cu must be 0, 0.25, 0.5 or a whole number of CU"
+    expression: "[this.min_cu, this.max_cu].all(c, c == 0.0 || c == 0.25 || c == 0.5 || (c >= 1.0 && double(int(c)) == c))"
+  };
+  option (buf.validate.message).cel = {
+    id: "project_limits.suspend_bounds"
+    message: "suspend timeout bounds must be 0 or 60-604800 seconds"
+    expression: "[this.suspend_timeout_min_seconds, this.suspend_timeout_max_seconds].all(s, s == 0 || (s >= 60 && s <= 604800))"
+  };
+  option (buf.validate.message).cel = {
+    id: "project_limits.suspend_range"
+    message: "suspend_timeout_min_seconds must not exceed suspend_timeout_max_seconds"
+    expression: "this.suspend_timeout_max_seconds == 0 || this.suspend_timeout_min_seconds <= this.suspend_timeout_max_seconds"
+  };
+  option (buf.validate.message).cel = {
+    id: "project_limits.branch_counts"
+    message: "max_unarchived_branches and max_root_branches must not exceed max_branches"
+    expression: "this.max_branches == 0 || (this.max_unarchived_branches <= this.max_branches && this.max_root_branches <= this.max_branches)"
+  };
+  option (buf.validate.message).cel = {
+    id: "project_limits.schema_only_quota"
+    message: "max_schema_only_branch_bytes must not exceed storage_quota_bytes"
+    expression: "this.storage_quota_bytes == 0 || this.max_schema_only_branch_bytes <= this.storage_quota_bytes"
+  };
 }
 
 // Settings for newly created computes. Changing them never rewrites existing
@@ -170,7 +217,11 @@ message CreateProjectRequest {
       19
     ]
   }];
-  int64 history_retention_seconds = 3 [(buf.validate.field).int64.gte = 0];
+  // At most 30 days (2592000) and history_retention_max_seconds.
+  int64 history_retention_seconds = 3 [(buf.validate.field).int64 = {
+    gte: 0
+    lte: 2592000
+  }];
   ProjectLimits limits = 4 [(buf.validate.field).required = true];
   // Unset compute bounds default to 0.25–2 CU clamped to the limits.
   ProjectDefaults defaults = 5;
@@ -248,7 +299,11 @@ message UpdateProjectRequest {
     min_len: 1
     max_len: 64
   }];
-  int64 history_retention_seconds = 3 [(buf.validate.field).int64.gte = 0];
+  // At most 30 days (2592000) and history_retention_max_seconds.
+  int64 history_retention_seconds = 3 [(buf.validate.field).int64 = {
+    gte: 0
+    lte: 2592000
+  }];
   // Apply to computes created afterwards only.
   ProjectDefaults defaults = 4;
   ProjectLimits limits = 5;

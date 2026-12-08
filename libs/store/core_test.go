@@ -1621,3 +1621,107 @@ func TestCoreStoreMaintenance(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCoreStoreSchemaCopies(t *testing.T) {
+	s := newCoreStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	p := core.Project{
+		ID: uuid.Must(uuid.NewV7()).String(), Name: "so", RegionID: "local", TenantID: pgident.NewTenantID(),
+		PgVersion: 19, CreatedAt: now, UpdatedAt: now,
+	}
+	mainTL := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, CreatedAt: now}
+	schemaTL := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, CreatedAt: now}
+	main := core.Branch{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "main", Kind: core.BranchStandard,
+		CurrentTimelineID: mainTL.ID, Default: true, CreatedAt: now, UpdatedAt: now,
+	}
+	so := core.Branch{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "schema", Kind: core.BranchSchemaOnly,
+		CurrentTimelineID: schemaTL.ID, CreatedAt: now, UpdatedAt: now,
+	}
+	op := core.Operation{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, BranchID: so.ID, Action: core.ActionCreateSchemaBranch,
+		Status: core.OperationScheduling, CreatedAt: now, UpdatedAt: now,
+	}
+	cp := core.SchemaCopy{BranchID: so.ID, OperationID: op.ID, ProjectID: p.ID, SourceBranchID: main.ID, CreatedAt: now}
+	in := func(fn func(tx core.Tx) error) error { return s.InTx(ctx, fn) }
+	err := in(func(tx core.Tx) error {
+		for _, f := range []func() error{
+			func() error { return tx.CreateProject(ctx, &p) },
+			func() error { return tx.CreateTimeline(ctx, &mainTL) },
+			func() error { return tx.CreateTimeline(ctx, &schemaTL) },
+			func() error { return tx.CreateBranch(ctx, &main) },
+			func() error { return tx.CreateBranch(ctx, &so) },
+			func() error { return tx.CreateOperation(ctx, &op) },
+			func() error { return tx.CreateSchemaCopy(ctx, &cp) },
+		} {
+			if err := f(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := in(func(tx core.Tx) error { return tx.CreateSchemaCopy(ctx, &cp) }); !errors.Is(err, core.ErrAlreadyExists) {
+		t.Errorf("duplicate: %v", err)
+	}
+	err = s.ReadTx(ctx, func(tx core.Tx) error {
+		got, err := tx.GetSchemaCopy(ctx, so.ID)
+		if err != nil || !reflect.DeepEqual(got, cp) {
+			t.Errorf("get: %+v %v", got, err)
+		}
+		if _, err := tx.GetSchemaCopyByCompute(ctx, "compute-x"); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("by unknown compute: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	started, loaded := now.Add(time.Minute), now.Add(2*time.Minute)
+	cp.SourceTimelineID, cp.SourceLsn = mainTL.ID, 0x3000000
+	cp.SourceComputeID, cp.TargetComputeID, cp.RoleVerifier = "compute-src", "compute-dst", "SCRAM-SHA-256$x"
+	cp.LoadStartedAt, cp.LoadedAt = &started, &loaded
+	if err := in(func(tx core.Tx) error { return tx.UpdateSchemaCopy(ctx, &cp) }); err != nil {
+		t.Fatal(err)
+	}
+	err = s.ReadTx(ctx, func(tx core.Tx) error {
+		for _, id := range []string{"compute-src", "compute-dst"} {
+			got, err := tx.GetSchemaCopyByCompute(ctx, id)
+			if err != nil || !reflect.DeepEqual(got, cp) || !got.Initialized() {
+				t.Errorf("by %s: %+v %v", id, got, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Updating a branch without a copy reports ErrNotFound.
+	bad := cp
+	bad.SourceLsn = 0
+	bad.SourceTimelineID = pgident.TimelineID{}
+	bad.BranchID = main.ID
+	if err := in(func(tx core.Tx) error { return tx.UpdateSchemaCopy(ctx, &bad) }); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("update a missing copy: %v", err)
+	}
+	finished := now.Add(3 * time.Minute)
+	cp.FinishedAt, cp.RoleVerifier = &finished, ""
+	if err := in(func(tx core.Tx) error { return tx.UpdateSchemaCopy(ctx, &cp) }); err != nil {
+		t.Fatal(err)
+	}
+	err = s.ReadTx(ctx, func(tx core.Tx) error {
+		got, err := tx.GetSchemaCopy(ctx, so.ID)
+		if err != nil || !reflect.DeepEqual(got, cp) {
+			t.Errorf("finished: %+v %v", got, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

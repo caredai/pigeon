@@ -209,9 +209,9 @@ func (d ProjectDefaults) Validate(l ProjectLimits, pl computeplan.Limits) error 
 }
 
 // reservedRoleNames and reservedDatabaseNames come from Neon's API rules
-// (architecture §4.5).
+// (architecture §4.5), plus Pigeon's own SchemaRestoreRole.
 var (
-	reservedRoleNames     = []string{"neon_superuser", "cloud_admin", "zenith_admin", "public", "none", "web_access", "token_roles"}
+	reservedRoleNames     = []string{"neon_superuser", "cloud_admin", "zenith_admin", "public", "none", "web_access", "token_roles", SchemaRestoreRole}
 	reservedDatabaseNames = []string{"postgres", "template0", "template1"}
 )
 

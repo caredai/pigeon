@@ -69,6 +69,7 @@ type state struct {
 	sks        map[pgident.TimelineID]core.TimelineSafekeepers
 	restores   map[string]core.BranchRestore
 	ttComputes map[string]core.TimeTravelCompute
+	schemaCps  map[string]core.SchemaCopy
 	usage      []usageRow
 	usageID    int64
 	webhooks   map[string]core.WebhookMessage
@@ -90,6 +91,7 @@ func newState() *state {
 		sks:        map[pgident.TimelineID]core.TimelineSafekeepers{},
 		restores:   map[string]core.BranchRestore{},
 		ttComputes: map[string]core.TimeTravelCompute{},
+		schemaCps:  map[string]core.SchemaCopy{},
 		webhooks:   map[string]core.WebhookMessage{},
 	}
 }
@@ -112,6 +114,7 @@ func (s *state) clone() *state {
 		shards:     maps.Clone(s.shards),
 		sks:        maps.Clone(s.sks),
 		ttComputes: maps.Clone(s.ttComputes),
+		schemaCps:  maps.Clone(s.schemaCps),
 		usage:      slices.Clone(s.usage),
 		usageID:    s.usageID,
 		webhooks:   maps.Clone(s.webhooks),
@@ -686,6 +689,58 @@ func (tx *Tx) DeleteTimeTravelCompute(_ context.Context, computeID string) error
 		return err
 	}
 	delete(tx.st.ttComputes, computeID)
+	return nil
+}
+
+// CreateSchemaCopy implements core.Tx.
+func (tx *Tx) CreateSchemaCopy(_ context.Context, c *core.SchemaCopy) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	if _, ok := tx.st.schemaCps[c.BranchID]; ok {
+		return fmt.Errorf("%w: schema copy of branch %s", core.ErrAlreadyExists, c.BranchID)
+	}
+	if _, ok := tx.st.branches[c.BranchID]; !ok {
+		return fmt.Errorf("%w: branch %s", core.ErrNotFound, c.BranchID)
+	}
+	if _, ok := tx.st.branches[c.SourceBranchID]; !ok {
+		return fmt.Errorf("%w: branch %s", core.ErrNotFound, c.SourceBranchID)
+	}
+	if _, ok := tx.st.operations[c.OperationID]; !ok { // the store's foreign key
+		return fmt.Errorf("%w: operation %s", core.ErrNotFound, c.OperationID)
+	}
+	tx.st.schemaCps[c.BranchID] = *c
+	return nil
+}
+
+// GetSchemaCopy implements core.Tx.
+func (tx *Tx) GetSchemaCopy(_ context.Context, branchID string) (core.SchemaCopy, error) {
+	c, ok := tx.st.schemaCps[branchID]
+	if !ok {
+		return core.SchemaCopy{}, fmt.Errorf("%w: schema copy of branch %s", core.ErrNotFound, branchID)
+	}
+	return c, nil
+}
+
+// GetSchemaCopyByCompute implements core.Tx.
+func (tx *Tx) GetSchemaCopyByCompute(_ context.Context, computeID string) (core.SchemaCopy, error) {
+	for _, c := range tx.st.schemaCps {
+		if computeID != "" && (c.SourceComputeID == computeID || c.TargetComputeID == computeID) {
+			return c, nil
+		}
+	}
+	return core.SchemaCopy{}, fmt.Errorf("%w: schema copy of compute %s", core.ErrNotFound, computeID)
+}
+
+// UpdateSchemaCopy implements core.Tx.
+func (tx *Tx) UpdateSchemaCopy(_ context.Context, c *core.SchemaCopy) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	if _, ok := tx.st.schemaCps[c.BranchID]; !ok {
+		return fmt.Errorf("%w: schema copy of branch %s", core.ErrNotFound, c.BranchID)
+	}
+	tx.st.schemaCps[c.BranchID] = *c
 	return nil
 }
 

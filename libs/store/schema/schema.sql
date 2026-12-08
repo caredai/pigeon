@@ -216,6 +216,31 @@ CREATE TABLE branch_restores (
 CREATE INDEX branch_restores_branch_idx ON branch_restores (branch_id);
 CREATE INDEX branch_restores_old_timeline_idx ON branch_restores (old_timeline_id);
 
+-- Schema-only branches (architecture §4.1): the state of each one's
+-- create_schema_only_branch Operation, which dumps the source branch's
+-- schema through a read-only compute at source_lsn and loads it into a
+-- primary on the branch's own (bootstrap) timeline. role_verifier is the
+-- SCRAM verifier of the internal restore role, cleared when the copy
+-- finishes.
+CREATE TABLE schema_branch_copies (
+    branch_id          uuid        PRIMARY KEY REFERENCES branches (id) ON DELETE CASCADE,
+    operation_id       uuid        NOT NULL UNIQUE REFERENCES operations (id) ON DELETE CASCADE,
+    project_id         uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    source_branch_id   uuid        NOT NULL REFERENCES branches (id),
+    source_timeline_id text        REFERENCES timelines (timeline_id),
+    source_lsn         bigint      CHECK (source_lsn > 0),
+    source_compute_id  text        UNIQUE,
+    target_compute_id  text        UNIQUE,
+    role_verifier      text,
+    load_started_at    timestamptz,
+    loaded_at          timestamptz,
+    finished_at        timestamptz,
+    created_at         timestamptz NOT NULL,
+    CHECK ((source_timeline_id IS NULL) = (source_lsn IS NULL))
+);
+
+CREATE INDEX schema_branch_copies_source_idx ON schema_branch_copies (source_branch_id);
+
 -- Time Travel computes (architecture §4.4): read-only computes at a fixed
 -- LSN of an endpoint's branch, started for proxy connections with neon_lsn
 -- or neon_timestamp and stopped after a short idle period. A row lives as

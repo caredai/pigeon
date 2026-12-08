@@ -177,6 +177,19 @@ type Tx interface {
 	IsRestoredTimeline(ctx context.Context, id pgident.TimelineID) (bool, error)
 	// GetBranchRestore returns the restore of a restore_branch Operation.
 	GetBranchRestore(ctx context.Context, operationID string) (BranchRestore, error)
+	// CreateSchemaCopy records the schema copy of a new schema-only
+	// branch; its Operation must exist.
+	CreateSchemaCopy(ctx context.Context, c *SchemaCopy) error
+	// GetSchemaCopy returns the schema copy of a branch, including a
+	// deleted one.
+	GetSchemaCopy(ctx context.Context, branchID string) (SchemaCopy, error)
+	// GetSchemaCopyByCompute returns the schema copy one of whose
+	// temporary computes has computeID.
+	GetSchemaCopyByCompute(ctx context.Context, computeID string) (SchemaCopy, error)
+	// UpdateSchemaCopy writes the fields of c that the Operation fills
+	// in: the source point, the compute IDs, the verifier and the
+	// progress times.
+	UpdateSchemaCopy(ctx context.Context, c *SchemaCopy) error
 	// ListBranchOrphanedTimelines returns the orphaned timelines (see
 	// OrphanedTimeline) a branch owns, oldest first.
 	ListBranchOrphanedTimelines(ctx context.Context, branchID string) ([]Timeline, error)

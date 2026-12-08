@@ -27,6 +27,7 @@ type Querier interface {
 	CreateEndpoint(ctx context.Context, arg CreateEndpointParams) error
 	CreateOperation(ctx context.Context, arg CreateOperationParams) error
 	CreateProject(ctx context.Context, arg CreateProjectParams) error
+	CreateSchemaCopy(ctx context.Context, arg CreateSchemaCopyParams) error
 	CreateTimeTravelCompute(ctx context.Context, arg CreateTimeTravelComputeParams) error
 	CreateTimeline(ctx context.Context, arg CreateTimelineParams) error
 	DeleteIPAllowRules(ctx context.Context, projectID uuid.UUID) error
@@ -48,6 +49,8 @@ type Querier interface {
 	GetProjectByTenant(ctx context.Context, tenantID string) (Project, error)
 	GetProjectForUpdate(ctx context.Context, id uuid.UUID) (Project, error)
 	GetRole(ctx context.Context, arg GetRoleParams) (Role, error)
+	GetSchemaCopy(ctx context.Context, branchID uuid.UUID) (SchemaBranchCopy, error)
+	GetSchemaCopyByCompute(ctx context.Context, computeID string) (SchemaBranchCopy, error)
 	GetTenantShards(ctx context.Context, tenantID string) ([]TenantShard, error)
 	GetTimeTravelCompute(ctx context.Context, computeID string) (TimeTravelCompute, error)
 	GetTimeTravelComputeAt(ctx context.Context, arg GetTimeTravelComputeAtParams) (TimeTravelCompute, error)
@@ -152,6 +155,7 @@ type Querier interface {
 	UpdateOperationStatus(ctx context.Context, arg UpdateOperationStatusParams) (int64, error)
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (int64, error)
 	UpdateProjectLimits(ctx context.Context, arg UpdateProjectLimitsParams) error
+	UpdateSchemaCopy(ctx context.Context, arg UpdateSchemaCopyParams) (int64, error)
 	// Creates a database. A tombstoned database comes back as a new one; a
 	// live one changes no row.
 	UpsertDatabase(ctx context.Context, arg UpsertDatabaseParams) (int64, error)

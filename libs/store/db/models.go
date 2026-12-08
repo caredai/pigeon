@@ -135,6 +135,22 @@ type Role struct {
 	DeletedAt     *time.Time
 }
 
+type SchemaBranchCopy struct {
+	BranchID         uuid.UUID
+	OperationID      uuid.UUID
+	ProjectID        uuid.UUID
+	SourceBranchID   uuid.UUID
+	SourceTimelineID *string
+	SourceLsn        *int64
+	SourceComputeID  *string
+	TargetComputeID  *string
+	RoleVerifier     *string
+	LoadStartedAt    *time.Time
+	LoadedAt         *time.Time
+	FinishedAt       *time.Time
+	CreatedAt        time.Time
+}
+
 type TenantShard struct {
 	TenantID      string
 	ShardNumber   int16

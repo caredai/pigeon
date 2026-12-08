@@ -523,6 +523,34 @@ func (tx *Tx) ListUnfinishedOperations(_ context.Context, projectID string) ([]c
 		func(op core.Operation) string { return op.ID }), nil
 }
 
+// UpdateOperationStatus implements core.Tx.
+func (tx *Tx) UpdateOperationStatus(_ context.Context, op *core.Operation, from core.OperationStatus) (bool, error) {
+	if err := tx.write(); err != nil {
+		return false, err
+	}
+	if from != op.Status && !from.CanTransition(op.Status) {
+		return false, fmt.Errorf("controltest: operation %s: cannot go from %s to %s", op.ID, from, op.Status)
+	}
+	cur, ok := tx.st.operations[op.ID]
+	if !ok || cur.Status != from {
+		return false, nil
+	}
+	cur.Status, cur.Error, cur.UpdatedAt = op.Status, op.Error, op.UpdatedAt
+	tx.st.operations[op.ID] = cur
+	return true, nil
+}
+
+// HasEarlierUnfinishedOperation implements core.Tx.
+func (tx *Tx) HasEarlierUnfinishedOperation(_ context.Context, op *core.Operation) (bool, error) {
+	for _, o := range tx.st.operations {
+		if o.ProjectID == op.ProjectID && o.ID < op.ID && !o.Status.IsTerminal() &&
+			(o.BranchID == "" || op.BranchID == "" || o.BranchID == op.BranchID) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // GetIdempotencyRecord implements core.Tx.
 func (tx *Tx) GetIdempotencyRecord(_ context.Context, principal, key string, now time.Time) (core.IdempotencyRecord, error) {
 	r, ok := tx.st.idem[idemKey{principal, key}]

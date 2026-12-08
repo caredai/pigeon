@@ -62,9 +62,11 @@
   - Scale-to-Zero 周期任务（轮询 `/status.last_active`、`/terminate?mode=fast`、generation/`compute_id` 防竞态）。
   - 2026-12-08 状态：项目删除已端到端打通。`DeleteProject` 立即挂起 Compute；7 天窗口过后，周期任务 `project_purge` 依次调度 `suspend_project` 与 `delete_tenant`，后者删除租户（重试时 storcon 返回 `404` 视为完成）并保留墓碑（架构 §4.1）。周期任务 `stuck_operations` 把 30 分钟未变化且 River 任务已消失或已结束的 Operation 置为失败，使其释放锁（架构 §4.3）。`RecoverProject` 在 7 天内且清理之前撤销项目删除，不恢复其 Compute；`RestartEndpoint` 按请求调度 `restart_compute`；`UpdateEndpoint` 在需重启的参数变化时已自动调度它（架构 §4.1、§4.2、§4.4）。周期任务 `branch_expiry` 经 `DeleteBranch` 路径删除过期分支，并跳过已删除的项目（架构 §4.1）。
 - `apps/server`：单二进制（`all`/`api`/`worker`）、Connect-Go + Vanguard REST、API Key 鉴权与 OpenTelemetry 装配。
-  - 2026-12-08 状态：三种角色的单二进制、Connect-Go（Connect、gRPC、gRPC-Web）、按 `google.api.http` 路径提供的 Vanguard REST 与静态 API Key 已完成（架构 §5.2）。OpenTelemetry 的 trace 与 metric 已装配（架构 §4.6）；日志与 OpenAPI 文档尚未完成。
+  - 2026-12-08 状态：三种角色的单二进制、Connect-Go（Connect、gRPC、gRPC-Web）、按 `google.api.http` 路径提供的 Vanguard REST 与静态 API Key 已完成（架构 §5.2）。OpenTelemetry 的 trace 与 metric 已装配，包括数据面 hook（架构 §4.6）；日志与 OpenAPI 文档尚未完成。
 
 **退出标准**：compose 环境下端到端测试通过；分支创建 p95 < 1 s（不含 Compute 启动）；唤醒并发压测无重复启动；挂起/唤醒竞态用 `testing/synctest` 覆盖。
+
+2026-12-08 状态：四条退出标准中已有两条由测试覆盖（架构 §4.4）。无重复启动：`TestConcurrentWakeAcrossReplicas` 向三个共享同一数据库与缓存总线的 `api` 副本成批并发发出 60 个 `wake_compute` 调用，运行时每批只创建一个 Compute；这是基于假运行时的正确性测试，不是在 compose 上的压测。挂起/唤醒竞态：`libs/control` 中的 `testing/synctest` 测试覆盖缩容到零与被替换的 Compute、挂起期间的唤醒、重启与唤醒竞争，以及 terminate 的 `compute_id` 不一致。它们发现 `restart_compute` 期间的唤醒会在旧 Compute 终止前启动新 Compute，现已修复。compose 上的端到端测试与分支创建 p95 尚未完成。
 
 ### Phase 1b — 生产运行时与部署
 

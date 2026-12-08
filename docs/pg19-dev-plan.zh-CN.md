@@ -237,5 +237,9 @@
      - 跳过标记：N1 之前统计的约 31 处都针对 v14–v16，已随之删除。剩下唯一的版本标记是 `test_endpoint_crash`（sanitizer 构建，仅 v17），与 v19 无关。
      - 兼容性快照：`test_create_snapshot` 可生成 v19 和 v17 快照，`test_backward_compatibility` 和 `test_forward_compatibility` 在两者上都通过。dump 比较现在忽略 pg_dump 的 `\restrict`/`\unrestrict` 行，其密钥是随机的（`24397ffa6`）。若在生成快照后立即运行，backward 测试会在检查 ingest 滞后警告时失败，因为快照的 WAL 还没有超过 `wait_lsn_timeout`（60 秒）；这是预期行为。目前还没有发布的 v19 快照，CI 要等我们自己的 CI 发布一份后才有比较对象（Q1）。
      - 完整运行 `test_runner` 属于 Q3。
+   - **N7** 已在 `../neon` 的 `wal/v19` 分支上完成（`5ec9bd806`，2026-12-07，未推送）。`compute_ctl` 在 N6 时已能识别 `19`；它的迁移脚本用 `>=` 比较 `server_version_num`，在 v19 上无需修改。compute 测试组（`test_compute_*`、`test_extensions`、`test_download_extensions`、`test_neon_superuser`、`test_role_grants` 等）在 v19 上通过（含下面的 sql_exporter 修复后，37 个通过，9 个跳过）。
+     - 已修复：sql_exporter 的 jsonnet 只接受 14–17，因此无法为 v19 生成指标采集配置。现在接受 17 和 19，所有采集查询都能在 v19 上执行。
+     - `pg_plan_advice`（PG 19 新增）安装到本地 `pg_install`。`test_pg_plan_advice` 验证：`compute_ctl` 能以 `shared_preload_libraries='neon,pg_plan_advice'` 启动 v19 compute，`EXPLAIN (PLAN_ADVICE)` 可用，`pg_plan_advice.advice` 能改变执行计划。
+     - 不在 `neon` 中的部分：`compute_ctl` 原样写入 ComputeSpec 中的 GUC（`cluster.settings`），只额外添加 Neon 存储相关设置。因此 PG 19 的设置（包含 `pg_plan_advice` 的 `shared_preload_libraries`、`max_connections` 和 `shared_buffers` 公式）由 Pigeon 的 ComputeSpec 生成器负责，随控制面一起编写。`io_method` 保持 PG 19 默认的 `worker`：neon smgr 在发起读请求的后端内同步完成读取（N6），读请求不会交给 I/O worker；N9 再评估。
 3. **X4**：在 `pg_graphql` 和 `pg_jsonschema` 中建 `pg19` 分支，应用 PR #667 和 #111。
 4. **Q1**：在第一次推送前，禁用 `neon` 中需要自托管 runner 或 Neon secrets 的 workflow，避免任务一直排队。~~建好本地回归容器~~ 已于 2026-12-07 完成：使用 Neon 的 `build-tools` 镜像，构建产物放在 Docker volume 中，命令写在 AGENTS.md。M3 时再评估自建服务器。

@@ -492,6 +492,7 @@ func TestCoreStoreOperationOrdering(t *testing.T) {
 		}
 	}
 	a, b, c, d := newOp(b1), newOp(b2), newOp(""), newOp(b1)
+	d.DependsOn = a.ID
 	err := s.InTx(ctx, func(tx core.Tx) error {
 		if err := tx.CreateProject(ctx, &p); err != nil {
 			return err
@@ -567,8 +568,11 @@ func TestCoreStoreOperationOrdering(t *testing.T) {
 
 	err = s.ReadTx(ctx, func(tx core.Tx) error {
 		got, err := tx.GetOperation(ctx, p.ID, a.ID)
-		if err != nil || got.Status != core.OperationFinished || !got.UpdatedAt.Equal(now.Add(time.Second)) {
+		if err != nil || got.Status != core.OperationFinished || !got.UpdatedAt.Equal(now.Add(time.Second)) || got.DependsOn != "" {
 			t.Errorf("a: %+v %v", got, err)
+		}
+		if got, err := tx.GetOperation(ctx, p.ID, d.ID); err != nil || got.DependsOn != a.ID {
+			t.Errorf("d depends on %q, want %s (%v)", got.DependsOn, a.ID, err)
 		}
 		// The state machine guards the write.
 		bad := got

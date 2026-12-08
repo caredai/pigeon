@@ -1137,6 +1137,7 @@ func toOperation(r db.Operation) core.Operation {
 		Action:     core.OperationAction(r.Action),
 		Status:     core.OperationStatus(r.Status),
 		Error:      r.Error,
+		DependsOn:  idString(r.DependsOn),
 		CreatedAt:  utc(r.CreatedAt),
 		UpdatedAt:  utc(r.UpdatedAt),
 	}
@@ -1167,9 +1168,13 @@ func (t *Tx) CreateOperation(ctx context.Context, op *core.Operation) error {
 	if err != nil {
 		return err
 	}
+	dep, err := optID(op.DependsOn)
+	if err != nil {
+		return err
+	}
 	return mapErr(t.q.CreateOperation(ctx, db.CreateOperationParams{
 		ID: id, ProjectID: pid, BranchID: bid, EndpointID: optString(op.EndpointID),
-		Action: string(op.Action), CreatedAt: op.CreatedAt,
+		Action: string(op.Action), DependsOn: dep, CreatedAt: op.CreatedAt,
 	}), "create operation %s", op.ID)
 }
 

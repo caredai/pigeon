@@ -94,8 +94,14 @@ type Operation struct {
 	EndpointID string
 	Action     OperationAction
 	Status     OperationStatus
-	// Error is set on failure.
-	Error     string
+	// Error is set on failure, and says why when a failed dependency
+	// skipped the Operation.
+	Error string
+	// DependsOn is an earlier Operation of the same request that this one
+	// is pointless without: the job runner skips this Operation if that one
+	// failed or was cancelled, and waits while it is unfinished. Empty
+	// means none.
+	DependsOn string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }

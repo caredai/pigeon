@@ -132,8 +132,10 @@ func (r *runner) run(ctx context.Context, j core.OperationJob, attempt, maxAttem
 }
 
 // begin loads the Operation and moves it to running. proceed is false when
-// the job has nothing to do (the Operation is terminal) or must wait (an
-// earlier Operation of its group is unfinished).
+// the job has nothing to do (the Operation is terminal, or begin skipped it
+// because the Operation it depends on failed or was cancelled) or must wait
+// (an earlier Operation of its group, or the one it depends on, is
+// unfinished).
 func (r *runner) begin(ctx context.Context, j core.OperationJob) (op core.Operation, proceed bool, err error) {
 	err = r.store.InTx(ctx, func(tx core.Tx) error {
 		var err error
@@ -150,6 +152,20 @@ func (r *runner) begin(ctx context.Context, j core.OperationJob) (op core.Operat
 		wait, err := tx.HasEarlierUnfinishedOperation(ctx, &op)
 		if err != nil || wait {
 			return err
+		}
+		if op.DependsOn != "" {
+			dep, err := tx.GetOperation(ctx, op.ProjectID, op.DependsOn)
+			if err != nil {
+				return err
+			}
+			switch dep.Status {
+			case core.OperationFailed, core.OperationCancelled:
+				return r.move(ctx, tx, &op, core.OperationSkipped,
+					fmt.Sprintf("operation %s (%s) it depends on is %s", dep.ID, dep.Action, dep.Status))
+			}
+			if !dep.Status.IsTerminal() {
+				return nil
+			}
 		}
 		proceed = true
 		if op.Status == core.OperationRunning {

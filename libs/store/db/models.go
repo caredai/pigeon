@@ -102,6 +102,7 @@ type Operation struct {
 	Status     string
 	Error      string
 	Attempt    int32
+	DependsOn  *uuid.UUID
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }

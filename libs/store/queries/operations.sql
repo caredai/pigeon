@@ -1,6 +1,6 @@
 -- name: CreateOperation :exec
-INSERT INTO operations (id, project_id, branch_id, endpoint_id, action, status, created_at, updated_at)
-VALUES (@id, @project_id, @branch_id, @endpoint_id, @action, 'scheduling', @created_at, @created_at);
+INSERT INTO operations (id, project_id, branch_id, endpoint_id, action, status, depends_on, created_at, updated_at)
+VALUES (@id, @project_id, @branch_id, @endpoint_id, @action, 'scheduling', sqlc.narg(depends_on), @created_at, @created_at);
 
 -- name: GetOperation :one
 SELECT * FROM operations WHERE project_id = @project_id AND id = @id;

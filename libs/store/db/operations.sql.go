@@ -13,8 +13,8 @@ import (
 )
 
 const createOperation = `-- name: CreateOperation :exec
-INSERT INTO operations (id, project_id, branch_id, endpoint_id, action, status, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, 'scheduling', $6, $6)
+INSERT INTO operations (id, project_id, branch_id, endpoint_id, action, status, depends_on, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, 'scheduling', $6, $7, $7)
 `
 
 type CreateOperationParams struct {
@@ -23,6 +23,7 @@ type CreateOperationParams struct {
 	BranchID   *uuid.UUID
 	EndpointID *string
 	Action     string
+	DependsOn  *uuid.UUID
 	CreatedAt  time.Time
 }
 
@@ -33,6 +34,7 @@ func (q *Queries) CreateOperation(ctx context.Context, arg CreateOperationParams
 		arg.BranchID,
 		arg.EndpointID,
 		arg.Action,
+		arg.DependsOn,
 		arg.CreatedAt,
 	)
 	return err
@@ -63,7 +65,7 @@ func (q *Queries) GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyPa
 }
 
 const getOperation = `-- name: GetOperation :one
-SELECT id, project_id, branch_id, endpoint_id, action, status, error, attempt, created_at, updated_at FROM operations WHERE project_id = $1 AND id = $2
+SELECT id, project_id, branch_id, endpoint_id, action, status, error, attempt, depends_on, created_at, updated_at FROM operations WHERE project_id = $1 AND id = $2
 `
 
 type GetOperationParams struct {
@@ -83,6 +85,7 @@ func (q *Queries) GetOperation(ctx context.Context, arg GetOperationParams) (Ope
 		&i.Status,
 		&i.Error,
 		&i.Attempt,
+		&i.DependsOn,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -116,7 +119,7 @@ func (q *Queries) HasEarlierUnfinishedOperation(ctx context.Context, arg HasEarl
 }
 
 const listOperations = `-- name: ListOperations :many
-SELECT id, project_id, branch_id, endpoint_id, action, status, error, attempt, created_at, updated_at FROM operations
+SELECT id, project_id, branch_id, endpoint_id, action, status, error, attempt, depends_on, created_at, updated_at FROM operations
 WHERE project_id = $1 AND id < $2
 ORDER BY id DESC
 LIMIT $3
@@ -147,6 +150,7 @@ func (q *Queries) ListOperations(ctx context.Context, arg ListOperationsParams) 
 			&i.Status,
 			&i.Error,
 			&i.Attempt,
+			&i.DependsOn,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -161,7 +165,7 @@ func (q *Queries) ListOperations(ctx context.Context, arg ListOperationsParams) 
 }
 
 const listStaleOperations = `-- name: ListStaleOperations :many
-SELECT id, project_id, branch_id, endpoint_id, action, status, error, attempt, created_at, updated_at FROM operations
+SELECT id, project_id, branch_id, endpoint_id, action, status, error, attempt, depends_on, created_at, updated_at FROM operations
 WHERE status IN ('scheduling', 'running', 'error', 'cancelling') AND updated_at < $1
 ORDER BY updated_at
 LIMIT $2
@@ -190,6 +194,7 @@ func (q *Queries) ListStaleOperations(ctx context.Context, arg ListStaleOperatio
 			&i.Status,
 			&i.Error,
 			&i.Attempt,
+			&i.DependsOn,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -204,7 +209,7 @@ func (q *Queries) ListStaleOperations(ctx context.Context, arg ListStaleOperatio
 }
 
 const listUnfinishedOperations = `-- name: ListUnfinishedOperations :many
-SELECT id, project_id, branch_id, endpoint_id, action, status, error, attempt, created_at, updated_at FROM operations
+SELECT id, project_id, branch_id, endpoint_id, action, status, error, attempt, depends_on, created_at, updated_at FROM operations
 WHERE project_id = $1 AND status IN ('scheduling', 'running', 'error', 'cancelling')
 ORDER BY id
 `
@@ -227,6 +232,7 @@ func (q *Queries) ListUnfinishedOperations(ctx context.Context, projectID uuid.U
 			&i.Status,
 			&i.Error,
 			&i.Attempt,
+			&i.DependsOn,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {

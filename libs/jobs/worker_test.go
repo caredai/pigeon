@@ -134,6 +134,54 @@ func TestRunWaitsForFailedPredecessorToEnd(t *testing.T) {
 	}
 }
 
+func TestRunSkipsAfterFailedDependency(t *testing.T) {
+	s := newMemStore(nil)
+	h := &recorder{results: []error{core.FailOperation(errors.New("bad LSN"))}}
+	r := newRunner(s, map[core.OperationAction]core.OperationHandler{
+		core.ActionRestoreBranch: h, core.ActionRestartCompute: h, core.ActionDeleteTimeline: h,
+	})
+	a := op("01", "b1", core.ActionRestoreBranch)
+	b := op("02", "b1", core.ActionRestartCompute)
+	b.DependsOn = a.ID
+	// c's dependency is on another branch, outside its ordering group.
+	c := op("03", "b2", core.ActionDeleteTimeline)
+	c.DependsOn = a.ID
+	s.add(t, a, b, c)
+	ctx := context.Background()
+	if err := r.run(ctx, jobOf(c), 1, 2); !isSnooze(err) {
+		t.Fatalf("c ran before its dependency ended: %v", err)
+	}
+	if err := r.run(ctx, jobOf(a), 1, 2); !isCancel(err) {
+		t.Fatalf("a: %v", err)
+	}
+	for _, o := range []*core.Operation{b, c} {
+		if err := r.run(ctx, jobOf(o), 1, 2); err != nil {
+			t.Fatalf("%s: %v", o.ID, err)
+		}
+		got := s.get(o.ID)
+		if got.Status != core.OperationSkipped || !strings.Contains(got.Error, "01 (restore_branch) it depends on is failed") {
+			t.Fatalf("%s: %+v", o.ID, got)
+		}
+	}
+	if n := len(h.called()); n != 1 {
+		t.Fatalf("%d handler calls, want only a's", n)
+	}
+
+	// After a successful dependency the dependent runs.
+	d := op("04", "b1", core.ActionRestoreBranch)
+	e := op("05", "b1", core.ActionRestartCompute)
+	e.DependsOn = d.ID
+	s.add(t, d, e)
+	for _, o := range []*core.Operation{d, e} {
+		if err := r.run(ctx, jobOf(o), 1, 2); err != nil {
+			t.Fatalf("%s: %v", o.ID, err)
+		}
+	}
+	if got := s.get(e.ID); got.Status != core.OperationFinished {
+		t.Fatalf("e: %+v", got)
+	}
+}
+
 func TestRunRetries(t *testing.T) {
 	s := newMemStore(nil)
 	h := &recorder{results: []error{errors.New("boom 1"), errors.New("boom 2"), errors.New("boom 3")}}

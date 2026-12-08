@@ -156,7 +156,9 @@ CREATE TABLE idempotency_keys (
 CREATE INDEX idempotency_keys_expiry_idx ON idempotency_keys (expires_at);
 
 -- Operations are also the audit log, so they keep no foreign keys to
--- branches or endpoints that may be deleted.
+-- branches or endpoints that may be deleted. depends_on is an earlier
+-- Operation of the same request whose failure makes this one pointless:
+-- the job runner skips it if that Operation failed or was cancelled.
 CREATE TABLE operations (
     id          uuid        PRIMARY KEY,
     project_id  uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
@@ -166,6 +168,7 @@ CREATE TABLE operations (
     status      text        NOT NULL CHECK (status IN ('scheduling', 'running', 'finished', 'skipped', 'failed', 'error', 'cancelling', 'cancelled')),
     error       text        NOT NULL DEFAULT '',
     attempt     integer     NOT NULL DEFAULT 0,
+    depends_on  uuid        REFERENCES operations (id) ON DELETE CASCADE CHECK (depends_on < id),
     created_at  timestamptz NOT NULL,
     updated_at  timestamptz NOT NULL
 );

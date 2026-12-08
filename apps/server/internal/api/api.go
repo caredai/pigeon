@@ -25,6 +25,7 @@ import (
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/endpoint/v1/endpointv1connect"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/operation/v1/operationv1connect"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1/projectv1connect"
+	"github.com/caredai/pigeon/libs/proto/gen/pigeon/snapshot/v1/snapshotv1connect"
 )
 
 // IdempotencyKeyHeader deduplicates mutating RPCs (architecture §4.3).
@@ -97,6 +98,7 @@ func New(cfg Config) (*Handler, error) {
 	add(endpointv1connect.NewEndpointServiceHandler(endpointServer{h}, h.opts...))
 	add(operationv1connect.NewOperationServiceHandler(operationServer{h}, h.opts...))
 	add(accessv1connect.NewAccessServiceHandler(accessServer{h}, h.opts...))
+	add(snapshotv1connect.NewSnapshotServiceHandler(snapshotServer{h}, h.opts...))
 	vs := make([]*vanguard.Service, 0, len(services))
 	h.routes = map[string]http.Handler{}
 	for _, svc := range services {

@@ -116,6 +116,10 @@ message ProjectLimits {
   // When true, Pigeon refuses connections and suspends every compute.
   bool suspended = 16;
 
+  // Live snapshots of the project, manual and scheduled; 0 means no cap.
+  // A scheduled backup over the cap is skipped.
+  int32 max_snapshots = 17 [(buf.validate.field).int32.gte = 0];
+
   option (buf.validate.message).cel = {
     id: "project_limits.cu_range"
     message: "min_cu must not exceed max_cu"

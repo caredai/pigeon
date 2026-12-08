@@ -1,0 +1,346 @@
+edition = "2023";
+
+package pigeon.snapshot.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "pigeon/branch/v1/branch.proto";
+import "pigeon/endpoint/v1/endpoint.proto";
+import "pigeon/operation/v1/operation.proto";
+
+// A Snapshot is a point of a root branch kept independently of the
+// project's history window, until it is deleted or expires. Its storage is
+// a Neon timeline that branches from the source branch's timeline at the
+// snapshot's LSN and is archived. Snapshots outlive their source branch.
+message Snapshot {
+  // UUIDv7.
+  string id = 1;
+  string project_id = 2;
+  string name = 3;
+  // The root branch it was taken of; the branch may be deleted since.
+  string source_branch_id = 4;
+  // Point of the source branch as "X/X" (hex); empty while a snapshot of
+  // the head is CREATING.
+  string lsn = 5;
+  State state = 6;
+  // Set when the snapshot was requested by time; lsn is the last commit at
+  // or before it.
+  google.protobuf.Timestamp source_timestamp = 7;
+  // The backup schedule that took it; unspecified for a manual snapshot.
+  Frequency frequency = 8;
+  // When the snapshot is deleted; unset keeps it until DeleteSnapshot.
+  google.protobuf.Timestamp expire_time = 9;
+  google.protobuf.Timestamp create_time = 10;
+  google.protobuf.Timestamp update_time = 11;
+}
+
+enum State {
+  STATE_UNSPECIFIED = 0;
+  // create_snapshot has not created the snapshot's timeline yet.
+  STATE_CREATING = 1;
+  // The snapshot can be restored.
+  STATE_READY = 2;
+  // Storage refused the snapshot (for example an LSN outside the history
+  // window); it holds no data and only counts against max_snapshots.
+  STATE_FAILED = 3;
+}
+
+enum Frequency {
+  FREQUENCY_UNSPECIFIED = 0;
+  FREQUENCY_DAILY = 1;
+  FREQUENCY_WEEKLY = 2;
+  FREQUENCY_MONTHLY = 3;
+}
+
+// One entry of a root branch's backup schedule: a snapshot of the branch's
+// head at hour (UTC) every day, every week on weekday, or every month on
+// day_of_month, which expires retention later.
+message BackupSchedule {
+  Frequency frequency = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  // 0–23, UTC.
+  int32 hour = 2 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 23
+  }];
+  // ISO weekday (1 = Monday … 7 = Sunday); weekly only.
+  int32 weekday = 3 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 7
+  }];
+  // 1–28; monthly only.
+  int32 day_of_month = 4 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 28
+  }];
+  // How long each snapshot is kept: 1 hour to 366 days, whole seconds.
+  google.protobuf.Duration retention = 5 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).duration = {
+      gte: {seconds: 3600}
+      lte: {seconds: 31622400}
+    }
+  ];
+  // The next slot the schedule takes a snapshot at. Output only.
+  google.protobuf.Timestamp next_snapshot_time = 6;
+
+  option (buf.validate.message).cel = {
+    id: "backup_schedule.weekday"
+    message: "weekday (1–7) is required for a weekly schedule and only for it"
+    expression: "(this.frequency == 2) == (this.weekday != 0)"
+  };
+  option (buf.validate.message).cel = {
+    id: "backup_schedule.day_of_month"
+    message: "day_of_month (1–28) is required for a monthly schedule and only for it"
+    expression: "(this.frequency == 3) == (this.day_of_month != 0)"
+  };
+}
+
+service SnapshotService {
+  // Takes a snapshot of a root branch at its head, at lsn or at timestamp
+  // (create_snapshot). FAILED_PRECONDITION / RESOURCE_EXHAUSTED as for
+  // branches; RESOURCE_EXHAUSTED above max_snapshots.
+  rpc CreateSnapshot(CreateSnapshotRequest) returns (CreateSnapshotResponse) {
+    option (google.api.http) = {
+      post: "/v1/projects/{project_id}/branches/{branch_id}/snapshots"
+      body: "*"
+    };
+  }
+  rpc GetSnapshot(GetSnapshotRequest) returns (GetSnapshotResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/snapshots/{snapshot_id}"};
+  }
+  rpc ListSnapshots(ListSnapshotsRequest) returns (ListSnapshotsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/snapshots"};
+  }
+  // Renames a snapshot or changes its expiry; metadata only.
+  rpc UpdateSnapshot(UpdateSnapshotRequest) returns (UpdateSnapshotResponse) {
+    option (google.api.http) = {
+      patch: "/v1/projects/{project_id}/snapshots/{snapshot_id}"
+      body: "*"
+    };
+  }
+  // Deletes a snapshot (delete_snapshot). Branches restored from it stay.
+  rpc DeleteSnapshot(DeleteSnapshotRequest) returns (DeleteSnapshotResponse) {
+    option (google.api.http) = {delete: "/v1/projects/{project_id}/snapshots/{snapshot_id}"};
+  }
+  // Restores a READY snapshot. Without target_branch_id it creates a new
+  // root branch (create_timeline, detach_ancestor, and with endpoint
+  // settings start_compute). With target_branch_id it replaces that
+  // branch's data, keeping its ID, name, endpoints and connection strings
+  // (restore_branch, restart_compute for each endpoint); the old data
+  // stays as a backup branch, so protected branches may be restored, and
+  // the branch becomes a root branch.
+  rpc RestoreSnapshot(RestoreSnapshotRequest) returns (RestoreSnapshotResponse) {
+    option (google.api.http) = {
+      post: "/v1/projects/{project_id}/snapshots/{snapshot_id}/restore"
+      body: "*"
+    };
+  }
+  rpc GetBackupSchedule(GetBackupScheduleRequest) returns (GetBackupScheduleResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/branches/{branch_id}/backup_schedule"};
+  }
+  // Replaces a root branch's backup schedule; an empty one turns scheduled
+  // backups off. Snapshots already taken keep their expiry.
+  rpc UpdateBackupSchedule(UpdateBackupScheduleRequest) returns (UpdateBackupScheduleResponse) {
+    option (google.api.http) = {
+      put: "/v1/projects/{project_id}/branches/{branch_id}/backup_schedule"
+      body: "*"
+    };
+  }
+}
+
+message CreateSnapshotRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  // Default: "<branch>-manual-<time>".
+  string name = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 256
+  }];
+  // Point of the branch as "X/X" (hex). Without it and without timestamp:
+  // the head.
+  string lsn = 4 [(buf.validate.field).string.pattern = "^[0-9A-Fa-f]{1,8}/[0-9A-Fa-f]{1,8}$"];
+  // Point of the branch as a time, resolved to the last commit at or
+  // before it; it must lie inside the history the branch keeps.
+  google.protobuf.Timestamp timestamp = 5;
+  // Makes the snapshot expire: 1 hour to 366 days.
+  google.protobuf.Duration expires_in = 6 [(buf.validate.field).duration = {
+    gte: {seconds: 3600}
+    lte: {seconds: 31622400}
+  }];
+
+  option (buf.validate.message).cel = {
+    id: "create_snapshot.point"
+    message: "set at most one of lsn and timestamp"
+    expression: "this.lsn == '' || !has(this.timestamp)"
+  };
+}
+
+message CreateSnapshotResponse {
+  Snapshot snapshot = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}
+
+message GetSnapshotRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string snapshot_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message GetSnapshotResponse {
+  Snapshot snapshot = 1;
+}
+
+message ListSnapshotsRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message ListSnapshotsResponse {
+  repeated Snapshot snapshots = 1;
+}
+
+message UpdateSnapshotRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string snapshot_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  // Unset fields stay unchanged.
+  string name = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 256
+  }];
+  // Sets the expiry relative to now: zero clears it, otherwise 1 hour to
+  // 366 days.
+  google.protobuf.Duration expires_in = 4 [(buf.validate.field).cel = {
+    id: "update_snapshot.expires_in"
+    message: "expires_in must be zero or from 1 hour to 366 days"
+    expression: "this == duration('0s') || (this >= duration('3600s') && this <= duration('31622400s'))"
+  }];
+}
+
+message UpdateSnapshotResponse {
+  Snapshot snapshot = 1;
+}
+
+message DeleteSnapshotRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string snapshot_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message DeleteSnapshotResponse {
+  Snapshot snapshot = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}
+
+message RestoreSnapshotRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string snapshot_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  // The branch to restore onto; empty creates a new branch.
+  string target_branch_id = 3 [(buf.validate.field).string.uuid = true];
+  // Name of the new branch (default: a generated "br-…" name); only
+  // without target_branch_id.
+  string name = 4 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 256
+  }];
+  // Name of the backup branch that keeps the target's old data (default:
+  // "<name>_old_<time>"); only with target_branch_id.
+  string preserve_under_name = 5 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 256
+  }];
+  // Also create a read_write endpoint on the new branch; only without
+  // target_branch_id.
+  pigeon.endpoint.v1.ComputeSettings endpoint = 6;
+
+  option (buf.validate.message).cel = {
+    id: "restore_snapshot.target"
+    message: "name and endpoint are for a new branch, preserve_under_name for target_branch_id"
+    expression: "this.target_branch_id == '' ? this.preserve_under_name == '' : (this.name == '' && !has(this.endpoint))"
+  };
+}
+
+message RestoreSnapshotResponse {
+  // The new branch, or the target as it was before the restore.
+  pigeon.branch.v1.Branch branch = 1;
+  repeated pigeon.endpoint.v1.Endpoint endpoints = 2;
+  repeated pigeon.operation.v1.Operation operations = 3;
+}
+
+message GetBackupScheduleRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message GetBackupScheduleResponse {
+  repeated BackupSchedule schedules = 1;
+}
+
+message UpdateBackupScheduleRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  // At most one entry per frequency.
+  repeated BackupSchedule schedules = 3 [(buf.validate.field).repeated.max_items = 3];
+
+  option (buf.validate.message).cel = {
+    id: "backup_schedule.unique"
+    message: "at most one schedule per frequency"
+    expression: "this.schedules.map(s, s.frequency).unique()"
+  };
+}
+
+message UpdateBackupScheduleResponse {
+  repeated BackupSchedule schedules = 1;
+}

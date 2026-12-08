@@ -640,6 +640,7 @@ type ProjectLimits struct {
 	xxx_hidden_MaxReadReplicasPerBranch   int32                  `protobuf:"varint,14,opt,name=max_read_replicas_per_branch,json=maxReadReplicasPerBranch"`
 	xxx_hidden_MaxRolesPerBranch          int32                  `protobuf:"varint,15,opt,name=max_roles_per_branch,json=maxRolesPerBranch"`
 	xxx_hidden_Suspended                  bool                   `protobuf:"varint,16,opt,name=suspended"`
+	xxx_hidden_MaxSnapshots               int32                  `protobuf:"varint,17,opt,name=max_snapshots,json=maxSnapshots"`
 	XXX_raceDetectHookData                protoimpl.RaceDetectHookData
 	XXX_presence                          [1]uint32
 	unknownFields                         protoimpl.UnknownFields
@@ -783,84 +784,96 @@ func (x *ProjectLimits) GetSuspended() bool {
 	return false
 }
 
+func (x *ProjectLimits) GetMaxSnapshots() int32 {
+	if x != nil {
+		return x.xxx_hidden_MaxSnapshots
+	}
+	return 0
+}
+
 func (x *ProjectLimits) SetMinCu(v float64) {
 	x.xxx_hidden_MinCu = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 17)
 }
 
 func (x *ProjectLimits) SetMaxCu(v float64) {
 	x.xxx_hidden_MaxCu = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 17)
 }
 
 func (x *ProjectLimits) SetAllowFixedSizeCompute(v bool) {
 	x.xxx_hidden_AllowFixedSizeCompute = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 17)
 }
 
 func (x *ProjectLimits) SetSuspendTimeoutMinSeconds(v int64) {
 	x.xxx_hidden_SuspendTimeoutMinSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 17)
 }
 
 func (x *ProjectLimits) SetSuspendTimeoutMaxSeconds(v int64) {
 	x.xxx_hidden_SuspendTimeoutMaxSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 17)
 }
 
 func (x *ProjectLimits) SetAllowDisableSuspend(v bool) {
 	x.xxx_hidden_AllowDisableSuspend = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 17)
 }
 
 func (x *ProjectLimits) SetMaxActiveComputes(v int32) {
 	x.xxx_hidden_MaxActiveComputes = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 17)
 }
 
 func (x *ProjectLimits) SetHistoryRetentionMaxSeconds(v int64) {
 	x.xxx_hidden_HistoryRetentionMaxSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 17)
 }
 
 func (x *ProjectLimits) SetStorageQuotaBytes(v int64) {
 	x.xxx_hidden_StorageQuotaBytes = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 8, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 8, 17)
 }
 
 func (x *ProjectLimits) SetMaxSchemaOnlyBranchBytes(v int64) {
 	x.xxx_hidden_MaxSchemaOnlyBranchBytes = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 9, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 9, 17)
 }
 
 func (x *ProjectLimits) SetMaxBranches(v int32) {
 	x.xxx_hidden_MaxBranches = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 17)
 }
 
 func (x *ProjectLimits) SetMaxUnarchivedBranches(v int32) {
 	x.xxx_hidden_MaxUnarchivedBranches = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 11, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 11, 17)
 }
 
 func (x *ProjectLimits) SetMaxRootBranches(v int32) {
 	x.xxx_hidden_MaxRootBranches = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 12, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 12, 17)
 }
 
 func (x *ProjectLimits) SetMaxReadReplicasPerBranch(v int32) {
 	x.xxx_hidden_MaxReadReplicasPerBranch = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 13, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 13, 17)
 }
 
 func (x *ProjectLimits) SetMaxRolesPerBranch(v int32) {
 	x.xxx_hidden_MaxRolesPerBranch = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 14, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 14, 17)
 }
 
 func (x *ProjectLimits) SetSuspended(v bool) {
 	x.xxx_hidden_Suspended = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 15, 16)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 15, 17)
+}
+
+func (x *ProjectLimits) SetMaxSnapshots(v int32) {
+	x.xxx_hidden_MaxSnapshots = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 16, 17)
 }
 
 func (x *ProjectLimits) HasMinCu() bool {
@@ -975,6 +988,13 @@ func (x *ProjectLimits) HasSuspended() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 15)
 }
 
+func (x *ProjectLimits) HasMaxSnapshots() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 16)
+}
+
 func (x *ProjectLimits) ClearMinCu() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_MinCu = 0
@@ -1055,6 +1075,11 @@ func (x *ProjectLimits) ClearSuspended() {
 	x.xxx_hidden_Suspended = false
 }
 
+func (x *ProjectLimits) ClearMaxSnapshots() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 16)
+	x.xxx_hidden_MaxSnapshots = 0
+}
+
 type ProjectLimits_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -1083,6 +1108,9 @@ type ProjectLimits_builder struct {
 	MaxRolesPerBranch        *int32
 	// When true, Pigeon refuses connections and suspends every compute.
 	Suspended *bool
+	// Live snapshots of the project, manual and scheduled; 0 means no cap.
+	// A scheduled backup over the cap is skipped.
+	MaxSnapshots *int32
 }
 
 func (b0 ProjectLimits_builder) Build() *ProjectLimits {
@@ -1090,68 +1118,72 @@ func (b0 ProjectLimits_builder) Build() *ProjectLimits {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.MinCu != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 17)
 		x.xxx_hidden_MinCu = *b.MinCu
 	}
 	if b.MaxCu != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 17)
 		x.xxx_hidden_MaxCu = *b.MaxCu
 	}
 	if b.AllowFixedSizeCompute != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 17)
 		x.xxx_hidden_AllowFixedSizeCompute = *b.AllowFixedSizeCompute
 	}
 	if b.SuspendTimeoutMinSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 17)
 		x.xxx_hidden_SuspendTimeoutMinSeconds = *b.SuspendTimeoutMinSeconds
 	}
 	if b.SuspendTimeoutMaxSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 17)
 		x.xxx_hidden_SuspendTimeoutMaxSeconds = *b.SuspendTimeoutMaxSeconds
 	}
 	if b.AllowDisableSuspend != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 17)
 		x.xxx_hidden_AllowDisableSuspend = *b.AllowDisableSuspend
 	}
 	if b.MaxActiveComputes != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 17)
 		x.xxx_hidden_MaxActiveComputes = *b.MaxActiveComputes
 	}
 	if b.HistoryRetentionMaxSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 17)
 		x.xxx_hidden_HistoryRetentionMaxSeconds = *b.HistoryRetentionMaxSeconds
 	}
 	if b.StorageQuotaBytes != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 8, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 8, 17)
 		x.xxx_hidden_StorageQuotaBytes = *b.StorageQuotaBytes
 	}
 	if b.MaxSchemaOnlyBranchBytes != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 9, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 9, 17)
 		x.xxx_hidden_MaxSchemaOnlyBranchBytes = *b.MaxSchemaOnlyBranchBytes
 	}
 	if b.MaxBranches != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 17)
 		x.xxx_hidden_MaxBranches = *b.MaxBranches
 	}
 	if b.MaxUnarchivedBranches != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 11, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 11, 17)
 		x.xxx_hidden_MaxUnarchivedBranches = *b.MaxUnarchivedBranches
 	}
 	if b.MaxRootBranches != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 12, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 12, 17)
 		x.xxx_hidden_MaxRootBranches = *b.MaxRootBranches
 	}
 	if b.MaxReadReplicasPerBranch != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 13, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 13, 17)
 		x.xxx_hidden_MaxReadReplicasPerBranch = *b.MaxReadReplicasPerBranch
 	}
 	if b.MaxRolesPerBranch != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 14, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 14, 17)
 		x.xxx_hidden_MaxRolesPerBranch = *b.MaxRolesPerBranch
 	}
 	if b.Suspended != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 15, 16)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 15, 17)
 		x.xxx_hidden_Suspended = *b.Suspended
+	}
+	if b.MaxSnapshots != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 16, 17)
+		x.xxx_hidden_MaxSnapshots = *b.MaxSnapshots
 	}
 	return m0
 }
@@ -3068,7 +3100,7 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\bweekdays\x18\x01 \x03(\x05B\x14\xbaH\x11\x92\x01\x0e\b\x01\x10\a\x18\x01\"\x06\x1a\x04\x18\a(\x01R\bweekdays\x12H\n" +
 	"\n" +
 	"start_time\x18\x02 \x01(\tB)\xbaH&\xc8\x01\x01r!2\x1f^([01][0-9]|2[0-3]):[0-5][0-9]$R\tstartTime\x12D\n" +
-	"\bend_time\x18\x03 \x01(\tB)\xbaH&\xc8\x01\x01r!2\x1f^([01][0-9]|2[0-3]):[0-5][0-9]$R\aendTime\"\xba\x10\n" +
+	"\bend_time\x18\x03 \x01(\tB)\xbaH&\xc8\x01\x01r!2\x1f^([01][0-9]|2[0-3]):[0-5][0-9]$R\aendTime\"\xe8\x10\n" +
 	"\rProjectLimits\x12%\n" +
 	"\x06min_cu\x18\x01 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05minCu\x12%\n" +
 	"\x06max_cu\x18\x02 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05maxCu\x127\n" +
@@ -3087,7 +3119,8 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\x1cmax_read_replicas_per_branch\x18\x0e \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\x18maxReadReplicasPerBranch\x12;\n" +
 	"\x14max_roles_per_branch\x18\x0f \x01(\x05B\n" +
 	"\xbaH\a\x1a\x05\x18\xf4\x03(\x00R\x11maxRolesPerBranch\x12\x1c\n" +
-	"\tsuspended\x18\x10 \x01(\bR\tsuspended:\x8b\t\xbaH\x87\t\x1aj\n" +
+	"\tsuspended\x18\x10 \x01(\bR\tsuspended\x12,\n" +
+	"\rmax_snapshots\x18\x11 \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\fmaxSnapshots:\x8b\t\xbaH\x87\t\x1aj\n" +
 	"\x17project_limits.cu_range\x12\x1dmin_cu must not exceed max_cu\x1a0this.max_cu == 0.0 || this.min_cu <= this.max_cu\x1a\xc3\x01\n" +
 	"\x16project_limits.cu_size\x12>min_cu and max_cu must be 0, 0.25, 0.5 or a whole number of CU\x1ai[this.min_cu, this.max_cu].all(c, c == 0.0 || c == 0.25 || c == 0.5 || (c >= 1.0 && double(int(c)) == c))\x1a\xc7\x01\n" +
 	"\x1dproject_limits.suspend_bounds\x125suspend timeout bounds must be 0 or 60-604800 seconds\x1ao[this.suspend_timeout_min_seconds, this.suspend_timeout_max_seconds].all(s, s == 0 || (s >= 60 && s <= 604800))\x1a\xd6\x01\n" +

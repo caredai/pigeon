@@ -106,6 +106,8 @@ const (
 	Action_ACTION_SUSPEND_PROJECT           Action = 13
 	Action_ACTION_IMPORT_PGDATA             Action = 14
 	Action_ACTION_CREATE_SCHEMA_ONLY_BRANCH Action = 15
+	Action_ACTION_CREATE_SNAPSHOT           Action = 16
+	Action_ACTION_DELETE_SNAPSHOT           Action = 17
 )
 
 // Enum value maps for Action.
@@ -127,6 +129,8 @@ var (
 		13: "ACTION_SUSPEND_PROJECT",
 		14: "ACTION_IMPORT_PGDATA",
 		15: "ACTION_CREATE_SCHEMA_ONLY_BRANCH",
+		16: "ACTION_CREATE_SNAPSHOT",
+		17: "ACTION_DELETE_SNAPSHOT",
 	}
 	Action_value = map[string]int32{
 		"ACTION_UNSPECIFIED":               0,
@@ -145,6 +149,8 @@ var (
 		"ACTION_SUSPEND_PROJECT":           13,
 		"ACTION_IMPORT_PGDATA":             14,
 		"ACTION_CREATE_SCHEMA_ONLY_BRANCH": 15,
+		"ACTION_CREATE_SNAPSHOT":           16,
+		"ACTION_DELETE_SNAPSHOT":           17,
 	}
 )
 
@@ -1002,7 +1008,7 @@ const file_pigeon_operation_v1_operation_proto_rawDesc = "" +
 	"\rSTATUS_FAILED\x10\x05\x12\x10\n" +
 	"\fSTATUS_ERROR\x10\x06\x12\x15\n" +
 	"\x11STATUS_CANCELLING\x10\a\x12\x14\n" +
-	"\x10STATUS_CANCELLED\x10\b*\xc6\x03\n" +
+	"\x10STATUS_CANCELLED\x10\b*\xfe\x03\n" +
 	"\x06Action\x12\x16\n" +
 	"\x12ACTION_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16ACTION_CREATE_TIMELINE\x10\x01\x12\x1a\n" +
@@ -1020,7 +1026,9 @@ const file_pigeon_operation_v1_operation_proto_rawDesc = "" +
 	"\x14ACTION_DELETE_TENANT\x10\f\x12\x1a\n" +
 	"\x16ACTION_SUSPEND_PROJECT\x10\r\x12\x18\n" +
 	"\x14ACTION_IMPORT_PGDATA\x10\x0e\x12$\n" +
-	" ACTION_CREATE_SCHEMA_ONLY_BRANCH\x10\x0f2\xd5\x02\n" +
+	" ACTION_CREATE_SCHEMA_ONLY_BRANCH\x10\x0f\x12\x1a\n" +
+	"\x16ACTION_CREATE_SNAPSHOT\x10\x10\x12\x1a\n" +
+	"\x16ACTION_DELETE_SNAPSHOT\x10\x112\xd5\x02\n" +
 	"\x10OperationService\x12\xa3\x01\n" +
 	"\fGetOperation\x12(.pigeon.operation.v1.GetOperationRequest\x1a).pigeon.operation.v1.GetOperationResponse\">\x82\xd3\xe4\x93\x025\x123/v1/projects/{project_id}/operations/{operation_id}\x90\x02\x01\x12\x9a\x01\n" +
 	"\x0eListOperations\x12*.pigeon.operation.v1.ListOperationsRequest\x1a+.pigeon.operation.v1.ListOperationsResponse\"/\x82\xd3\xe4\x93\x02&\x12$/v1/projects/{project_id}/operations\x90\x02\x01B\xe1\x01\n" +

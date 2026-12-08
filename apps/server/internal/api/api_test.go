@@ -28,6 +28,7 @@ import (
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/operation/v1/operationv1connect"
 	projectv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1/projectv1connect"
+	"github.com/caredai/pigeon/libs/proto/gen/pigeon/snapshot/v1/snapshotv1connect"
 )
 
 const testToken = "test-api-token"
@@ -39,6 +40,7 @@ type clients struct {
 	endpoints endpointv1connect.EndpointServiceClient
 	ops       operationv1connect.OperationServiceClient
 	access    accessv1connect.AccessServiceClient
+	snapshots snapshotv1connect.SnapshotServiceClient
 	url       string
 	hc        *http.Client
 }
@@ -90,6 +92,7 @@ func newClients(t *testing.T, token string, opts ...connect.ClientOption) *clien
 		endpoints: endpointv1connect.NewEndpointServiceClient(hc, srv.URL, opts...),
 		ops:       operationv1connect.NewOperationServiceClient(hc, srv.URL, opts...),
 		access:    accessv1connect.NewAccessServiceClient(hc, srv.URL, opts...),
+		snapshots: snapshotv1connect.NewSnapshotServiceClient(hc, srv.URL, opts...),
 		url:       srv.URL,
 		hc:        hc,
 	}

@@ -155,6 +155,7 @@ func limitsToProto(l core.ProjectLimits) *projectv1.ProjectLimits {
 	out.SetMaxReadReplicasPerBranch(int32(l.MaxReadReplicasPerBranch))
 	out.SetMaxRolesPerBranch(int32(l.MaxRolesPerBranch))
 	out.SetSuspended(l.Suspended)
+	out.SetMaxSnapshots(int32(l.MaxSnapshots))
 	return out
 }
 
@@ -176,6 +177,7 @@ func limitsFromProto(l *projectv1.ProjectLimits) core.ProjectLimits {
 		MaxReadReplicasPerBranch: int(l.GetMaxReadReplicasPerBranch()),
 		MaxRolesPerBranch:        int(l.GetMaxRolesPerBranch()),
 		Suspended:                l.GetSuspended(),
+		MaxSnapshots:             int(l.GetMaxSnapshots()),
 	}
 }
 

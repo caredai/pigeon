@@ -1106,6 +1106,8 @@ components:
         - ACTION_SUSPEND_PROJECT
         - ACTION_IMPORT_PGDATA
         - ACTION_CREATE_SCHEMA_ONLY_BRANCH
+        - ACTION_CREATE_SNAPSHOT
+        - ACTION_DELETE_SNAPSHOT
     pigeon.operation.v1.GetOperationRequest:
       type: object
       properties:
@@ -1645,6 +1647,14 @@ components:
           type: boolean
           title: suspended
           description: When true, Pigeon refuses connections and suspends every compute.
+        maxSnapshots:
+          type: integer
+          title: max_snapshots
+          minimum: 0
+          format: int32
+          description: |-
+            Live snapshots of the project, manual and scheduled; 0 means no cap.
+             A scheduled backup over the cap is skipped.
       title: ProjectLimits
       additionalProperties: false
       description: |
@@ -1747,6 +1757,420 @@ components:
             $ref: '#/components/schemas/pigeon.operation.v1.Operation'
           title: operations
       title: UpdateProjectResponse
+      additionalProperties: false
+    pigeon.snapshot.v1.BackupSchedule:
+      type: object
+      properties:
+        frequency:
+          not:
+            enum:
+              - FREQUENCY_UNSPECIFIED
+          title: frequency
+          $ref: '#/components/schemas/pigeon.snapshot.v1.Frequency'
+        hour:
+          type: integer
+          title: hour
+          maximum: 23
+          minimum: 0
+          format: int32
+          description: 0–23, UTC.
+        weekday:
+          type: integer
+          title: weekday
+          maximum: 7
+          minimum: 0
+          format: int32
+          description: ISO weekday (1 = Monday … 7 = Sunday); weekly only.
+        dayOfMonth:
+          type: integer
+          title: day_of_month
+          maximum: 28
+          minimum: 0
+          format: int32
+          description: 1–28; monthly only.
+        retention:
+          title: retention
+          description: |
+            How long each snapshot is kept: 1 hour to 366 days, whole seconds.
+            duration.gte = 3600s
+            duration.lte = 31622400s
+          $ref: '#/components/schemas/google.protobuf.Duration'
+        nextSnapshotTime:
+          title: next_snapshot_time
+          description: The next slot the schedule takes a snapshot at. Output only.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: BackupSchedule
+      required:
+        - frequency
+        - retention
+      additionalProperties: false
+      description: |
+        One entry of a root branch's backup schedule: a snapshot of the branch's
+         head at hour (UTC) every day, every week on weekday, or every month on
+         day_of_month, which expires retention later.
+        backup_schedule.day_of_month // day_of_month (1–28) is required for a monthly schedule and only for it
+        backup_schedule.weekday // weekday (1–7) is required for a weekly schedule and only for it
+    pigeon.snapshot.v1.CreateSnapshotRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+        name:
+          type: string
+          title: name
+          maxLength: 256
+          minLength: 1
+          description: 'Default: "<branch>-manual-<time>".'
+        lsn:
+          type: string
+          title: lsn
+          pattern: ^[0-9A-Fa-f]{1,8}/[0-9A-Fa-f]{1,8}$
+          description: |-
+            Point of the branch as "X/X" (hex). Without it and without timestamp:
+             the head.
+        timestamp:
+          title: timestamp
+          description: |-
+            Point of the branch as a time, resolved to the last commit at or
+             before it; it must lie inside the history the branch keeps.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        expiresIn:
+          title: expires_in
+          description: |
+            Makes the snapshot expire: 1 hour to 366 days.
+            duration.gte = 3600s
+            duration.lte = 31622400s
+          $ref: '#/components/schemas/google.protobuf.Duration'
+      title: CreateSnapshotRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+      description: |
+        create_snapshot.point // set at most one of lsn and timestamp
+    pigeon.snapshot.v1.CreateSnapshotResponse:
+      type: object
+      properties:
+        snapshot:
+          title: snapshot
+          $ref: '#/components/schemas/pigeon.snapshot.v1.Snapshot'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: CreateSnapshotResponse
+      additionalProperties: false
+    pigeon.snapshot.v1.DeleteSnapshotRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        snapshotId:
+          type: string
+          title: snapshot_id
+          format: uuid
+      title: DeleteSnapshotRequest
+      required:
+        - projectId
+        - snapshotId
+      additionalProperties: false
+    pigeon.snapshot.v1.DeleteSnapshotResponse:
+      type: object
+      properties:
+        snapshot:
+          title: snapshot
+          $ref: '#/components/schemas/pigeon.snapshot.v1.Snapshot'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: DeleteSnapshotResponse
+      additionalProperties: false
+    pigeon.snapshot.v1.Frequency:
+      type: string
+      title: Frequency
+      enum:
+        - FREQUENCY_UNSPECIFIED
+        - FREQUENCY_DAILY
+        - FREQUENCY_WEEKLY
+        - FREQUENCY_MONTHLY
+    pigeon.snapshot.v1.GetBackupScheduleRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+      title: GetBackupScheduleRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.snapshot.v1.GetBackupScheduleResponse:
+      type: object
+      properties:
+        schedules:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.snapshot.v1.BackupSchedule'
+          title: schedules
+      title: GetBackupScheduleResponse
+      additionalProperties: false
+    pigeon.snapshot.v1.GetSnapshotRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        snapshotId:
+          type: string
+          title: snapshot_id
+          format: uuid
+      title: GetSnapshotRequest
+      required:
+        - projectId
+        - snapshotId
+      additionalProperties: false
+    pigeon.snapshot.v1.GetSnapshotResponse:
+      type: object
+      properties:
+        snapshot:
+          title: snapshot
+          $ref: '#/components/schemas/pigeon.snapshot.v1.Snapshot'
+      title: GetSnapshotResponse
+      additionalProperties: false
+    pigeon.snapshot.v1.ListSnapshotsRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+      title: ListSnapshotsRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.snapshot.v1.ListSnapshotsResponse:
+      type: object
+      properties:
+        snapshots:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.snapshot.v1.Snapshot'
+          title: snapshots
+      title: ListSnapshotsResponse
+      additionalProperties: false
+    pigeon.snapshot.v1.RestoreSnapshotRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        snapshotId:
+          type: string
+          title: snapshot_id
+          format: uuid
+        targetBranchId:
+          type: string
+          title: target_branch_id
+          format: uuid
+          description: The branch to restore onto; empty creates a new branch.
+        name:
+          type: string
+          title: name
+          maxLength: 256
+          minLength: 1
+          description: |-
+            Name of the new branch (default: a generated "br-…" name); only
+             without target_branch_id.
+        preserveUnderName:
+          type: string
+          title: preserve_under_name
+          maxLength: 256
+          minLength: 1
+          description: |-
+            Name of the backup branch that keeps the target's old data (default:
+             "<name>_old_<time>"); only with target_branch_id.
+        endpoint:
+          title: endpoint
+          description: |-
+            Also create a read_write endpoint on the new branch; only without
+             target_branch_id.
+          $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeSettings'
+      title: RestoreSnapshotRequest
+      required:
+        - projectId
+        - snapshotId
+      additionalProperties: false
+      description: |
+        restore_snapshot.target // name and endpoint are for a new branch, preserve_under_name for target_branch_id
+    pigeon.snapshot.v1.RestoreSnapshotResponse:
+      type: object
+      properties:
+        branch:
+          title: branch
+          description: The new branch, or the target as it was before the restore.
+          $ref: '#/components/schemas/pigeon.branch.v1.Branch'
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+          title: endpoints
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: RestoreSnapshotResponse
+      additionalProperties: false
+    pigeon.snapshot.v1.Snapshot:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: UUIDv7.
+        projectId:
+          type: string
+          title: project_id
+        name:
+          type: string
+          title: name
+        sourceBranchId:
+          type: string
+          title: source_branch_id
+          description: The root branch it was taken of; the branch may be deleted since.
+        lsn:
+          type: string
+          title: lsn
+          description: |-
+            Point of the source branch as "X/X" (hex); empty while a snapshot of
+             the head is CREATING.
+        state:
+          title: state
+          $ref: '#/components/schemas/pigeon.snapshot.v1.State'
+        sourceTimestamp:
+          title: source_timestamp
+          description: |-
+            Set when the snapshot was requested by time; lsn is the last commit at
+             or before it.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        frequency:
+          title: frequency
+          description: The backup schedule that took it; unspecified for a manual snapshot.
+          $ref: '#/components/schemas/pigeon.snapshot.v1.Frequency'
+        expireTime:
+          title: expire_time
+          description: When the snapshot is deleted; unset keeps it until DeleteSnapshot.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        createTime:
+          title: create_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updateTime:
+          title: update_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Snapshot
+      additionalProperties: false
+      description: |-
+        A Snapshot is a point of a root branch kept independently of the
+         project's history window, until it is deleted or expires. Its storage is
+         a Neon timeline that branches from the source branch's timeline at the
+         snapshot's LSN and is archived. Snapshots outlive their source branch.
+    pigeon.snapshot.v1.State:
+      type: string
+      title: State
+      enum:
+        - STATE_UNSPECIFIED
+        - STATE_CREATING
+        - STATE_READY
+        - STATE_FAILED
+    pigeon.snapshot.v1.UpdateBackupScheduleRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+        schedules:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.snapshot.v1.BackupSchedule'
+          title: schedules
+          maxItems: 3
+          description: At most one entry per frequency.
+      title: UpdateBackupScheduleRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+      description: |
+        backup_schedule.unique // at most one schedule per frequency
+    pigeon.snapshot.v1.UpdateBackupScheduleResponse:
+      type: object
+      properties:
+        schedules:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.snapshot.v1.BackupSchedule'
+          title: schedules
+      title: UpdateBackupScheduleResponse
+      additionalProperties: false
+    pigeon.snapshot.v1.UpdateSnapshotRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        snapshotId:
+          type: string
+          title: snapshot_id
+          format: uuid
+        name:
+          type: string
+          title: name
+          maxLength: 256
+          minLength: 1
+          description: Unset fields stay unchanged.
+        expiresIn:
+          title: expires_in
+          description: |
+            Sets the expiry relative to now: zero clears it, otherwise 1 hour to
+             366 days.
+            update_snapshot.expires_in // expires_in must be zero or from 1 hour to 366 days
+          $ref: '#/components/schemas/google.protobuf.Duration'
+      title: UpdateSnapshotRequest
+      required:
+        - projectId
+        - snapshotId
+      additionalProperties: false
+    pigeon.snapshot.v1.UpdateSnapshotResponse:
+      type: object
+      properties:
+        snapshot:
+          title: snapshot
+          $ref: '#/components/schemas/pigeon.snapshot.v1.Snapshot'
+      title: UpdateSnapshotResponse
       additionalProperties: false
 security:
   - apiKey: []
@@ -2179,6 +2603,94 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/pigeon.branch.v1.UpdateBranchResponse'
+  /v1/projects/{projectId}/branches/{branchId}/backup_schedule:
+    get:
+      tags:
+        - SnapshotService
+      summary: GetBackupSchedule
+      operationId: pigeon.snapshot.v1.SnapshotService.GetBackupSchedule
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.snapshot.v1.GetBackupScheduleResponse'
+    put:
+      tags:
+        - SnapshotService
+      summary: UpdateBackupSchedule
+      description: |-
+        Replaces a root branch's backup schedule; an empty one turns scheduled
+         backups off. Snapshots already taken keep their expiry.
+      operationId: pigeon.snapshot.v1.SnapshotService.UpdateBackupSchedule
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                schedules:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/pigeon.snapshot.v1.BackupSchedule'
+                  title: schedules
+                  maxItems: 3
+                  description: At most one entry per frequency.
+              title: UpdateBackupScheduleRequest
+              additionalProperties: false
+              description: |
+                backup_schedule.unique // at most one schedule per frequency
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.snapshot.v1.UpdateBackupScheduleResponse'
   /v1/projects/{projectId}/branches/{branchId}/databases:
     get:
       tags:
@@ -2629,6 +3141,81 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/pigeon.access.v1.ResetRolePasswordResponse'
+  /v1/projects/{projectId}/branches/{branchId}/snapshots:
+    post:
+      tags:
+        - SnapshotService
+      summary: CreateSnapshot
+      description: |-
+        Takes a snapshot of a root branch at its head, at lsn or at timestamp
+         (create_snapshot). FAILED_PRECONDITION / RESOURCE_EXHAUSTED as for
+         branches; RESOURCE_EXHAUSTED above max_snapshots.
+      operationId: pigeon.snapshot.v1.SnapshotService.CreateSnapshot
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  title: name
+                  maxLength: 256
+                  minLength: 1
+                  description: 'Default: "<branch>-manual-<time>".'
+                lsn:
+                  type: string
+                  title: lsn
+                  pattern: ^[0-9A-Fa-f]{1,8}/[0-9A-Fa-f]{1,8}$
+                  description: |-
+                    Point of the branch as "X/X" (hex). Without it and without timestamp:
+                     the head.
+                timestamp:
+                  title: timestamp
+                  description: |-
+                    Point of the branch as a time, resolved to the last commit at or
+                     before it; it must lie inside the history the branch keeps.
+                  $ref: '#/components/schemas/google.protobuf.Timestamp'
+                expiresIn:
+                  title: expires_in
+                  description: |
+                    Makes the snapshot expire: 1 hour to 366 days.
+                    duration.gte = 3600s
+                    duration.lte = 31622400s
+                  $ref: '#/components/schemas/google.protobuf.Duration'
+              title: CreateSnapshotRequest
+              additionalProperties: false
+              description: |
+                create_snapshot.point // set at most one of lsn and timestamp
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.snapshot.v1.CreateSnapshotResponse'
   /v1/projects/{projectId}/endpoints:
     get:
       tags:
@@ -3059,6 +3646,237 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/pigeon.project.v1.RecoverProjectResponse'
+  /v1/projects/{projectId}/snapshots:
+    get:
+      tags:
+        - SnapshotService
+      summary: ListSnapshots
+      operationId: pigeon.snapshot.v1.SnapshotService.ListSnapshots
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.snapshot.v1.ListSnapshotsResponse'
+  /v1/projects/{projectId}/snapshots/{snapshotId}:
+    get:
+      tags:
+        - SnapshotService
+      summary: GetSnapshot
+      operationId: pigeon.snapshot.v1.SnapshotService.GetSnapshot
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: snapshotId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: snapshot_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.snapshot.v1.GetSnapshotResponse'
+    delete:
+      tags:
+        - SnapshotService
+      summary: DeleteSnapshot
+      description: Deletes a snapshot (delete_snapshot). Branches restored from it stay.
+      operationId: pigeon.snapshot.v1.SnapshotService.DeleteSnapshot
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: snapshotId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: snapshot_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.snapshot.v1.DeleteSnapshotResponse'
+    patch:
+      tags:
+        - SnapshotService
+      summary: UpdateSnapshot
+      description: Renames a snapshot or changes its expiry; metadata only.
+      operationId: pigeon.snapshot.v1.SnapshotService.UpdateSnapshot
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: snapshotId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: snapshot_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  title: name
+                  maxLength: 256
+                  minLength: 1
+                  description: Unset fields stay unchanged.
+                expiresIn:
+                  title: expires_in
+                  description: |
+                    Sets the expiry relative to now: zero clears it, otherwise 1 hour to
+                     366 days.
+                    update_snapshot.expires_in // expires_in must be zero or from 1 hour to 366 days
+                  $ref: '#/components/schemas/google.protobuf.Duration'
+              title: UpdateSnapshotRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.snapshot.v1.UpdateSnapshotResponse'
+  /v1/projects/{projectId}/snapshots/{snapshotId}/restore:
+    post:
+      tags:
+        - SnapshotService
+      summary: RestoreSnapshot
+      description: |-
+        Restores a READY snapshot. Without target_branch_id it creates a new
+         root branch (create_timeline, detach_ancestor, and with endpoint
+         settings start_compute). With target_branch_id it replaces that
+         branch's data, keeping its ID, name, endpoints and connection strings
+         (restore_branch, restart_compute for each endpoint); the old data
+         stays as a backup branch, so protected branches may be restored, and
+         the branch becomes a root branch.
+      operationId: pigeon.snapshot.v1.SnapshotService.RestoreSnapshot
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: snapshotId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: snapshot_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                targetBranchId:
+                  type: string
+                  title: target_branch_id
+                  format: uuid
+                  description: The branch to restore onto; empty creates a new branch.
+                name:
+                  type: string
+                  title: name
+                  maxLength: 256
+                  minLength: 1
+                  description: |-
+                    Name of the new branch (default: a generated "br-…" name); only
+                     without target_branch_id.
+                preserveUnderName:
+                  type: string
+                  title: preserve_under_name
+                  maxLength: 256
+                  minLength: 1
+                  description: |-
+                    Name of the backup branch that keeps the target's old data (default:
+                     "<name>_old_<time>"); only with target_branch_id.
+                endpoint:
+                  title: endpoint
+                  description: |-
+                    Also create a read_write endpoint on the new branch; only without
+                     target_branch_id.
+                  $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeSettings'
+              title: RestoreSnapshotRequest
+              additionalProperties: false
+              description: |
+                restore_snapshot.target // name and endpoint are for a new branch, preserve_under_name for target_branch_id
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.snapshot.v1.RestoreSnapshotResponse'
 tags:
   - name: OperationService
   - name: AccessService
@@ -3069,3 +3887,4 @@ tags:
   - name: EndpointService
   - name: BranchService
   - name: ProjectService
+  - name: SnapshotService

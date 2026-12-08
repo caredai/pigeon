@@ -385,6 +385,7 @@ func (t *Tx) PurgeProject(ctx context.Context, id string, at time.Time) error {
 		func() error { return t.q.PurgeDatabases(ctx, pid) },
 		func() error { return t.q.PurgeRoles(ctx, pid) },
 		func() error { return t.q.PurgeIPAllowRules(ctx, pid) },
+		func() error { return t.q.DeleteTenantShards(ctx, r.TenantID) },
 		func() error {
 			_, err := t.q.MarkProjectPurged(ctx, db.MarkProjectPurgedParams{ID: pid, PurgedAt: &at})
 			return err

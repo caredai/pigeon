@@ -68,6 +68,30 @@ func (q *Queries) GetProject(ctx context.Context, id uuid.UUID) (Project, error)
 	return i, err
 }
 
+const getProjectByTenant = `-- name: GetProjectByTenant :one
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at FROM projects WHERE tenant_id = $1
+`
+
+func (q *Queries) GetProjectByTenant(ctx context.Context, tenantID string) (Project, error) {
+	row := q.db.QueryRow(ctx, getProjectByTenant, tenantID)
+	var i Project
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.RegionID,
+		&i.TenantID,
+		&i.PgVersion,
+		&i.HistoryRetentionSeconds,
+		&i.Limits,
+		&i.Defaults,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.PurgedAt,
+	)
+	return i, err
+}
+
 const getProjectForUpdate = `-- name: GetProjectForUpdate :one
 SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at FROM projects WHERE id = $1 FOR UPDATE
 `

@@ -118,6 +118,17 @@ type Role struct {
 	DeletedAt     *time.Time
 }
 
+type TenantShard struct {
+	TenantID      string
+	ShardNumber   int16
+	ShardCount    int16
+	StripeSize    int64
+	NodeID        int64
+	PageserverUrl string
+	PreferredAz   string
+	UpdatedAt     time.Time
+}
+
 type Timeline struct {
 	TimelineID         string
 	ProjectID          uuid.UUID

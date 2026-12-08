@@ -271,6 +271,12 @@ func TestCoreStorePurgeProject(t *testing.T) {
 				func() error {
 					return tx.ReplaceIPAllowRules(ctx, p.ID, []core.IPAllowRule{{Pattern: "10.0.0.0/8"}}, now)
 				},
+				func() error {
+					return tx.PutTenantShards(ctx, &core.TenantShards{
+						TenantID: p.TenantID, UpdatedAt: now,
+						Shards: []core.TenantShard{{NodeID: 1, PageserverURL: "postgres://no_user@ps-1:6400"}},
+					})
+				},
 			} {
 				if err := f(); err != nil {
 					return err
@@ -355,9 +361,15 @@ func TestCoreStorePurgeProject(t *testing.T) {
 		if rules, err := tx.ListIPAllowRules(ctx, p.ID); err != nil || len(rules) != 0 {
 			t.Errorf("allowlist: %v %v", rules, err)
 		}
+		if _, err := tx.GetTenantShards(ctx, p.TenantID); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("shards: %v", err)
+		}
 		// The other projects keep theirs.
 		if rules, err := tx.ListIPAllowRules(ctx, recent.ID); err != nil || len(rules) != 1 {
 			t.Errorf("other allowlist: %v %v", rules, err)
+		}
+		if _, err := tx.GetTenantShards(ctx, recent.TenantID); err != nil {
+			t.Errorf("other shards: %v", err)
 		}
 		return nil
 	})

@@ -44,6 +44,9 @@ type Tx interface {
 	CreateProject(ctx context.Context, p *Project) error
 	// GetProject returns a project, including a soft-deleted one.
 	GetProject(ctx context.Context, id string) (Project, error)
+	// GetProjectByTenant returns the project of a tenant, including a
+	// soft-deleted one.
+	GetProjectByTenant(ctx context.Context, tenant pgident.TenantID) (Project, error)
 	// LockProject is GetProject plus a row lock held until the transaction
 	// ends. Every mutation of a project's resources takes it first, which
 	// serializes the Operation conflict check per project.
@@ -64,8 +67,17 @@ type Tx interface {
 	// databases and IP allowlist, so no credential outlives the tenant.
 	// The project, branch, endpoint and timeline rows stay as tombstones;
 	// Operations and compute events stay as the audit log and metering
-	// history. Purging again changes nothing.
+	// history. It also forgets where the tenant's shards were attached.
+	// Purging again changes nothing.
 	PurgeProject(ctx context.Context, id string, at time.Time) error
+
+	// GetTenantShards returns where a tenant's shards are attached, or
+	// ErrNotFound if storage_controller has not reported it yet. The
+	// tenant need not belong to a project.
+	GetTenantShards(ctx context.Context, tenant pgident.TenantID) (TenantShards, error)
+	// PutTenantShards replaces what is stored for ts.TenantID with ts,
+	// which must pass TenantShards.Validate.
+	PutTenantShards(ctx context.Context, ts *TenantShards) error
 
 	// CreateTimeline inserts t in TimelineCreating.
 	CreateTimeline(ctx context.Context, t *Timeline) error

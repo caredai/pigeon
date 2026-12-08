@@ -57,3 +57,6 @@ DELETE FROM ip_allow_rules WHERE project_id = @project_id;
 UPDATE projects
 SET name = @name, history_retention_seconds = @history_retention_seconds, limits = @limits, defaults = @defaults, updated_at = @updated_at
 WHERE id = @id AND deleted_at IS NULL;
+
+-- name: GetProjectByTenant :one
+SELECT * FROM projects WHERE tenant_id = @tenant_id;

@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/caredai/pigeon/libs/pgident"
@@ -59,3 +61,71 @@ type StorageTimeline struct {
 // a conflicting timeline, a branch point outside the history window, an
 // archived ancestor, a malformed request.
 var ErrStorageRejected = errors.New("storage rejected the request")
+
+// TenantShards is where storage placed a tenant: the pageserver of each
+// shard, as storage_controller reports it with notify-attach (architecture
+// §5.1). Compute specs take their pageserver_connection_info from it.
+type TenantShards struct {
+	TenantID pgident.TenantID
+	// Count is the shard count: 0 for an unsharded tenant (one shard,
+	// number 0), otherwise the number of shards (at least 2).
+	Count uint8
+	// StripeSize is in 8 KiB pages; 0 for an unsharded tenant.
+	StripeSize uint32
+	// PreferredAZ is the availability zone storage prefers for the
+	// tenant's computes; empty if none.
+	PreferredAZ string
+	// Shards are ordered by Number.
+	Shards    []TenantShard
+	UpdatedAt time.Time
+}
+
+// TenantShard is the pageserver one shard is attached to.
+type TenantShard struct {
+	Number uint8
+	// NodeID is the pageserver's storage_controller node ID.
+	NodeID uint64
+	// PageserverURL is the pageserver's libpq address,
+	// postgres[ql]://[user@]host:port.
+	PageserverURL string
+}
+
+// Validate checks that ts describes every shard of one tenant exactly once
+// and orders them by number.
+func (ts *TenantShards) Validate() error {
+	if ts.TenantID.IsZero() {
+		return invalidf("tenant ID is required")
+	}
+	want := max(int(ts.Count), 1)
+	switch {
+	case ts.Count == 1:
+		return invalidf("tenant %s: a 1-shard tenant is unsharded (count 0)", ts.TenantID)
+	case ts.Count == 0 && ts.StripeSize != 0:
+		return invalidf("tenant %s: an unsharded tenant has no stripe size", ts.TenantID)
+	case ts.Count > 1 && ts.StripeSize == 0:
+		return invalidf("tenant %s: a sharded tenant needs a stripe size", ts.TenantID)
+	case len(ts.Shards) != want:
+		return invalidf("tenant %s: %d shards listed, want %d", ts.TenantID, len(ts.Shards), want)
+	}
+	slices.SortFunc(ts.Shards, func(a, b TenantShard) int { return int(a.Number) - int(b.Number) })
+	for i, sh := range ts.Shards {
+		if int(sh.Number) != i {
+			return invalidf("tenant %s: shard %d is missing or listed twice", ts.TenantID, i)
+		}
+		if sh.NodeID == 0 {
+			return invalidf("tenant %s: shard %d has no node", ts.TenantID, i)
+		}
+		if !strings.HasPrefix(sh.PageserverURL, "postgresql://") && !strings.HasPrefix(sh.PageserverURL, "postgres://") {
+			return invalidf("tenant %s: shard %d: pageserver URL %q is not a postgres:// URL", ts.TenantID, i, sh.PageserverURL)
+		}
+	}
+	return nil
+}
+
+// SamePlacement reports whether ts and o put the tenant's shards on the
+// same pageservers with the same layout, so computes need no new
+// connection info. PreferredAZ and UpdatedAt do not count.
+func (ts *TenantShards) SamePlacement(o *TenantShards) bool {
+	return ts.TenantID == o.TenantID && ts.Count == o.Count && ts.StripeSize == o.StripeSize &&
+		slices.Equal(ts.Shards, o.Shards)
+}

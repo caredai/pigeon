@@ -25,6 +25,7 @@ type Querier interface {
 	CreateProject(ctx context.Context, arg CreateProjectParams) error
 	CreateTimeline(ctx context.Context, arg CreateTimelineParams) error
 	DeleteIPAllowRules(ctx context.Context, projectID uuid.UUID) error
+	DeleteTenantShards(ctx context.Context, tenantID string) error
 	GetBranch(ctx context.Context, id uuid.UUID) (Branch, error)
 	GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branch, error)
 	GetDatabase(ctx context.Context, arg GetDatabaseParams) (Database, error)
@@ -33,8 +34,10 @@ type Querier interface {
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
 	GetOperation(ctx context.Context, arg GetOperationParams) (Operation, error)
 	GetProject(ctx context.Context, id uuid.UUID) (Project, error)
+	GetProjectByTenant(ctx context.Context, tenantID string) (Project, error)
 	GetProjectForUpdate(ctx context.Context, id uuid.UUID) (Project, error)
 	GetRole(ctx context.Context, arg GetRoleParams) (Role, error)
+	GetTenantShards(ctx context.Context, tenantID string) ([]TenantShard, error)
 	GetTimeline(ctx context.Context, timelineID string) (Timeline, error)
 	HasChildBranches(ctx context.Context, id uuid.UUID) (bool, error)
 	// The Operations that must finish before Operation @id may run: earlier
@@ -44,6 +47,7 @@ type Querier interface {
 	HasEarlierUnfinishedOperation(ctx context.Context, arg HasEarlierUnfinishedOperationParams) (bool, error)
 	InsertComputeEvent(ctx context.Context, arg InsertComputeEventParams) error
 	InsertIPAllowRule(ctx context.Context, arg InsertIPAllowRuleParams) error
+	InsertTenantShard(ctx context.Context, arg InsertTenantShardParams) error
 	ListBranches(ctx context.Context, projectID uuid.UUID) ([]Branch, error)
 	ListDatabases(ctx context.Context, branchID uuid.UUID) ([]Database, error)
 	ListDeletedDatabases(ctx context.Context, branchID uuid.UUID) ([]string, error)

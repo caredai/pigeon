@@ -65,6 +65,7 @@ type state struct {
 	idem       map[idemKey]core.IdempotencyRecord
 	access     map[string]access
 	ipRules    map[string][]core.IPAllowRule
+	shards     map[pgident.TenantID]core.TenantShards
 }
 
 func newState() *state {
@@ -79,6 +80,7 @@ func newState() *state {
 		idem:       map[idemKey]core.IdempotencyRecord{},
 		access:     map[string]access{},
 		ipRules:    map[string][]core.IPAllowRule{},
+		shards:     map[pgident.TenantID]core.TenantShards{},
 	}
 }
 
@@ -96,6 +98,7 @@ func (s *state) clone() *state {
 		idem:       maps.Clone(s.idem),
 		access:     maps.Clone(s.access),
 		ipRules:    maps.Clone(s.ipRules),
+		shards:     maps.Clone(s.shards),
 	}
 }
 
@@ -308,6 +311,49 @@ func (tx *Tx) GetProject(_ context.Context, id string) (core.Project, error) {
 	return p, nil
 }
 
+// GetProjectByTenant implements core.Tx.
+func (tx *Tx) GetProjectByTenant(_ context.Context, tenant pgident.TenantID) (core.Project, error) {
+	for _, p := range tx.st.projects {
+		if p.TenantID == tenant {
+			return p, nil
+		}
+	}
+	return core.Project{}, notFound("tenant", tenant.String())
+}
+
+// GetTenantShards implements core.Tx.
+func (tx *Tx) GetTenantShards(_ context.Context, tenant pgident.TenantID) (core.TenantShards, error) {
+	ts, ok := tx.st.shards[tenant]
+	if !ok {
+		return core.TenantShards{}, notFound("shards of tenant", tenant.String())
+	}
+	ts.Shards = slices.Clone(ts.Shards)
+	return ts, nil
+}
+
+// PutTenantShards implements core.Tx.
+func (tx *Tx) PutTenantShards(_ context.Context, ts *core.TenantShards) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	if err := ts.Validate(); err != nil {
+		return err
+	}
+	v := *ts
+	v.Shards = slices.Clone(ts.Shards)
+	tx.st.shards[ts.TenantID] = v
+	return nil
+}
+
+// SetTenantShards stores ts as if storage_controller had reported it.
+func (s *Store) SetTenantShards(ts core.TenantShards) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.state.clone()
+	st.shards[ts.TenantID] = ts
+	s.state = st
+}
+
 // LockProject implements core.Tx. Transactions are serial, so it is
 // GetProject.
 func (tx *Tx) LockProject(ctx context.Context, id string) (core.Project, error) {
@@ -460,6 +506,7 @@ func (tx *Tx) PurgeProject(_ context.Context, id string, at time.Time) error {
 		}
 	}
 	delete(tx.st.ipRules, id)
+	delete(tx.st.shards, p.TenantID)
 	p.PurgedAt, p.UpdatedAt = &at, at
 	tx.st.projects[id] = p
 	return nil

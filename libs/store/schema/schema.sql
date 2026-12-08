@@ -191,3 +191,21 @@ CREATE TABLE compute_events (
 );
 
 CREATE INDEX compute_events_project_idx ON compute_events (project_id, at);
+
+-- Where storage_controller attached each tenant shard (notify-attach,
+-- architecture §5.1). Keyed by tenant, not project: storage may report a
+-- tenant before or after Pigeon knows it. Each notification replaces all
+-- rows of its tenant, so the per-tenant columns repeat on every row.
+CREATE TABLE tenant_shards (
+    tenant_id      text        NOT NULL CHECK (tenant_id ~ '^[0-9a-f]{32}$'),
+    shard_number   smallint    NOT NULL CHECK (shard_number >= 0 AND shard_number < 256),
+    -- 0: unsharded (one shard, number 0).
+    shard_count    smallint    NOT NULL CHECK (shard_count = 0 OR shard_count BETWEEN 2 AND 255),
+    stripe_size    bigint      NOT NULL CHECK (stripe_size >= 0 AND stripe_size < 4294967296),
+    node_id        bigint      NOT NULL CHECK (node_id > 0),
+    pageserver_url text        NOT NULL,
+    preferred_az   text        NOT NULL DEFAULT '',
+    updated_at     timestamptz NOT NULL,
+    PRIMARY KEY (tenant_id, shard_number),
+    CONSTRAINT tenant_shards_number_check CHECK (shard_number < greatest(shard_count, 1))
+);

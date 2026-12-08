@@ -103,7 +103,7 @@ func decodeHook(r io.Reader, v any) error {
 		return fmt.Errorf("%w: hook body too large", ErrHookFatal)
 	}
 	if err := json.Unmarshal(b, v); err != nil {
-		return fmt.Errorf("%w: hook body: %v", ErrHookFatal, err)
+		return fmt.Errorf("%w: hook body: %w", ErrHookFatal, err)
 	}
 	return nil
 }

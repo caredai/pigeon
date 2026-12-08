@@ -6,6 +6,7 @@ use (
 	./libs/control
 	./libs/core
 	./libs/crypto
+	./libs/jobs
 	./libs/neon
 	./libs/pgident
 	./libs/proto

@@ -97,8 +97,99 @@ func (s *Service) NotifyAttach(ctx context.Context, ts core.TenantShards) (Attac
 	return out, nil
 }
 
-// Placements reads the tenant placements NotifyAttach recorded; compute
-// specs take their pageservers from them.
+// SafekeepersResult is what NotifySafekeepers did.
+type SafekeepersResult struct {
+	// Changed is true when the notification carried a newer generation
+	// than the stored one, and false for a repeat or a stale one.
+	Changed bool
+	// Operations are the apply_config Operations that push the new
+	// safekeepers to running computes of the timeline.
+	Operations []core.Operation
+}
+
+// NotifySafekeepers records a timeline's safekeepers and membership
+// generation as storage_controller reported them (its notify-safekeepers
+// hook, architecture §5.1) and, if the generation is newer than the
+// stored one, schedules apply_config for every compute that is starting,
+// active or restarting on a live branch whose current timeline it is.
+// Read-only computes are included: they stream WAL from the safekeepers
+// too. All of this commits in one transaction, like NotifyAttach, whose
+// reasoning about locks and conflict checks applies unchanged.
+//
+// storage_controller sends a generation at most once successfully and
+// retries until it gets a 2xx, and notifications of one timeline may
+// overtake each other, so only a strictly newer generation counts: a
+// repeat or an older one changes nothing (compute_hook.rs
+// ComputeHookTimeline::update does the same on the sending side).
+//
+// A timeline without a project, or of a deleted project, is recorded and
+// otherwise ignored.
+func (s *Service) NotifySafekeepers(ctx context.Context, ts core.TimelineSafekeepers) (SafekeepersResult, error) {
+	ts.UpdatedAt = now()
+	if err := ts.Validate(); err != nil {
+		return SafekeepersResult{}, err
+	}
+	var out SafekeepersResult
+	err := s.store.InTx(ctx, func(tx core.Tx) error {
+		out = SafekeepersResult{Operations: []core.Operation{}}
+		p, err := tx.GetProjectByTenant(ctx, ts.TenantID)
+		switch {
+		case errors.Is(err, core.ErrNotFound):
+		case err != nil:
+			return err
+		default:
+			if p, err = tx.LockProject(ctx, p.ID); err != nil {
+				return err
+			}
+		}
+		old, err := tx.GetTimelineSafekeepers(ctx, ts.TimelineID)
+		switch {
+		case err == nil:
+			if old.Generation >= ts.Generation {
+				return nil
+			}
+		case !errors.Is(err, core.ErrNotFound):
+			return err
+		}
+		out.Changed = true
+		if err := tx.PutTimelineSafekeepers(ctx, &ts); err != nil {
+			return err
+		}
+		if p.ID == "" || p.IsDeleted() {
+			return nil
+		}
+		branches, err := tx.ListBranches(ctx, p.ID)
+		if err != nil {
+			return err
+		}
+		var ops []pendingOp
+		for _, b := range branches {
+			if b.CurrentTimelineID != ts.TimelineID {
+				continue
+			}
+			eps, err := tx.ListEndpoints(ctx, p.ID, b.ID)
+			if err != nil {
+				return err
+			}
+			for _, e := range eps {
+				switch e.State {
+				case core.ComputeStarting, core.ComputeActive, core.ComputeRestarting:
+					ops = append(ops, newOp(ts.UpdatedAt, p.ID, e.BranchID, e.ID, core.ActionApplyConfig))
+				}
+			}
+		}
+		out.Operations, err = s.create(ctx, tx, ops...)
+		return err
+	})
+	if err != nil {
+		return SafekeepersResult{}, fmt.Errorf("control: notify-safekeepers of timeline %s: %w", ts.TimelineID, err)
+	}
+	return out, nil
+}
+
+// Placements reads the tenant placements NotifyAttach recorded and the
+// timeline safekeepers NotifySafekeepers recorded; compute specs take
+// their pageservers and safekeepers from them.
 type Placements struct{ store core.Store }
 
 // NewPlacements returns Placements over store.
@@ -111,6 +202,18 @@ func (p Placements) TenantShards(ctx context.Context, tenant pgident.TenantID) (
 	err := p.store.ReadTx(ctx, func(tx core.Tx) error {
 		var err error
 		ts, err = tx.GetTenantShards(ctx, tenant)
+		return err
+	})
+	return ts, err
+}
+
+// TimelineSafekeepers returns a timeline's safekeepers, or core.ErrNotFound
+// if storage_controller has not reported them.
+func (p Placements) TimelineSafekeepers(ctx context.Context, timeline pgident.TimelineID) (core.TimelineSafekeepers, error) {
+	var ts core.TimelineSafekeepers
+	err := p.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		ts, err = tx.GetTimelineSafekeepers(ctx, timeline)
 		return err
 	})
 	return ts, err

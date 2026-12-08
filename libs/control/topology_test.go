@@ -125,3 +125,118 @@ func TestNotifyAttach(t *testing.T) {
 		t.Fatalf("deleted project: %+v %v", r, err)
 	}
 }
+
+func safekeepers(tenant pgident.TenantID, timeline pgident.TimelineID, gen uint32, nodes ...uint64) core.TimelineSafekeepers {
+	ts := core.TimelineSafekeepers{TenantID: tenant, TimelineID: timeline, Generation: gen}
+	for _, n := range nodes {
+		ts.Safekeepers = append(ts.Safekeepers, core.TimelineSafekeeper{NodeID: n, Addr: "sk-" + string(rune('0'+n)) + ":5454"})
+	}
+	return ts
+}
+
+func TestNotifySafekeepers(t *testing.T) {
+	e := newComputeEnv(t, nil)
+	ctx := context.Background()
+	res := e.newProject(t)
+	pid, tenant, timeline := res.Project.ID, res.Project.TenantID, res.Branch.CurrentTimelineID
+	replica, err := e.svc.CreateEndpoint(ctx, noIdem, control.CreateEndpointInput{ProjectID: pid, BranchID: res.Branch.ID, Type: core.EndpointReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A compute on another branch, which has its own timeline, is left
+	// alone.
+	dev, err := e.svc.CreateBranch(ctx, noIdem, control.CreateBranchInput{ProjectID: pid, Name: "dev", Endpoint: &control.ComputeSettings{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.store.FinishOperations()
+	e.setState(t, res.Endpoint.ID, core.ComputeActive, "compute-1")
+	e.setState(t, replica.Endpoint.ID, core.ComputeStarting, "compute-2")
+	e.setState(t, dev.Endpoints[0].ID, core.ComputeActive, "compute-3")
+
+	stored := func(tl pgident.TimelineID) (core.TimelineSafekeepers, error) {
+		return control.NewPlacements(e.store).TimelineSafekeepers(ctx, tl)
+	}
+	endpoints := func(ops []core.Operation) []string {
+		var ids []string
+		for _, op := range ops {
+			if op.Action != core.ActionApplyConfig || op.ProjectID != pid || op.BranchID != res.Branch.ID {
+				t.Errorf("unexpected operation %+v", op)
+			}
+			ids = append(ids, op.EndpointID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	running := []string{res.Endpoint.ID, replica.Endpoint.ID}
+	slices.Sort(running)
+
+	// A timeline of a tenant Pigeon does not know is recorded and
+	// otherwise ignored.
+	other := safekeepers(pgident.NewTenantID(), pgident.NewTimelineID(), 1, 1)
+	r, err := e.svc.NotifySafekeepers(ctx, other)
+	if err != nil || !r.Changed || len(r.Operations) != 0 {
+		t.Fatalf("unknown tenant: %+v %v", r, err)
+	}
+	if _, err := stored(other.TimelineID); err != nil {
+		t.Fatal(err)
+	}
+
+	// The first set reaches every running compute of the timeline.
+	r, err = e.svc.NotifySafekeepers(ctx, safekeepers(tenant, timeline, 1, 1, 2, 3))
+	if err != nil || !r.Changed || !slices.Equal(endpoints(r.Operations), running) {
+		t.Fatalf("first: %+v %v", r, err)
+	}
+	e.checkJobs(t, pid)
+	jobs := len(e.store.Jobs())
+
+	// A repeat, or an older generation that arrives late, changes nothing.
+	for _, n := range []core.TimelineSafekeepers{
+		safekeepers(tenant, timeline, 1, 1, 2, 3),
+		safekeepers(tenant, timeline, 1, 4, 5, 6),
+	} {
+		r, err = e.svc.NotifySafekeepers(ctx, n)
+		if err != nil || r.Changed || len(r.Operations) != 0 || len(e.store.Jobs()) != jobs {
+			t.Fatalf("repeat: %+v %v", r, err)
+		}
+	}
+
+	// A migration: the joint configuration, then the new members.
+	r, err = e.svc.NotifySafekeepers(ctx, safekeepers(tenant, timeline, 3, 1, 2, 3, 4))
+	if err != nil || !r.Changed || !slices.Equal(endpoints(r.Operations), running) {
+		t.Fatalf("joint: %+v %v", r, err)
+	}
+	r, err = e.svc.NotifySafekeepers(ctx, safekeepers(tenant, timeline, 2, 1, 2, 3))
+	if err != nil || r.Changed {
+		t.Fatalf("stale generation after a newer one: %+v %v", r, err)
+	}
+	r, err = e.svc.NotifySafekeepers(ctx, safekeepers(tenant, timeline, 4, 2, 3, 4))
+	if err != nil || !r.Changed || len(r.Operations) != 2 {
+		t.Fatalf("new members: %+v %v", r, err)
+	}
+	got, err := stored(timeline)
+	if err != nil || got.Generation != 4 || !slices.Equal(got.Addrs(), []string{"sk-2:5454", "sk-3:5454", "sk-4:5454"}) {
+		t.Fatalf("stored: %+v %v", got, err)
+	}
+
+	// A malformed set is rejected.
+	for _, bad := range []core.TimelineSafekeepers{
+		safekeepers(tenant, timeline, 0, 1),
+		safekeepers(tenant, timeline, 5),
+		safekeepers(tenant, timeline, 5, 1, 1),
+	} {
+		if _, err := e.svc.NotifySafekeepers(ctx, bad); !errors.Is(err, core.ErrInvalidArgument) {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+
+	// A deleted project's computes get nothing.
+	e.store.FinishOperations()
+	if _, err := e.svc.DeleteProject(ctx, noIdem, pid); err != nil {
+		t.Fatal(err)
+	}
+	r, err = e.svc.NotifySafekeepers(ctx, safekeepers(tenant, timeline, 5, 1))
+	if err != nil || !r.Changed || len(r.Operations) != 0 {
+		t.Fatalf("deleted project: %+v %v", r, err)
+	}
+}

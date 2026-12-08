@@ -28,6 +28,7 @@ installed there with a throwaway PostgreSQL 17 (see "Validation").
 | PodDisruptionBudgets | api `minAvailable: 1`, worker `maxUnavailable: 1` |
 | HorizontalPodAutoscaler | Optional, api only (CPU) |
 | ServiceAccount, Role, RoleBinding | `vm.neon.tech/virtualmachines` get/list/watch/create/patch/delete in `neonvm.namespace` (runtime `neonvm`; watch for the informer, patch for live resizes, 2026-12-08) |
+| Role, RoleBinding `<release>-data-api` | With `dataAPI.enabled`: `apps/deployments` get/list/create/update/delete, `services` and `secrets` get/create/update/delete in `dataAPI.namespace` (the per-branch PostgREST) |
 | ConfigMap + Job `<release>-migrate` | Helm pre-install/pre-upgrade hook: Atlas migrations, then River's |
 
 ## Prerequisites
@@ -203,6 +204,19 @@ logs; the compute VMs must be able to reach the worker pods on that port.
 The worker calls the tenants' receivers on the internet: it needs egress to
 them, and it refuses private, loopback and link-local addresses and plain
 http.
+
+## Data API
+
+With `dataAPI.enabled` (needs `runtime: neonvm` and `secrets.keys.secretsKey`),
+a branch that enables the Data API (`DataAPIService`, architecture §4.7) gets
+a PostgREST Deployment, Service and Secret named `data-api-<branch_id>` in
+`dataAPI.namespace` (default: the VMs' namespace); the chart grants the
+ServiceAccount those three kinds there. PostgREST reaches its database
+through the Neon proxy at `dataAPI.proxyAddr`, so its pods need egress to the
+proxy, and the api pods serve the gateway under the path of `dataAPI.url` on
+their HTTP port, so they need egress to the PostgREST Services on 3000 and
+3001. The worker stops Deployments whose Data API is gone every
+`dataAPI.reapInterval` (default `5m`).
 
 ## Metrics
 

@@ -45,3 +45,40 @@ subjects:
     name: {{ include "pigeon.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
+{{- if and .Values.rbac.create .Values.dataAPI.enabled }}
+---
+# libs/runtime/neonvm DataAPIRuntime: per branch a Deployment, a Service
+# and a Secret (the PGRST_* settings) named data-api-<branch_id>. It gets,
+# creates, updates and deletes each, and lists Deployments for the reaper
+# (2026-12-08).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "pigeon.fullname" . }}-data-api
+  namespace: {{ include "pigeon.dataAPINamespace" . }}
+  labels:
+    {{- include "pigeon.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, create, update, delete]
+  - apiGroups: [""]
+    resources: [services, secrets]
+    verbs: [get, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "pigeon.fullname" . }}-data-api
+  namespace: {{ include "pigeon.dataAPINamespace" . }}
+  labels:
+    {{- include "pigeon.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "pigeon.fullname" . }}-data-api
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "pigeon.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

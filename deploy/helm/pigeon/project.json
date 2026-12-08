@@ -12,7 +12,7 @@
         "{workspaceRoot}/libs/store/migrations/**/*"
       ],
       "options": {
-        "command": "helm lint --strict . && helm lint --strict . -f examples/values-production.yaml && helm lint --strict . -f examples/values-production.yaml -f examples/values-platform-auth.yaml",
+        "command": "helm lint --strict . && helm lint --strict . -f examples/values-production.yaml && helm lint --strict . -f examples/values-production.yaml -f examples/values-platform-auth.yaml && helm lint --strict . -f examples/values-production.yaml -f examples/values-data-api.yaml",
         "cwd": "deploy/helm/pigeon"
       }
     }

@@ -233,6 +233,29 @@ tenantTelemetry:
     service:
       annotations: {}
 
+# Managed Data API (architecture §4.7): a PostgREST Deployment per branch
+# that enables it, in dataAPI.namespace (empty: neonvm.namespace), and the
+# gateway the api role serves on its HTTP port under url's path. Needs
+# runtime: neonvm and secrets.keys.secretsKey, which seals the Data API's
+# role passwords. The chart grants the ServiceAccount Deployments,
+# Services and Secrets in that namespace.
+dataAPI:
+  enabled: false
+  # Public base URL of the gateway (--data-api-url), e.g.
+  # https://api.example.com/data-api.
+  url: ""
+  # PostgREST image (--data-api-image); empty: postgrest/postgrest:v16.7.
+  image: ""
+  # The Neon proxy's libpq address as PostgREST pods reach it
+  # (--data-api-proxy-addr), e.g. proxy.neon.svc.cluster.local:4432, and
+  # libpq's sslmode towards it.
+  proxyAddr: ""
+  proxySSLMode: require
+  namespace: ""
+  # How often the worker stops PostgREST Deployments whose Data API is
+  # gone (--data-api-reap-interval); "0s" never.
+  reapInterval: 5m
+
 networkPolicy:
   # One NetworkPolicy for the api pods. Every port they serve must be
   # admitted here, since a selected pod denies what no rule allows.

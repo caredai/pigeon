@@ -1,0 +1,12 @@
+# The managed Data API (README "Data API"), on top of
+# values-production.yaml. The secret named in secrets.existingSecret must
+# hold the key "secrets-key" (PIGEON_SECRETS_KEY).
+secrets:
+  keys:
+    secretsKey: secrets-key
+
+dataAPI:
+  enabled: true
+  url: https://api.example.com/data-api
+  proxyAddr: proxy.neon.svc.cluster.local:4432
+  namespace: pigeon-data-api

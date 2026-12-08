@@ -50,6 +50,10 @@ app.kubernetes.io/component: {{ .role }}
 {{- default .Release.Namespace .Values.neonvm.namespace -}}
 {{- end -}}
 
+{{- define "pigeon.dataAPINamespace" -}}
+{{- default (include "pigeon.neonvmNamespace" .) .Values.dataAPI.namespace -}}
+{{- end -}}
+
 {{- define "pigeon.hooksURL" -}}
 {{- printf "http://%s-hooks.%s.svc.cluster.local:%v" (include "pigeon.fullname" .) .Release.Namespace .Values.hooks.service.port -}}
 {{- end -}}
@@ -82,6 +86,25 @@ what the chart derives, then .Values.config, then .Values.<role>.config.
 {{- $_ := set $flags "tenant-logs-export-host" (printf "%s-logs.%s.svc.cluster.local:%v" (include "pigeon.fullname" $root) $root.Release.Namespace $tt.logs.port) -}}
 {{- if eq $role "worker" -}}
 {{- $_ := set $flags "tenant-logs-addr" (printf ":%v" $tt.logs.port) -}}
+{{- end -}}
+{{- end -}}
+{{- $da := $v.dataAPI -}}
+{{- if $da.enabled -}}
+{{- if ne $v.runtime "neonvm" -}}
+{{- fail "dataAPI.enabled needs runtime: neonvm (this chart runs no Docker)" -}}
+{{- end -}}
+{{- if not $v.secrets.keys.secretsKey -}}
+{{- fail "dataAPI.enabled needs secrets.keys.secretsKey (PIGEON_SECRETS_KEY)" -}}
+{{- end -}}
+{{- $_ := set $flags "data-api-url" (required "dataAPI.url is required with dataAPI.enabled" $da.url) -}}
+{{- $_ := set $flags "data-api-proxy-addr" (required "dataAPI.proxyAddr is required with dataAPI.enabled" $da.proxyAddr) -}}
+{{- $_ := set $flags "data-api-proxy-sslmode" $da.proxySSLMode -}}
+{{- $_ := set $flags "data-api-namespace" (include "pigeon.dataAPINamespace" $root) -}}
+{{- if $da.image -}}
+{{- $_ := set $flags "data-api-image" $da.image -}}
+{{- end -}}
+{{- if eq $role "worker" -}}
+{{- $_ := set $flags "data-api-reap-interval" $da.reapInterval -}}
 {{- end -}}
 {{- end -}}
 {{- if eq $role "api" -}}

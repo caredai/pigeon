@@ -299,6 +299,8 @@ Pigeon 通过 6 条接口与 Neon 数据面交互，无需改动 Neon 核心业�
 
 1. **上行控制 API（`libs/proto`）**：Connect / gRPC / Vanguard REST；所有写操作支持 `Idempotency-Key` 幂等头并经 `protovalidate` 校验；异步变更返回 `Operation`（§4.3），冲突返回 `ABORTED` / `423 Locked`。
 2. **身份鉴权解耦**：不内置用户/组织表；支持静态管理 API Key（自托管）或 **mTLS + 外部 JWKS 短期 JWT**（云平台模式，令牌绑定 `scope` 与目标 `region_id`）。
+
+   2026-12-07 状态：`api` 与 `all` 角色通过 Connect、gRPC（h2c）与 gRPC-Web 提供 `ProjectService`、`BranchService`、`EndpointService` 与 `OperationService`（`apps/server/internal/api`）。鉴权为单个静态 API Key `PIGEON_API_TOKEN`，以 `Authorization: Bearer …` 发送并做常量时间比较；幂等键按该主体隔离。错误映射：参数非法、`Idempotency-Key` 被不同请求复用 → `INVALID_ARGUMENT`；不存在 → `NOT_FOUND`；已存在 → `ALREADY_EXISTS`；存在冲突且未结束的 Operation → `ABORTED`；触及 `ProjectLimits` 上限 → `FAILED_PRECONDITION`；其他 → 不带细节的 `INTERNAL`。Vanguard REST、多个 API Key 与 mTLS + JWKS 模式尚未实现。
 3. **套餐无关的纯数值配额**：上层平台将商业套餐翻译为显式数值 `ProjectLimits` 下发，字段包括：
    - 计算：`min_cu`、`max_cu`、`allow_fixed_size_compute`、`suspend_timeout_min_seconds`、`suspend_timeout_max_seconds`、`allow_disable_suspend`、`max_active_computes`；
    - 历史与存储：`history_retention_max_seconds`、`storage_quota_bytes`、`max_schema_only_branch_bytes`；
@@ -333,4 +335,4 @@ Pigeon 通过 6 条接口与 Neon 数据面交互，无需改动 Neon 核心业�
 - **高可靠元数据库**：托管 PG 或 CloudNativePG（CNPG）高可用集群，承载 `storage_controller` 元数据（保存防脑裂 Generation 号）以及 `pigeon` 元数据、Operation 与 River 队列表。
 - **对象存储**：同区域对齐的 S3 兼容存储桶（如配置区域 Hint 的 Cloudflare R2、同网络区域免内网流量费的 Hetzner Object Storage，或 AWS S3）。
 - **出站 NAT IP**：Region 的出站 NAT 地址需固定并对外公布（Neon 作为逻辑复制订阅端时，外部发布端需放行这些 IP）。
-- **Pigeon 发布与配置**（2026-12-07 状态）：元数据 schema 在发布前用 `atlas migrate apply`（`libs/store/migrations`）迁移；`pigeon serve` 只检查 Atlas 修订表，缺少本二进制携带的迁移时拒绝启动（`--skip-migration-check` 可跳过）。随后 `pigeon migrate` 升级 River 的表；`worker` 与 `all` 进程启动时也会执行这一步。`serve` 的每个 flag 都可用 `PIGEON_<FLAG>` 环境变量设置（flag 优先）；密钥只从环境变量读取：`PIGEON_SIGNING_KEY`（或 `--signing-key-file`，所有进程使用同一把 Ed25519 密钥）与 `PIGEON_PROXY_TOKEN`。两种角色都需要计算运行时，因为唤醒会同步启动计算；只有 `api`/`all` 提供 hook，需要 proxy token 与存储拓扑（`--pageserver-url`、`--safekeepers`），只有 `worker`/`all` 执行 Operation。基于 koanf 的 `pigeon.toml` 尚未实现。
+- **Pigeon 发布与配置**（2026-12-07 状态）：元数据 schema 在发布前用 `atlas migrate apply`（`libs/store/migrations`）迁移；`pigeon serve` 只检查 Atlas 修订表，缺少本二进制携带的迁移时拒绝启动（`--skip-migration-check` 可跳过）。随后 `pigeon migrate` 升级 River 的表；`worker` 与 `all` 进程启动时也会执行这一步。`serve` 的每个 flag 都可用 `PIGEON_<FLAG>` 环境变量设置（flag 优先）；密钥只从环境变量读取：`PIGEON_SIGNING_KEY`（或 `--signing-key-file`，所有进程使用同一把 Ed25519 密钥）、`PIGEON_PROXY_TOKEN` 与 `PIGEON_API_TOKEN`。两种角色都需要计算运行时，因为唤醒会同步启动计算；只有 `api`/`all` 提供 hook，需要 proxy token、API token 与存储拓扑（`--pageserver-url`、`--safekeepers`），只有 `worker`/`all` 执行 Operation。基于 koanf 的 `pigeon.toml` 尚未实现。

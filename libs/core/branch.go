@@ -1,0 +1,120 @@
+package core
+
+import (
+	"time"
+
+	"github.com/caredai/pigeon/libs/pgident"
+)
+
+// MaxBranchTTL is how far in the future a branch may expire.
+const MaxBranchTTL = 30 * 24 * time.Hour
+
+// BranchKind distinguishes branches whose data is not a copy-on-write child
+// of their parent.
+type BranchKind string
+
+const (
+	// BranchStandard is a copy-on-write child of its parent, or a root.
+	BranchStandard BranchKind = "standard"
+	// BranchSchemaOnly has an independent root timeline holding only the
+	// parent's schema. It has no parent and cannot be reset.
+	BranchSchemaOnly BranchKind = "schema_only"
+	// BranchBackup holds the old data after a restore. It has no compute
+	// by default.
+	BranchBackup BranchKind = "backup"
+)
+
+// Branch is the stable, user-visible handle: its ID, name and connection
+// string survive restores, which swap CurrentTimelineID (architecture §4.1).
+type Branch struct {
+	ID                string
+	ProjectID         string
+	Name              string
+	Kind              BranchKind
+	ParentID          string // empty for a root branch
+	CurrentTimelineID pgident.TimelineID
+	Default           bool
+	Protected         bool
+	Archived          bool
+	// ExpiresAt and TTL are set together on an expiring branch. TTL is
+	// read-only and recomputes ExpiresAt after a reset.
+	ExpiresAt *time.Time
+	TTL       time.Duration
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// IsRoot reports whether the branch has no parent.
+func (b *Branch) IsRoot() bool { return b.ParentID == "" }
+
+// IsExpiring reports whether the branch has an expiry.
+func (b *Branch) IsExpiring() bool { return b.ExpiresAt != nil }
+
+// CanBeParent reports whether a child branch may be created from b.
+func (b *Branch) CanBeParent() error {
+	if b.IsExpiring() {
+		return invalidf("branch %s expires and cannot have children", b.ID)
+	}
+	return nil
+}
+
+// SetExpiry sets or clears (ttl == 0) the branch's expiry at now.
+// hasChildren must say whether the branch is a parent.
+func (b *Branch) SetExpiry(ttl time.Duration, now time.Time, hasChildren bool) error {
+	if ttl == 0 {
+		b.ExpiresAt, b.TTL = nil, 0
+		return nil
+	}
+	switch {
+	case ttl < 0 || ttl > MaxBranchTTL:
+		return invalidf("expiry must be within %v", MaxBranchTTL)
+	case b.Protected:
+		return invalidf("protected branches cannot expire")
+	case b.Default:
+		return invalidf("the default branch cannot expire")
+	case hasChildren:
+		return invalidf("branches with children cannot expire")
+	}
+	at := now.Add(ttl)
+	b.ExpiresAt, b.TTL = &at, ttl
+	return nil
+}
+
+// RenewExpiry recomputes ExpiresAt from TTL after a reset or restore.
+func (b *Branch) RenewExpiry(now time.Time) {
+	if b.ExpiresAt != nil {
+		at := now.Add(b.TTL)
+		b.ExpiresAt = &at
+	}
+}
+
+// CanResetFromParent reports whether Reset from Parent is allowed.
+func (b *Branch) CanResetFromParent() error {
+	if b.IsRoot() || b.Kind == BranchSchemaOnly {
+		return invalidf("branch %s has no parent to reset from", b.ID)
+	}
+	return nil
+}
+
+// RestoreNeedsPreserveName reports whether a restore must keep the old data
+// under a backup branch: restoring to the branch's own history, or any
+// restore of a branch with children.
+func RestoreNeedsPreserveName(target *Branch, sourceBranchID string, hasChildren bool) bool {
+	return sourceBranchID == target.ID || hasChildren
+}
+
+// BackupBranchName is the default name of the branch that keeps a restored
+// branch's old data: "{name}_old_{head time}".
+func BackupBranchName(name string, head time.Time) string {
+	return name + "_old_" + head.UTC().Format(time.RFC3339)
+}
+
+// Timeline is an immutable storage object. Branch mode timelines have an
+// ancestor; bootstrap timelines (roots, schema-only branches) do not.
+type Timeline struct {
+	ID                 pgident.TimelineID
+	ProjectID          string
+	AncestorTimelineID pgident.TimelineID // zero for a root timeline
+	AncestorLsn        pgident.Lsn
+	CreatedAt          time.Time
+}

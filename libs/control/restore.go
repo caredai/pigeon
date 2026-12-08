@@ -23,6 +23,10 @@ type RestoreBranchInput struct {
 	// SourceLsn is the point of the source branch; zero means its head,
 	// which the restore_branch job resolves and records.
 	SourceLsn pgident.Lsn
+	// SourceTimestamp, if set instead of SourceLsn, is the point of the
+	// source branch as a time. The request resolves it to an LSN through
+	// Config.History before it schedules anything.
+	SourceTimestamp time.Time
 	// PreserveUnderName, if set, keeps the old data as a backup branch of
 	// that name. It is required for a restore to the branch's own history
 	// and for a branch with children, which move to the backup branch.
@@ -34,11 +38,33 @@ type RestoreBranchInput struct {
 // the timeline in storage and swaps the branch onto it, restart_compute for
 // each endpoint of the branch, so running computes attach to the new
 // timeline, and, without a backup branch, delete_timeline, which deletes
-// the replaced timeline. The branch in the result is the state before the
-// swap.
+// the replaced timeline. The later Operations depend on restore_branch, so
+// they are skipped if it fails. The branch in the result is the state
+// before the swap.
 func (s *Service) RestoreBranch(ctx context.Context, idem Idempotency, in RestoreBranchInput) (BranchResult, error) {
 	if in.PreserveUnderName != "" {
 		if err := validateName("backup branch", in.PreserveUnderName, core.MaxBranchNameLen); err != nil {
+			return BranchResult{}, err
+		}
+	}
+	if in.SourceBranchID == "" {
+		return BranchResult{}, invalidf("a source branch is required")
+	}
+	if !in.SourceTimestamp.IsZero() {
+		if in.SourceLsn.IsValid() {
+			return BranchResult{}, invalidf("set at most one of source_lsn and source_timestamp")
+		}
+		// The JSON of a time keeps its zone; hash one form of it.
+		in.SourceTimestamp = in.SourceTimestamp.UTC()
+	}
+	lsn := in.SourceLsn
+	var pinned pgident.TimelineID
+	if !in.SourceTimestamp.IsZero() {
+		if out, ok, err := replayed[BranchResult](s, ctx, idem, "RestoreBranch", in); err != nil || ok {
+			return out, err
+		}
+		var err error
+		if lsn, pinned, err = s.lsnAtTime(ctx, in); err != nil {
 			return BranchResult{}, err
 		}
 	}
@@ -51,11 +77,82 @@ func (s *Service) RestoreBranch(ctx context.Context, idem Idempotency, in Restor
 		if err != nil {
 			return BranchResult{}, err
 		}
-		if in.SourceBranchID == "" {
-			return BranchResult{}, invalidf("a source branch is required")
+		if !pinned.IsZero() {
+			// The LSN belongs to the timeline it was resolved on.
+			src, err := projectBranch(ctx, tx, p.ID, in.SourceBranchID)
+			if err != nil {
+				return BranchResult{}, err
+			}
+			if src.CurrentTimelineID != pinned {
+				return BranchResult{}, fmt.Errorf("%w: source branch %s changed timeline while its timestamp was resolved; retry", ErrLocked, src.ID)
+			}
 		}
-		return s.restoreBranch(ctx, tx, &p, b, in.SourceBranchID, in.SourceLsn, in.PreserveUnderName, at)
+		return s.restoreBranch(ctx, tx, &p, b, in.SourceBranchID, lsn, in.PreserveUnderName, at)
 	})
+}
+
+// lsnAtTime resolves in.SourceTimestamp on the source branch's current
+// timeline, outside any transaction since it asks storage. It returns the
+// LSN and the timeline it belongs to. Present and future results are
+// usable: both give the last commit at or before the time. A past result
+// (older than the kept history) and a time after now are invalid
+// arguments; nodata (no commit in the history) is a failed precondition.
+func (s *Service) lsnAtTime(ctx context.Context, in RestoreBranchInput) (pgident.Lsn, pgident.TimelineID, error) {
+	ts := in.SourceTimestamp
+	if ts.After(now()) {
+		return 0, pgident.TimelineID{}, invalidf("source_timestamp %s is in the future", ts.Format(time.RFC3339Nano))
+	}
+	if s.cfg.History == nil {
+		return 0, pgident.TimelineID{}, fmt.Errorf("%w: restoring to a timestamp needs the storage controller", core.ErrFailedPrecondition)
+	}
+	type source struct {
+		tenant pgident.TenantID
+		tl     core.Timeline
+	}
+	src, err := read(s, ctx, func(tx core.Tx) (source, error) {
+		p, err := tx.GetProject(ctx, in.ProjectID)
+		if err != nil {
+			return source{}, err
+		}
+		if p.IsDeleted() {
+			return source{}, fmt.Errorf("%w: project %s", core.ErrNotFound, p.ID)
+		}
+		b, err := projectBranch(ctx, tx, p.ID, in.BranchID)
+		if err != nil {
+			return source{}, err
+		}
+		srcBranch, err := projectBranch(ctx, tx, p.ID, in.SourceBranchID)
+		if err != nil {
+			return source{}, err
+		}
+		if srcBranch.ID != b.ID && srcBranch.ID != b.ParentID {
+			// restoreBranch says the same; fail before asking storage.
+			return source{}, invalidf("branch %s can be restored only from itself or its parent", b.ID)
+		}
+		tl, err := tx.GetTimeline(ctx, srcBranch.CurrentTimelineID)
+		return source{p.TenantID, tl}, err
+	})
+	if err != nil {
+		return 0, pgident.TimelineID{}, err
+	}
+	if src.tl.State != core.TimelineReady {
+		return 0, pgident.TimelineID{}, fmt.Errorf("%w: source branch %s is still being created; retry", ErrLocked, in.SourceBranchID)
+	}
+	r, err := s.cfg.History.LsnByTimestamp(ctx, src.tenant, src.tl.ID, ts)
+	if err != nil {
+		return 0, pgident.TimelineID{}, err
+	}
+	switch r.Kind {
+	case core.LsnPresent, core.LsnFuture:
+		return r.Lsn, src.tl.ID, nil
+	case core.LsnPast:
+		return 0, pgident.TimelineID{}, invalidf("source_timestamp %s is before the history branch %s keeps; the earliest restorable point is LSN %s",
+			ts.Format(time.RFC3339Nano), in.SourceBranchID, r.Lsn)
+	case core.LsnNoData:
+		return 0, pgident.TimelineID{}, fmt.Errorf("%w: the history of branch %s holds no commit to resolve source_timestamp against; restore by source_lsn (earliest LSN %s)",
+			core.ErrFailedPrecondition, in.SourceBranchID, r.Lsn)
+	}
+	return 0, pgident.TimelineID{}, fmt.Errorf("control: unknown LSN kind %q", r.Kind)
 }
 
 // ResetBranch is Reset from Parent: RestoreBranch from the parent's head.
@@ -150,12 +247,15 @@ func (s *Service) restoreBranch(ctx context.Context, tx core.Tx, p *core.Project
 	if err := tx.CreateTimeline(ctx, &tl); err != nil {
 		return BranchResult{}, err
 	}
-	ops := []pendingOp{newOp(at, p.ID, b.ID, "", core.ActionRestoreBranch).withParent(source.ID)}
+	// The follow-ups depend on restore_branch: if it fails, the branch
+	// never moved, and the job runner skips them.
+	first := newOp(at, p.ID, b.ID, "", core.ActionRestoreBranch).withParent(source.ID)
+	ops := []pendingOp{first}
 	for _, ep := range eps {
-		ops = append(ops, newOp(at, p.ID, b.ID, ep.ID, core.ActionRestartCompute))
+		ops = append(ops, newOp(at, p.ID, b.ID, ep.ID, core.ActionRestartCompute).after(first))
 	}
 	if restore.BackupBranchID == "" {
-		ops = append(ops, newOp(at, p.ID, b.ID, "", core.ActionDeleteTimeline))
+		ops = append(ops, newOp(at, p.ID, b.ID, "", core.ActionDeleteTimeline).after(first))
 	}
 	created, err := s.schedule(ctx, tx, p.ID, ops...)
 	if err != nil {

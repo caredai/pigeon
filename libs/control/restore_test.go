@@ -10,6 +10,7 @@ import (
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/control/controltest"
 	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/pgident"
 )
 
 type restoreEnv struct {
@@ -82,6 +83,12 @@ func TestResetBranch(t *testing.T) {
 	}
 	if res.Operations[1].EndpointID != dev.Endpoints[0].ID {
 		t.Fatalf("restart of %s", res.Operations[1].EndpointID)
+	}
+	// The follow-ups are skipped if restore_branch fails.
+	for i, op := range res.Operations {
+		if want := map[bool]string{true: "", false: res.Operations[0].ID}[i == 0]; op.DependsOn != want {
+			t.Fatalf("%s depends on %q, want %q", op.Action, op.DependsOn, want)
+		}
 	}
 
 	// While it runs, the branch and its endpoint are locked, and so is
@@ -300,5 +307,95 @@ func TestRestoreBranchRejected(t *testing.T) {
 	}
 	if _, ok := e.st.Timeline(e.res.Project.TenantID, old); !ok {
 		t.Fatal("old timeline gone from storage")
+	}
+}
+
+func TestRestoreBranchToTimestamp(t *testing.T) {
+	e := newRestoreEnv(t)
+	ctx := context.Background()
+	pid, main := e.res.Project.ID, e.res.Branch
+	dev := e.branch(t, "dev", "", 0)
+	other := e.branch(t, "other", "", 0)
+	ts := time.Now().Add(-time.Hour).Truncate(time.Microsecond)
+	in := control.RestoreBranchInput{ProjectID: pid, BranchID: dev.Branch.ID, SourceBranchID: main.ID, SourceTimestamp: ts}
+
+	// Without a HistoryReader the service cannot resolve timestamps.
+	if _, err := e.svc.RestoreBranch(ctx, noIdem, in); !errors.Is(err, core.ErrFailedPrecondition) {
+		t.Fatalf("no history reader: %v", err)
+	}
+	svc := control.New(e.store, e.jobs, control.Config{RegionID: "local", History: e.st})
+
+	var asked []pgident.TimelineID
+	kind := core.LsnPast
+	e.st.LsnAt = func(tl pgident.TimelineID, got time.Time) core.LsnAtTime {
+		asked = append(asked, tl)
+		if !got.Equal(ts) {
+			t.Errorf("asked for %s, want %s", got, ts)
+		}
+		return core.LsnAtTime{Lsn: 0x800000, Kind: kind}
+	}
+	for name, tc := range map[string]struct {
+		mod  func(*control.RestoreBranchInput)
+		want error
+	}{
+		"future":       {func(in *control.RestoreBranchInput) { in.SourceTimestamp = time.Now().Add(time.Hour) }, core.ErrInvalidArgument},
+		"LSN and time": {func(in *control.RestoreBranchInput) { in.SourceLsn = 0x10 }, core.ErrInvalidArgument},
+		"sibling":      {func(in *control.RestoreBranchInput) { in.SourceBranchID = other.Branch.ID }, core.ErrInvalidArgument},
+		"past":         {func(*control.RestoreBranchInput) {}, core.ErrInvalidArgument},
+	} {
+		bad := in
+		tc.mod(&bad)
+		if _, err := svc.RestoreBranch(ctx, noIdem, bad); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if len(asked) != 1 {
+		t.Fatalf("storage asked %d times, want once (for past)", len(asked))
+	}
+	kind = core.LsnNoData
+	if _, err := svc.RestoreBranch(ctx, noIdem, in); !errors.Is(err, core.ErrFailedPrecondition) {
+		t.Fatalf("nodata: %v", err)
+	}
+	e.st.Err = func(string) error { return core.ErrStorageUnavailable }
+	if _, err := svc.RestoreBranch(ctx, noIdem, in); !errors.Is(err, core.ErrStorageUnavailable) {
+		t.Fatalf("storage down: %v", err)
+	}
+	e.st.Err = nil
+
+	// present and future both give the last commit at or before the time,
+	// resolved on the source's current timeline.
+	for _, k := range []core.LsnKind{core.LsnFuture, core.LsnPresent} {
+		kind = k
+		asked = nil
+		idem := control.Idempotency{Principal: "p", Key: "restore-" + string(k)}
+		res, err := svc.RestoreBranch(ctx, idem, in)
+		if err != nil {
+			t.Fatalf("%s: %v", k, err)
+		}
+		if len(asked) != 1 || asked[0] != main.CurrentTimelineID {
+			t.Fatalf("%s: asked %v", k, asked)
+		}
+		var r core.BranchRestore
+		if err := e.store.ReadTx(ctx, func(tx core.Tx) error {
+			var err error
+			r, err = tx.GetBranchRestore(ctx, res.Operations[0].ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if tl, _ := e.store.Timeline(r.NewTimelineID); tl.AncestorTimelineID != main.CurrentTimelineID || tl.AncestorLsn != 0x800000 {
+			t.Fatalf("%s: new timeline %+v", k, tl)
+		}
+		// A replay answers from the stored response without asking
+		// storage again, even if the time has left the history since.
+		kind = core.LsnPast
+		again, err := svc.RestoreBranch(ctx, idem, in)
+		if err != nil || again.Operations[0].ID != res.Operations[0].ID || len(asked) != 1 {
+			t.Fatalf("%s: replay %v, %d storage calls", k, err, len(asked))
+		}
+		if err := runStorageOp(t, e.ops, res.Operations[0]); err != nil {
+			t.Fatal(err)
+		}
+		e.store.FinishOperations()
 	}
 }

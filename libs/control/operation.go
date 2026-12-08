@@ -29,6 +29,13 @@ func (p pendingOp) withParent(parentID string) pendingOp {
 	return p
 }
 
+// after makes p depend on dep, an earlier Operation of the same request:
+// the job runner skips p if dep fails or is cancelled.
+func (p pendingOp) after(dep pendingOp) pendingOp {
+	p.op.DependsOn = dep.op.ID
+	return p
+}
+
 // checkConflicts returns a *LockedError if any of ops conflicts with an
 // unfinished Operation of the project. The caller must hold the project
 // lock (Tx.LockProject) so no other request can add Operations meanwhile.

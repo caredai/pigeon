@@ -43,6 +43,9 @@ type Config struct {
 	// RoleSecret generates role passwords; CreateRole and
 	// ResetRolePassword fail without it.
 	RoleSecret RoleSecretFunc
+	// History resolves restore timestamps to LSNs; RestoreBranch with a
+	// source timestamp fails without it.
+	History core.HistoryReader
 }
 
 // DefaultIdempotencyTTL keeps idempotency records for a day.

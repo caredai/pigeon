@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/pgident"
@@ -22,7 +23,10 @@ type Storage struct {
 	Head pgident.Lsn
 	// Err, if set, is called before each call with the method name; a
 	// non-nil result fails the call.
-	Err   func(method string) error
+	Err func(method string) error
+	// LsnAt, if set, answers LsnByTimestamp; by default every time is
+	// present at Head.
+	LsnAt func(timeline pgident.TimelineID, ts time.Time) core.LsnAtTime
 	calls []string
 }
 
@@ -36,7 +40,26 @@ func NewStorage() *Storage {
 	}
 }
 
-var _ core.Storage = (*Storage)(nil)
+var (
+	_ core.Storage       = (*Storage)(nil)
+	_ core.HistoryReader = (*Storage)(nil)
+)
+
+// LsnByTimestamp implements core.HistoryReader.
+func (s *Storage) LsnByTimestamp(_ context.Context, tenant pgident.TenantID, timeline pgident.TimelineID, ts time.Time) (core.LsnAtTime, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.begin("LsnByTimestamp"); err != nil {
+		return core.LsnAtTime{}, err
+	}
+	if _, ok := s.timelines[tenant][timeline]; !ok {
+		return core.LsnAtTime{}, fmt.Errorf("%w: timeline %s", core.ErrNotFound, timeline)
+	}
+	if s.LsnAt != nil {
+		return s.LsnAt(timeline, ts), nil
+	}
+	return core.LsnAtTime{Lsn: s.Head, Kind: core.LsnPresent}, nil
+}
 
 func (s *Storage) begin(method string) error {
 	s.calls = append(s.calls, method)

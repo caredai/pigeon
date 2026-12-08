@@ -154,6 +154,29 @@ func replay(ctx context.Context, tx core.Tx, idem Idempotency, hash []byte, at t
 	return true, nil
 }
 
+// replayed answers a request from its stored response without running it,
+// for requests that must do work outside the transaction (a storage
+// query) before mutate: a replay must not depend on that work. ok is
+// false when there is no key or no record; mutate then checks again.
+func replayed[T any](s *Service, ctx context.Context, idem Idempotency, method string, in any) (out T, ok bool, err error) {
+	if idem.Key == "" {
+		return out, false, nil
+	}
+	if len(idem.Key) > MaxIdempotencyKeyLen {
+		return out, false, invalidf("idempotency key is longer than %d bytes", MaxIdempotencyKeyLen)
+	}
+	hash, err := requestHash(method, in)
+	if err != nil {
+		return out, false, err
+	}
+	err = s.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		ok, err = replay(ctx, tx, idem, hash, now(), &out)
+		return err
+	})
+	return out, ok, err
+}
+
 // read runs fn in a read-only transaction.
 func read[T any](s *Service, ctx context.Context, fn func(tx core.Tx) (T, error)) (T, error) {
 	var out T

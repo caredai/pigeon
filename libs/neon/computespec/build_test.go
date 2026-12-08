@@ -219,6 +219,7 @@ func TestBuildRejects(t *testing.T) {
 		"logs host without port":      func(in *Input) { in.LogsExportHost = "logs.example" },
 		"logs host port zero":         func(in *Input) { in.LogsExportHost = "logs.example:0" },
 		"logs host quote":             func(in *Input) { in.LogsExportHost = `a"b:514` },
+		"preload not allowed":         func(in *Input) { in.ExtraPreloadLibraries = []string{"pg_cron"} },
 		"unquoted option": func(in *Input) {
 			v := "C'; DROP TABLE t; --"
 			in.Databases[0].Options = []GenericOption{{Name: "LC_COLLATE", Value: &v, Vartype: "enum"}}
@@ -251,6 +252,24 @@ func TestLogsExportHost(t *testing.T) {
 			t.Fatalf("%s: not in JSON: %s", host, b)
 		}
 	}
+}
+
+func TestExtraPreloadLibraries(t *testing.T) {
+	in := validInput(t)
+	in.ExtraPreloadLibraries = []string{"anon", "anon"}
+	s, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range s.Cluster.Settings {
+		if o.Name == "shared_preload_libraries" {
+			if o.Value == nil || *o.Value != PreloadLibraries+",anon" {
+				t.Fatalf("shared_preload_libraries = %v", o.Value)
+			}
+			return
+		}
+	}
+	t.Fatal("no shared_preload_libraries")
 }
 
 func TestDeltaOperations(t *testing.T) {

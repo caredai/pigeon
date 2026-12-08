@@ -24,6 +24,10 @@ type CreateBranchInput struct {
 	// with the source's roles and databases but no data. ParentLsn must
 	// be zero.
 	SchemaOnly bool
+	// Anonymized creates an anonymized branch instead (anonymize.go): a
+	// child of ParentID's head whose data is masked before its endpoint
+	// may start. ParentLsn must be zero.
+	Anonymized *AnonymizedBranchInput `json:",omitempty"`
 	Protected  bool
 	// ExpiresIn makes the branch expire; zero means never.
 	ExpiresIn time.Duration
@@ -48,7 +52,9 @@ type BranchResult struct {
 // start_compute. A schema-only branch (in.SchemaOnly) is a root branch
 // instead: create_timeline bootstraps its timeline, and
 // create_schema_only_branch (handleCreateSchemaBranch) then copies the
-// source's schema into it before the endpoint starts. When the parent is protected and the project has
+// source's schema into it before the endpoint starts. An anonymized
+// branch (in.Anonymized) is a child whose data is masked before its
+// endpoint may start (anonymize.go). When the parent is protected and the project has
 // ProtectedChildPasswords, every role the child inherits gets a new
 // password; compute_ctl sets it when the child's compute starts.
 func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateBranchInput) (BranchResult, error) {
@@ -59,6 +65,14 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 	}
 	if in.SchemaOnly && in.ParentLsn != 0 {
 		return BranchResult{}, invalidf("a schema-only branch copies the head of its source and takes no parent_lsn")
+	}
+	if in.Anonymized != nil {
+		if in.SchemaOnly || in.ParentLsn != 0 {
+			return BranchResult{}, invalidf("an anonymized branch is a child of its parent's head; it takes neither schema_only nor parent_lsn")
+		}
+		if err := core.ValidateMaskingRules(in.Anonymized.Rules); err != nil {
+			return BranchResult{}, err
+		}
 	}
 	return mutate(s, ctx, idem, "CreateBranch", in, func(tx core.Tx, at time.Time) (BranchResult, error) {
 		p, err := lockLiveProject(ctx, tx, in.ProjectID)
@@ -74,6 +88,9 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 		}
 		if !in.SchemaOnly {
 			if err := parent.CanBeParent(); err != nil {
+				return BranchResult{}, err
+			}
+			if err := checkAnonymizedSource(ctx, tx, &parent, in.ParentLsn); err != nil {
 				return BranchResult{}, err
 			}
 		}
@@ -109,6 +126,9 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 			tl.AncestorTimelineID, tl.AncestorLsn = pgident.TimelineID{}, 0
 			b.Kind, b.ParentID = core.BranchSchemaOnly, ""
 		}
+		if in.Anonymized != nil {
+			b.Kind = core.BranchAnonymized
+		}
 		if err := b.SetExpiry(in.ExpiresIn, at, false); err != nil {
 			return BranchResult{}, err
 		}
@@ -119,6 +139,16 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 			last = newOp(at, p.ID, b.ID, "", core.ActionCreateSchemaBranch).withParent(parent.ID).after(first)
 			ops = append(ops, last)
 		}
+		var anonOps []pendingOp
+		startEndpoint := true
+		if in.Anonymized != nil {
+			var mask *pendingOp
+			anonOps, mask = anonymizedOps(at, &b, first, in.Anonymized)
+			ops = append(ops, anonOps...)
+			if startEndpoint = mask != nil; startEndpoint {
+				last = *mask
+			}
+		}
 		var eps []core.Endpoint
 		if in.Endpoint != nil {
 			ep, err := s.planEndpoint(&p, &b, core.EndpointReadWrite, *in.Endpoint, at)
@@ -127,10 +157,12 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 			}
 			eps = append(eps, ep)
 			start := newOp(at, p.ID, b.ID, ep.ID, core.ActionStartCompute)
-			if in.SchemaOnly {
+			if in.SchemaOnly || in.Anonymized != nil {
 				start = start.after(last)
 			}
-			ops = append(ops, start)
+			if startEndpoint {
+				ops = append(ops, start)
+			}
 		}
 		if err := tx.CreateTimeline(ctx, &tl); err != nil {
 			return BranchResult{}, err
@@ -162,6 +194,11 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 				BranchID: b.ID, OperationID: last.op.ID, ProjectID: p.ID, SourceBranchID: parent.ID, CreatedAt: at,
 			}
 			if err := tx.CreateSchemaCopy(ctx, &cp); err != nil {
+				return BranchResult{}, err
+			}
+		}
+		if in.Anonymized != nil {
+			if err := createAnonymization(ctx, tx, &b, parent.ID, in.Anonymized, anonOps, at); err != nil {
 				return BranchResult{}, err
 			}
 		}

@@ -18,6 +18,8 @@ func (c *Computes) OperationHandlers() map[core.OperationAction]core.OperationHa
 		core.ActionApplyConfig:        core.OperationHandlerFunc(c.handleApplyConfig),
 		core.ActionRestartCompute:     core.OperationHandlerFunc(c.handleRestartCompute),
 		core.ActionCreateSchemaBranch: core.OperationHandlerFunc(c.handleCreateSchemaBranch),
+		core.ActionInitAnonymization:  core.OperationHandlerFunc(c.handleAnonymization),
+		core.ActionAnonymizeBranch:    core.OperationHandlerFunc(c.handleAnonymization),
 	}
 }
 

@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/caredai/pigeon/libs/computeplan"
 	"github.com/caredai/pigeon/libs/core"
 )
 
@@ -142,18 +141,15 @@ func (c *Computes) schemaCopyConfig(ctx context.Context, tx core.Tx, computeID s
 	if err != nil {
 		return ComputeConfig{}, err
 	}
-	// Internal computes export no tenant telemetry.
-	out.LogsExportHost = ""
-	// The handler stops them; compute_ctl never suspends itself.
-	out.SuspendTimeoutSeconds = int64(computeplan.SuspendDisabled)
 	out.InheritedData = false
 	if target {
 		if cp.RoleVerifier == "" {
 			return ComputeConfig{}, notFoundf("schema copy compute %s has no restore role", computeID)
 		}
-		out.RestoreRole = &core.Role{Name: core.SchemaRestoreRole, SCRAMVerifier: cp.RoleVerifier}
+		internalConfig(&out, cp.RoleVerifier)
 		return out, nil
 	}
+	internalConfig(&out, "")
 	if cp.SourceTimelineID.IsZero() {
 		return ComputeConfig{}, notFoundf("schema copy compute %s has no source LSN", computeID)
 	}
@@ -182,8 +178,8 @@ func applySchemaOnly(ctx context.Context, tx core.Tx, cfg *ComputeConfig) error 
 	case err != nil:
 		return err
 	}
-	if cp.Initialized() && !slices.Contains(cfg.DeletedRoles, core.SchemaRestoreRole) {
-		cfg.DeletedRoles = append(cfg.DeletedRoles, core.SchemaRestoreRole)
+	if cp.Initialized() {
+		dropInternalRole(cfg)
 	}
 	return nil
 }
@@ -365,29 +361,11 @@ func (c *Computes) handleCreateSchemaBranch(ctx context.Context, op core.Operati
 // startSchemaComputes starts the source and target computes of cp and
 // waits until both are ready.
 func (c *Computes) startSchemaComputes(ctx context.Context, cp *core.SchemaCopy) (src, dst core.ComputeInstance, err error) {
-	ctx, cancel := context.WithTimeout(ctx, c.cfg.WakeTimeout)
-	defer cancel()
-	ids := [2]string{cp.SourceComputeID, cp.TargetComputeID}
-	branches := [2]string{cp.SourceBranchID, cp.BranchID}
-	var insts [2]core.ComputeInstance
-	for i, target := range []bool{false, true} {
-		launch := core.ComputeLaunch{
-			EndpointID: core.SchemaCopyRuntimeKey(cp.BranchID, target), ProjectID: cp.ProjectID, BranchID: branches[i],
-			ComputeID: ids[i], Bounds: TimeTravelBounds, SpecURL: c.cfg.SpecURL, Image: c.cfg.Image,
-		}
-		if c.cfg.SpecToken != nil {
-			if launch.SpecToken, err = c.cfg.SpecToken(ids[i]); err != nil {
-				return src, dst, fmt.Errorf("control: spec token for %s: %w", ids[i], err)
-			}
-		}
-		if insts[i], err = c.runtime.StartCompute(ctx, launch); err != nil {
-			return src, dst, fmt.Errorf("control: start %s: %w", launch.EndpointID, err)
-		}
-	}
-	for i, target := range []bool{false, true} {
-		if insts[i], _, err = c.pollReady(ctx, core.SchemaCopyRuntimeKey(cp.BranchID, target), ids[i], insts[i]); err != nil {
-			return src, dst, err
-		}
+	insts, err := c.startInternal(ctx,
+		internalLaunch{key: core.SchemaCopyRuntimeKey(cp.BranchID, false), projectID: cp.ProjectID, branchID: cp.SourceBranchID, computeID: cp.SourceComputeID},
+		internalLaunch{key: core.SchemaCopyRuntimeKey(cp.BranchID, true), projectID: cp.ProjectID, branchID: cp.BranchID, computeID: cp.TargetComputeID})
+	if err != nil {
+		return src, dst, err
 	}
 	return insts[0], insts[1], nil
 }

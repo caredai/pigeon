@@ -60,6 +60,10 @@ func (c *Computes) WakeTimeTravel(ctx context.Context, endpointID string, target
 	if err := checkProject(&p); err != nil {
 		return Wake{}, err
 	}
+	if b.Kind == core.BranchAnonymized {
+		// Its history before the masking holds the unmasked data.
+		return Wake{}, fmt.Errorf("%w: anonymized branch %s has no time travel", ErrWrongLsnOrTimestamp, b.ID)
+	}
 	if b.Archived {
 		// Storage answers history questions only about unarchived
 		// timelines.

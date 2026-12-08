@@ -405,8 +405,8 @@ func (s *Service) restoreSnapshotToNew(ctx context.Context, tx core.Tx, p *core.
 // branch is not optional: it is what keeps b's old data, and a protected
 // branch may be restored because of it.
 func (s *Service) restoreSnapshotOnto(ctx context.Context, tx core.Tx, p *core.Project, b core.Branch, sn *core.Snapshot, preserve string, at time.Time) (BranchResult, error) {
-	if b.Kind == core.BranchSchemaOnly {
-		return BranchResult{}, invalidf("schema-only branch %s cannot be restored", b.ID)
+	if b.Kind == core.BranchSchemaOnly || b.Kind == core.BranchAnonymized {
+		return BranchResult{}, invalidf("%s branch %s cannot be restored", b.Kind, b.ID)
 	}
 	restore := core.BranchRestore{
 		ProjectID: p.ID, BranchID: b.ID, SourceSnapshotID: sn.ID,

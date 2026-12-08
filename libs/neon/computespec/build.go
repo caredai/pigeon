@@ -77,7 +77,16 @@ type Input struct {
 	// compute_ctl fails the start when rsyslogd is not running, as in
 	// the Docker compute image.
 	LogsExportHost string
+
+	// ExtraPreloadLibraries are added to shared_preload_libraries after
+	// PreloadLibraries; only the names in preloadable are accepted. An
+	// anonymized branch's computes preload anon, whose SECURITY LABEL
+	// provider and masking functions need it.
+	ExtraPreloadLibraries []string
 }
+
+// preloadable are the libraries ExtraPreloadLibraries may name.
+var preloadable = map[string]bool{"anon": true}
 
 // Shard is the pageserver of one tenant shard.
 type Shard struct {
@@ -226,6 +235,15 @@ func Build(in Input) (*Spec, error) {
 	if !ok {
 		fail("PostgreSQL version %d: no compute defaults", in.PgVersion)
 		merged = map[string]string{}
+	}
+	for _, lib := range in.ExtraPreloadLibraries {
+		if !preloadable[lib] {
+			fail("preload library %q is not allowed", lib)
+			continue
+		}
+		if cur := merged["shared_preload_libraries"]; !slices.Contains(strings.Split(cur, ","), lib) {
+			merged["shared_preload_libraries"] = cur + "," + lib
+		}
 	}
 	for name, v := range in.Settings {
 		if !settingName.MatchString(name) || reservedSettings[name] {

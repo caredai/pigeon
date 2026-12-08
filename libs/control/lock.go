@@ -102,7 +102,9 @@ func (l Lock) Conflicts(o Lock) bool {
 //	create_schema_only_branch              X branch, S parent/source branch
 //	import_pgdata,
 //	delete_timeline, detach_ancestor,
-//	archive_timeline, unarchive_timeline   X branch
+//	archive_timeline, unarchive_timeline,
+//	initialize_anonymized_branch,
+//	anonymize_branch                       X branch
 //	create_snapshot, delete_snapshot       S branch (the snapshot's source)
 //	start/suspend/restart_compute,
 //	apply_config                           X endpoint
@@ -120,7 +122,7 @@ func LocksFor(op core.Operation, parentID string) []Lock {
 		return []Lock{branch}
 	case core.ActionImportPgdata, core.ActionDeleteTimeline,
 		core.ActionDetachAncestor, core.ActionArchiveTimeline,
-		core.ActionUnarchiveTimeline:
+		core.ActionUnarchiveTimeline, core.ActionInitAnonymization, core.ActionAnonymizeBranch:
 		if op.BranchID != "" {
 			return []Lock{branch}
 		}

@@ -206,6 +206,9 @@ func (s *Service) restoreBranch(ctx context.Context, tx core.Tx, p *core.Project
 	if err := checkRestoreSource(&b, &source, preserve); err != nil {
 		return BranchResult{}, err
 	}
+	if err := checkAnonymizedSource(ctx, tx, &source, lsn); err != nil {
+		return BranchResult{}, err
+	}
 	hasChildren, err := tx.HasChildBranches(ctx, b.ID)
 	if err != nil {
 		return BranchResult{}, err
@@ -280,6 +283,8 @@ func checkRestoreSource(b, source *core.Branch, preserve string) error {
 	switch {
 	case b.Kind == core.BranchSchemaOnly:
 		return invalidf("schema-only branch %s cannot be restored", b.ID)
+	case b.Kind == core.BranchAnonymized:
+		return invalidf("anonymized branch %s cannot be restored; create a new anonymized branch", b.ID)
 	case source.ID == b.ID:
 		return nil
 	case source.ID == b.ParentID && b.Protected:

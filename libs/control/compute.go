@@ -94,6 +94,9 @@ type ComputesConfig struct {
 	SchemaDump SchemaDumpFunc
 	SchemaLoad core.SchemaLoader
 	RoleSecret RoleSecretFunc
+	// Anonymizer runs the masking of anonymized branches (with
+	// RoleSecret); without it their Operations fail.
+	Anonymizer core.Anonymizer
 	// LogsExportHost is the tenant log collector as computes reach it
 	// (host:port); the computes of projects whose telemetry export has
 	// logs on forward their Postgres logs there. Empty: never.
@@ -230,6 +233,9 @@ type ComputeConfig struct {
 	// LogsExportHost, if set, is where compute_ctl forwards the
 	// compute's Postgres logs (ComputeSpec logs_export_host).
 	LogsExportHost string
+	// PreloadLibraries are added to shared_preload_libraries: anon on
+	// the computes of an anonymized branch.
+	PreloadLibraries []string
 }
 
 // ComputeConfig returns the configuration of the compute with computeID.
@@ -244,6 +250,9 @@ func (c *Computes) ComputeConfig(ctx context.Context, computeID string) (Compute
 			out, err = c.timeTravelConfig(ctx, tx, computeID, err)
 			if errors.Is(err, core.ErrNotFound) {
 				out, err = c.schemaCopyConfig(ctx, tx, computeID, err)
+			}
+			if errors.Is(err, core.ErrNotFound) {
+				out, err = c.anonymizationConfig(ctx, tx, computeID, err)
 			}
 			return err
 		}
@@ -328,6 +337,9 @@ func (c *Computes) loadConfig(ctx context.Context, tx core.Tx, ep core.Endpoint)
 		}
 	}
 	if err := applySchemaOnly(ctx, tx, &out); err != nil {
+		return ComputeConfig{}, err
+	}
+	if err := applyAnonymized(ctx, tx, &out); err != nil {
 		return ComputeConfig{}, err
 	}
 	return out, nil
@@ -450,6 +462,9 @@ func (c *Computes) wake(ctx context.Context, endpointID string) (Wake, error) {
 			if err := c.settleSchemaCopy(ctx, &b); err != nil {
 				return Wake{}, err
 			}
+			if err := c.settleAnonymization(ctx, &b); err != nil {
+				return Wake{}, err
+			}
 			next, ok, err := c.claim(ctx, ep, &p, &b)
 			if err != nil {
 				return Wake{}, err
@@ -493,6 +508,9 @@ func (c *Computes) claim(ctx context.Context, ep core.Endpoint, p *core.Project,
 		}
 		*b = cur
 		if err := checkSchemaCopy(ctx, tx, b); err != nil {
+			return err
+		}
+		if err := checkAnonymization(ctx, tx, b); err != nil {
 			return err
 		}
 		if !b.Default && p.Limits.MaxActiveComputes > 0 {

@@ -45,6 +45,9 @@ type Config struct {
 	// ProxyToken is the bearer token the proxy sends
 	// (NEON_PROXY_TO_CONTROLPLANE_TOKEN).
 	ProxyToken string
+	// Prewarm, if set, has primaries offload and prewarm their LFC state
+	// through endpoint_storage.
+	Prewarm *Prewarm
 	// Storcon, if set, serves storage_controller's notify-attach and
 	// notify-safekeepers hooks.
 	Storcon *StorconHook

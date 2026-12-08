@@ -50,6 +50,12 @@ type Spec struct {
 
 	SuspendTimeoutSeconds int64 `json:"suspend_timeout_seconds"`
 
+	// endpoint_storage (LFC state offload and prewarm).
+	EndpointStorageAddr       *string `json:"endpoint_storage_addr,omitempty"`
+	EndpointStorageToken      *string `json:"endpoint_storage_token,omitempty"`
+	Autoprewarm               bool    `json:"autoprewarm,omitempty"`
+	OffloadLFCIntervalSeconds *uint64 `json:"offload_lfc_interval_seconds,omitempty"`
+
 	// DeltaOperations drop roles and databases, which the declarative
 	// Cluster cannot express.
 	DeltaOperations []DeltaOp `json:"delta_operations,omitempty"`

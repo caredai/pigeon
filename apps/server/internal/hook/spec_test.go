@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/caredai/pigeon/apps/server/internal/hook"
+	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/neon/computespec"
 	"github.com/caredai/pigeon/libs/pgident"
@@ -148,5 +149,61 @@ func TestSpecPullStorageToken(t *testing.T) {
 	mint = func(pgident.TenantID) (string, error) { return "", errors.New("no key") }
 	if rec := e.get(specPath(id), tok); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("mint failure: %d", rec.Code)
+	}
+}
+
+func TestSpecInputPrewarm(t *testing.T) {
+	e := newEnv(t, nil, nil)
+	ctx := context.Background()
+	w, err := e.cpu.WakeCompute(ctx, e.proj.Endpoint.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc, err := e.cpu.ComputeConfig(ctx, w.Compute.ComputeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := testTopology.Storage(ctx, cc.Project.TenantID, cc.Branch.CurrentTimelineID)
+	pw := &hook.Prewarm{
+		Addr: "endpoint-storage:9993", OffloadInterval: 5 * time.Minute,
+		Mint: func(tenant pgident.TenantID, timeline pgident.TimelineID, endpointID string) (string, error) {
+			return e.signer.EndpointStorageToken(tenant.String(), timeline.String(), endpointID, time.Now(), time.Hour)
+		},
+	}
+
+	in, err := hook.SpecInput(&cc, &st, nil)
+	if err != nil || in.EndpointStorageAddr != "" || in.Autoprewarm {
+		t.Fatalf("without prewarm: %+v %v", in, err)
+	}
+	in, err = hook.SpecInput(&cc, &st, pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := computespec.Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *s.EndpointStorageAddr != "endpoint-storage:9993" || !s.Autoprewarm || *s.OffloadLFCIntervalSeconds != 300 {
+		t.Fatalf("spec: addr %v prewarm %v offload %v", s.EndpointStorageAddr, s.Autoprewarm, s.OffloadLFCIntervalSeconds)
+	}
+	var c crypto.EndpointStorageClaims
+	if err := crypto.Verify(*s.EndpointStorageToken, crypto.JWKS{Keys: []crypto.JWK{e.signer.JWK()}}, &c); err != nil {
+		t.Fatal(err)
+	}
+	if c.TenantID != cc.Project.TenantID.String() || c.TimelineID != cc.Branch.CurrentTimelineID.String() || c.EndpointID != cc.Endpoint.ID || c.ExpiresAt == 0 {
+		t.Errorf("claims %+v", c)
+	}
+
+	// Replicas neither offload nor prewarm.
+	cc.Endpoint.Type = core.EndpointReadOnly
+	if in, err = hook.SpecInput(&cc, &st, pw); err != nil || in.EndpointStorageAddr != "" || in.Autoprewarm || in.OffloadLFCIntervalSeconds != 0 {
+		t.Fatalf("replica: %+v %v", in, err)
+	}
+
+	// A token that cannot be minted fails the spec, so the pull answers 503.
+	cc.Endpoint.Type = core.EndpointReadWrite
+	pw.Mint = func(pgident.TenantID, pgident.TimelineID, string) (string, error) { return "", errors.New("no key") }
+	if _, err := hook.SpecInput(&cc, &st, pw); err == nil {
+		t.Fatal("mint failure accepted")
 	}
 }

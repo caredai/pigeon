@@ -334,3 +334,39 @@ func TestConfigResponse(t *testing.T) {
 		t.Errorf("got %s\nwant %s", b, want)
 	}
 }
+
+func TestPrewarm(t *testing.T) {
+	in := validInput(t)
+	in.Autoprewarm = true
+	if _, err := Build(in); err == nil {
+		t.Fatal("prewarm without endpoint_storage accepted")
+	}
+	in.EndpointStorageAddr, in.EndpointStorageToken, in.OffloadLFCIntervalSeconds = "es:9993", "tok", 300
+	s, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(s)
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	if m["endpoint_storage_addr"] != "es:9993" || m["endpoint_storage_token"] != "tok" || m["autoprewarm"] != true || m["offload_lfc_interval_seconds"] != float64(300) {
+		t.Errorf("json %s", b)
+	}
+	b, _ = json.Marshal(mustBuild(t, validInput(t)))
+	m = nil
+	_ = json.Unmarshal(b, &m)
+	for _, k := range []string{"endpoint_storage_addr", "endpoint_storage_token", "autoprewarm", "offload_lfc_interval_seconds"} {
+		if _, ok := m[k]; ok {
+			t.Errorf("%s set without prewarm", k)
+		}
+	}
+}
+
+func mustBuild(t *testing.T, in Input) *Spec {
+	t.Helper()
+	s, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}

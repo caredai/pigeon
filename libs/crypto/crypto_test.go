@@ -228,3 +228,46 @@ func TestSpecToken(t *testing.T) {
 		t.Error("empty compute ID accepted")
 	}
 }
+
+func TestEndpointStorageTokens(t *testing.T) {
+	s, err := GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	jwks := JWKS{Keys: []JWK{s.JWK()}}
+	const tenant, timeline = "3aa8fcc61f6d357410b7de754b1d9001", "de200bd42b49cc1814412c7e592dd6e9"
+	tok, err := s.EndpointStorageToken(tenant, timeline, "ep-a", now, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c map[string]any
+	if err := Verify(tok, jwks, &c); err != nil {
+		t.Fatal(err)
+	}
+	// endpoint_storage compares the decoded claims with the route, so the
+	// set of fields must be exactly EndpointStorageClaims'.
+	if len(c) != 4 || c["tenant_id"] != tenant || c["timeline_id"] != timeline || c["endpoint_id"] != "ep-a" || c["exp"] != float64(now.Add(time.Hour).Unix()) {
+		t.Errorf("claims %v", c)
+	}
+	for name, f := range map[string]func() (string, error){
+		"bad tenant":  func() (string, error) { return s.EndpointStorageToken("x", timeline, "ep-a", now, time.Hour) },
+		"no endpoint": func() (string, error) { return s.EndpointStorageToken(tenant, timeline, "", now, time.Hour) },
+		"no ttl":      func() (string, error) { return s.EndpointStorageToken(tenant, timeline, "ep-a", now, 0) },
+	} {
+		if _, err := f(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	tok, err = s.EndpointStorageTenantToken(tenant, now, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = nil
+	if err := Verify(tok, jwks, &c); err != nil {
+		t.Fatal(err)
+	}
+	if len(c) != 4 || c["tenant_id"] != tenant || c["timeline_id"] != nil || c["endpoint_id"] != nil {
+		t.Errorf("prefix claims %v", c)
+	}
+}

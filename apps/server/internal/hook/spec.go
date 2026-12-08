@@ -3,12 +3,15 @@ package hook
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/neon/computespec"
+	"github.com/caredai/pigeon/libs/pgident"
 )
 
 func marshalJWKS(jwks crypto.JWKS) ([]byte, error) { return json.Marshal(jwks) }
@@ -61,7 +64,11 @@ func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	spec, err := computespec.Build(SpecInput(&cc, &st))
+	var spec *computespec.Spec
+	in, err := SpecInput(&cc, &st, h.cfg.Prewarm)
+	if err == nil {
+		spec, err = computespec.Build(in)
+	}
 	if err != nil {
 		// Bad stored state; retrying will not fix it.
 		log.ErrorContext(ctx, "spec pull: build spec", "endpoint_id", cc.Endpoint.ID, "err", err)
@@ -85,7 +92,12 @@ func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
 // pull and apply_config (compute_ctl /configure) send the same spec.
 // Deleted roles and databases become delete_role and delete_db delta
 // operations on every spec, which compute_ctl applies idempotently.
-func SpecInput(cc *control.ComputeConfig, st *Storage) computespec.Input {
+//
+// With pw, a primary offloads its LFC state to endpoint_storage and prewarms
+// from it on start (architecture §5.1 item 4). Replicas and static computes
+// do neither: a replica's cache follows the primary's, and endpoint_storage
+// keys the state by endpoint, so there is nothing of their own to load.
+func SpecInput(cc *control.ComputeConfig, st *Storage, pw *Prewarm) (computespec.Input, error) {
 	mode := computespec.Mode{Kind: computespec.ModePrimary}
 	if cc.Endpoint.Type == core.EndpointReadOnly {
 		mode.Kind = computespec.ModeReplica
@@ -98,7 +110,7 @@ func SpecInput(cc *control.ComputeConfig, st *Storage) computespec.Input {
 	for _, d := range cc.Databases {
 		dbs = append(dbs, computespec.Database{Name: d.Name, Owner: d.Owner})
 	}
-	return computespec.Input{
+	in := computespec.Input{
 		ProjectID:             cc.Project.ID,
 		BranchID:              cc.Branch.ID,
 		EndpointID:            cc.Endpoint.ID,
@@ -119,4 +131,28 @@ func SpecInput(cc *control.ComputeConfig, st *Storage) computespec.Input {
 		PgBouncer:             cc.PgBouncer,
 		SuspendTimeoutSeconds: cc.SuspendTimeoutSeconds,
 	}
+	if pw == nil || pw.Addr == "" || mode.Kind != computespec.ModePrimary {
+		return in, nil
+	}
+	tok, err := pw.Mint(cc.Project.TenantID, cc.Branch.CurrentTimelineID, cc.Endpoint.ID)
+	if err != nil {
+		return computespec.Input{}, fmt.Errorf("endpoint_storage token for %s: %w", cc.Endpoint.ID, err)
+	}
+	in.EndpointStorageAddr, in.EndpointStorageToken = pw.Addr, tok
+	in.Autoprewarm = true
+	in.OffloadLFCIntervalSeconds = uint64(pw.OffloadInterval / time.Second)
+	return in, nil
+}
+
+// Prewarm configures LFC state offload and prewarm through endpoint_storage
+// (../neon compute_tools/src/compute_prewarm.rs).
+type Prewarm struct {
+	// Addr is endpoint_storage's host:port as computes reach it.
+	Addr string
+	// OffloadInterval is how often a primary saves its LFC state; under
+	// a second never.
+	OffloadInterval time.Duration
+	// Mint signs the compute's endpoint_storage token
+	// (crypto.Signer.EndpointStorageToken).
+	Mint func(tenant pgident.TenantID, timeline pgident.TimelineID, endpointID string) (string, error)
 }

@@ -202,7 +202,7 @@ func TestComputeCtlConfigurer(t *testing.T) {
 		Pageservers: []computespec.Shard{{PageserverID: 1, LibpqURL: "postgresql://ps:6400"}},
 		Safekeepers: []string{"sk:5454"},
 	}
-	configure, err := ComputeCtlConfigurer(signer, srv.Client(), topo, jwks)
+	configure, err := ComputeCtlConfigurer(signer, srv.Client(), topo, nil, jwks)
 	if err != nil {
 		t.Fatal(err)
 	}

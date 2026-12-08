@@ -57,6 +57,15 @@ type Input struct {
 	DropSubscriptions     bool
 	SwapSizeBytes         uint64
 	DiskQuotaBytes        uint64
+
+	// EndpointStorageAddr is endpoint_storage's host:port and
+	// EndpointStorageToken the compute's token for it; with them,
+	// Autoprewarm loads the LFC state saved there on start, and
+	// OffloadLFCIntervalSeconds (0: never) saves it periodically.
+	EndpointStorageAddr       string
+	EndpointStorageToken      string
+	Autoprewarm               bool
+	OffloadLFCIntervalSeconds uint64
 }
 
 // Shard is the pageserver of one tenant shard.
@@ -253,6 +262,19 @@ func Build(in Input) (*Spec, error) {
 	}
 	if in.StorageAuthToken != "" {
 		s.StorageAuthToken = ptr(in.StorageAuthToken)
+	}
+	if (in.Autoprewarm || in.OffloadLFCIntervalSeconds != 0) && (in.EndpointStorageAddr == "" || in.EndpointStorageToken == "") {
+		return nil, fmt.Errorf("computespec: prewarm and LFC offload need an endpoint_storage address and token")
+	}
+	if in.EndpointStorageAddr != "" {
+		s.EndpointStorageAddr = ptr(in.EndpointStorageAddr)
+	}
+	if in.EndpointStorageToken != "" {
+		s.EndpointStorageToken = ptr(in.EndpointStorageToken)
+	}
+	s.Autoprewarm = in.Autoprewarm
+	if in.OffloadLFCIntervalSeconds != 0 {
+		s.OffloadLFCIntervalSeconds = ptr(in.OffloadLFCIntervalSeconds)
 	}
 	if in.SwapSizeBytes != 0 {
 		s.SwapSizeBytes = ptr(in.SwapSizeBytes)

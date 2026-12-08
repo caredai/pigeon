@@ -87,8 +87,11 @@ type Config struct {
 	Runtime string
 	Docker  DockerConfig
 	NeonVM  NeonVMConfig
-	Storage StorageConfig
-	Cache   CacheConfig
+	// EndpointStorage, with an address, has primaries offload and prewarm
+	// their LFC state.
+	EndpointStorage EndpointStorageConfig
+	Storage         StorageConfig
+	Cache           CacheConfig
 }
 
 // Cache buses (CacheConfig.Bus).
@@ -141,6 +144,19 @@ type DockerConfig struct {
 	HostIP        string
 	Instance      string
 	EnforceLimits bool
+}
+
+// EndpointStorageConfig configures LFC offload and prewarm through
+// endpoint_storage.
+type EndpointStorageConfig struct {
+	// Addr is endpoint_storage's host:port as computes reach it; empty
+	// turns offload and prewarm off.
+	Addr string
+	// URL is where Pigeon reaches endpoint_storage to delete a purged
+	// tenant's objects; empty uses http://Addr.
+	URL string
+	// OffloadInterval is how often a primary saves its LFC state.
+	OffloadInterval time.Duration
 }
 
 // NeonVMConfig configures the NeonVM compute runtime (libs/runtime/neonvm).

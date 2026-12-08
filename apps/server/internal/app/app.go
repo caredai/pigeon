@@ -200,7 +200,19 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 	hc := &http.Client{}
 	jwks := crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}}
 	topology := cfg.Storage.topology(coreStore, signer)
-	configure, err := ComputeCtlConfigurer(signer, hc, topology, jwks)
+	var prewarm *hook.Prewarm
+	if cfg.EndpointStorage.Addr != "" {
+		prewarm = &hook.Prewarm{
+			Addr:            cfg.EndpointStorage.Addr,
+			OffloadInterval: cfg.EndpointStorage.OffloadInterval,
+			Mint: func(tenant pgident.TenantID, timeline pgident.TimelineID, endpointID string) (string, error) {
+				// The compute keeps the token as long as its spec
+				// token, which covers its lifetime.
+				return signer.EndpointStorageToken(tenant.String(), timeline.String(), endpointID, time.Now(), cfg.SpecTokenTTL)
+			},
+		}
+	}
+	configure, err := ComputeCtlConfigurer(signer, hc, topology, prewarm, jwks)
 	if err != nil {
 		return nil, err
 	}
@@ -230,11 +242,11 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		if err := jobs.Migrate(ctx, pool, cfg.RiverSchema); err != nil {
 			return nil, err
 		}
-		storage := storcon.NewStorage(&storcon.Client{
+		storage := withEndpointStorage(storcon.NewStorage(&storcon.Client{
 			BaseURL: cfg.Storage.ControllerURL,
 			HTTP:    &http.Client{Timeout: storconTimeout},
 			Tokens:  StorconTokens(signer),
-		})
+		}), cfg.EndpointStorage, signer)
 		handlers := computes.OperationHandlers()
 		maps.Copy(handlers, control.NewStorageOps(coreStore, storage, control.StorageOpsConfig{Log: log}).OperationHandlers())
 		// The sweeps schedule through a Service on the same jobs client,
@@ -290,6 +302,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			Computes:    computes,
 			AccessCache: accessCache,
 			Topology:    topology,
+			Prewarm:     prewarm,
 			JWKS:        jwks,
 			ProxyToken:  cfg.ProxyToken,
 			Middleware:  tel.HTTPMiddleware(),

@@ -184,6 +184,50 @@ func (s *Signer) TenantToken(tenantID string, now time.Time, ttl time.Duration) 
 	return s.Sign(c)
 }
 
+// EndpointStorageClaims are endpoint_storage's EndpointStorageClaims
+// (../neon endpoint_storage/src/claims.rs): a token for one endpoint's
+// objects on one timeline. endpoint_storage validates exp, which is
+// required.
+type EndpointStorageClaims struct {
+	TenantID   string `json:"tenant_id"`
+	TimelineID string `json:"timeline_id"`
+	EndpointID string `json:"endpoint_id"`
+	ExpiresAt  int64  `json:"exp"`
+}
+
+// EndpointStorageToken signs the token a compute presents to endpoint_storage
+// to offload and prewarm its LFC state (ComputeSpec endpoint_storage_token).
+func (s *Signer) EndpointStorageToken(tenantID, timelineID, endpointID string, now time.Time, ttl time.Duration) (string, error) {
+	switch {
+	case !isTenantID(tenantID) || !isTenantID(timelineID):
+		return "", fmt.Errorf("crypto: tenant %q and timeline %q must be 32 lowercase hex digits", tenantID, timelineID)
+	case endpointID == "":
+		return "", errors.New("crypto: empty endpoint ID")
+	case ttl <= 0:
+		return "", errors.New("crypto: endpoint_storage tokens need a lifetime")
+	}
+	return s.Sign(EndpointStorageClaims{TenantID: tenantID, TimelineID: timelineID, EndpointID: endpointID, ExpiresAt: now.Add(ttl).Unix()})
+}
+
+// EndpointStoragePrefixClaims are endpoint_storage's DeletePrefixClaims: a
+// token to delete every object under a tenant, or under one of its
+// timelines or endpoints.
+type EndpointStoragePrefixClaims struct {
+	TenantID   string  `json:"tenant_id"`
+	TimelineID *string `json:"timeline_id"`
+	EndpointID *string `json:"endpoint_id"`
+	ExpiresAt  int64   `json:"exp"`
+}
+
+// EndpointStorageTenantToken signs a token that deletes all of tenantID's
+// objects in endpoint_storage (DELETE /{tenant_id}).
+func (s *Signer) EndpointStorageTenantToken(tenantID string, now time.Time, ttl time.Duration) (string, error) {
+	if !isTenantID(tenantID) {
+		return "", fmt.Errorf("crypto: tenant ID %q is not 32 lowercase hex digits", tenantID)
+	}
+	return s.Sign(EndpointStoragePrefixClaims{TenantID: tenantID, ExpiresAt: now.Add(ttl).Unix()})
+}
+
 // ComputeAudience is compute_api::requests::COMPUTE_AUDIENCE.
 const ComputeAudience = "compute"
 

@@ -9,10 +9,12 @@ use (
 	./libs/crypto
 	./libs/dockertest
 	./libs/jobs
+	./libs/metering
 	./libs/neon
 	./libs/pgident
 	./libs/proto
 	./libs/runtime/docker
 	./libs/runtime/neonvm
 	./libs/store
+	./libs/webhooks
 )

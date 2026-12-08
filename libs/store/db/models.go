@@ -174,3 +174,31 @@ type TimelineSafekeeper struct {
 	Addr       string
 	UpdatedAt  time.Time
 }
+
+type UsageSample struct {
+	ID             int64
+	Source         string
+	IdempotencyKey string
+	Metric         string
+	ProjectID      uuid.UUID
+	BranchID       *uuid.UUID
+	EndpointID     *string
+	TimelineID     *string
+	StartTime      *time.Time
+	At             time.Time
+	Value          int64
+	ReceivedAt     time.Time
+	AggregatedAt   *time.Time
+}
+
+type WebhookMessage struct {
+	ID            uuid.UUID
+	Type          string
+	Body          []byte
+	CreatedAt     time.Time
+	Status        string
+	Attempts      int32
+	NextAttemptAt time.Time
+	FinishedAt    *time.Time
+	LastError     string
+}

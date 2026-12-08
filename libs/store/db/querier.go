@@ -6,11 +6,14 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
 
 type Querier interface {
+	ClaimUsageSamples(ctx context.Context, arg ClaimUsageSamplesParams) ([]ClaimUsageSamplesRow, error)
+	ClaimWebhookMessages(ctx context.Context, arg ClaimWebhookMessagesParams) ([]WebhookMessage, error)
 	CopyDatabases(ctx context.Context, arg CopyDatabasesParams) error
 	// Child branches inherit the parent's roles, tombstones included: the
 	// child's data may still hold a role deleted from the parent.
@@ -32,6 +35,7 @@ type Querier interface {
 	DeleteTimeTravelCompute(ctx context.Context, computeID string) error
 	DeleteTimelineSafekeepers(ctx context.Context, timelineID string) error
 	DetachTimeline(ctx context.Context, timelineID string) (int64, error)
+	EnqueueWebhookMessage(ctx context.Context, arg EnqueueWebhookMessageParams) error
 	GetBranch(ctx context.Context, id uuid.UUID) (Branch, error)
 	GetBranchRestore(ctx context.Context, operationID uuid.UUID) (BranchRestore, error)
 	GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branch, error)
@@ -49,6 +53,7 @@ type Querier interface {
 	GetTimeTravelComputeAt(ctx context.Context, arg GetTimeTravelComputeAtParams) (TimeTravelCompute, error)
 	GetTimeline(ctx context.Context, timelineID string) (Timeline, error)
 	GetTimelineSafekeepers(ctx context.Context, timelineID string) ([]TimelineSafekeeper, error)
+	GetWebhookMessage(ctx context.Context, id uuid.UUID) (WebhookMessage, error)
 	HasChildBranches(ctx context.Context, id uuid.UUID) (bool, error)
 	// The Operations that must finish before Operation @id may run: earlier
 	// unfinished ones on the same branch or without a branch, or, for an
@@ -59,6 +64,13 @@ type Querier interface {
 	InsertIPAllowRule(ctx context.Context, arg InsertIPAllowRuleParams) error
 	InsertTenantShard(ctx context.Context, arg InsertTenantShardParams) error
 	InsertTimelineSafekeeper(ctx context.Context, arg InsertTimelineSafekeeperParams) error
+	// Resolves each sample to a project: the pageserver's by tenant (and its
+	// branch by the branch's current timeline), the proxy's and the
+	// autoscaler-agent's by endpoint. A Time Travel compute reports its
+	// runtime key (<endpoint>-tt-<12 hex>), which counts on its endpoint.
+	// Deleted rows still resolve: usage before a deletion counts. samples is
+	// a JSON array of objects with the columns of u.
+	InsertUsageSamples(ctx context.Context, arg InsertUsageSamplesParams) (int64, error)
 	IsRestoredTimeline(ctx context.Context, timelineID string) (bool, error)
 	// Branches the archiver may archive (core.Tx.ListArchivableBranches).
 	ListArchivableBranches(ctx context.Context, arg ListArchivableBranchesParams) ([]Branch, error)
@@ -102,6 +114,7 @@ type Querier interface {
 	// ancestor_lsn is only set for a branch-mode timeline (the CHECK keeps it
 	// NULL on a root).
 	MarkTimelineReady(ctx context.Context, arg MarkTimelineReadyParams) (int64, error)
+	MarkUsageSamplesAggregated(ctx context.Context, arg MarkUsageSamplesAggregatedParams) error
 	MoveChildBranches(ctx context.Context, arg MoveChildBranchesParams) (int64, error)
 	PurgeBranches(ctx context.Context, arg PurgeBranchesParams) error
 	// Databases reference roles (ON DELETE RESTRICT), so they go first.
@@ -109,9 +122,13 @@ type Querier interface {
 	PurgeEndpoints(ctx context.Context, arg PurgeEndpointsParams) error
 	PurgeIPAllowRules(ctx context.Context, projectID uuid.UUID) error
 	PurgeRoles(ctx context.Context, projectID uuid.UUID) error
+	PurgeUsageSamples(ctx context.Context, before *time.Time) (int64, error)
+	PurgeWebhookMessages(ctx context.Context, before *time.Time) (int64, error)
 	// Inserts a key, or takes over an expired one that was not purged yet.
 	// Returns 0 rows if a live record holds the key.
 	PutIdempotencyKey(ctx context.Context, arg PutIdempotencyKeyParams) (int64, error)
+	RecordWebhookDelivered(ctx context.Context, arg RecordWebhookDeliveredParams) (int64, error)
+	RecordWebhookFailed(ctx context.Context, arg RecordWebhookFailedParams) (int64, error)
 	RecoverProject(ctx context.Context, arg RecoverProjectParams) (int64, error)
 	SetCurrentBranchArchived(ctx context.Context, arg SetCurrentBranchArchivedParams) error
 	SetTimelineArchived(ctx context.Context, arg SetTimelineArchivedParams) (int64, error)

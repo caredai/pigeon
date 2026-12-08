@@ -43,6 +43,7 @@ func TestAssembleAndServe(t *testing.T) {
 	cfg.PurgeInterval, cfg.BranchExpiryInterval = time.Second, time.Second
 	cfg.TimelineReapInterval, cfg.TimelineGrace = time.Second, time.Hour
 	cfg.StuckOperationInterval, cfg.StuckOperationAfter = time.Second, time.Minute
+	webhooksSeen, webhookSigner := fakeWebhookReceiver(t, &cfg)
 
 	// The schema exists, but Atlas has not recorded it: startup refuses.
 	pool, err := openPool(ctx, cfg.DatabaseURL)
@@ -86,10 +87,19 @@ func TestAssembleAndServe(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var mln net.Listener
+			if (p.metering != nil) != role.servesAPI() {
+				t.Fatalf("metering routes %v", p.metering != nil)
+			}
+			if p.metering != nil {
+				if mln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			started := time.Now()
 			sctx, cancel := context.WithCancel(ctx)
 			done := make(chan error, 1)
-			go func() { done <- serve(sctx, cfg, log, ln, p) }()
+			go func() { done <- serve(sctx, cfg, log, ln, mln, p) }()
 			base := "http://" + ln.Addr().String()
 
 			get := func(path string, header http.Header) int {
@@ -128,6 +138,7 @@ func TestAssembleAndServe(t *testing.T) {
 			if role == RoleAll {
 				checkStorage(t, base, cfg.APIToken, pool, storconCalls)
 				checkHooks(t, base, cfg.ProxyToken, pool)
+				checkMetering(t, "http://"+mln.Addr().String(), pool, webhooksSeen, webhookSigner)
 			}
 			if role == RoleAPI {
 				checkNotifyAttach(t, base, cfg.Storage.HookToken, pool)
@@ -368,8 +379,9 @@ func checkAPI(t *testing.T, base, token string, create bool) {
 func checkSweeps(t *testing.T, pool *pgxpool.Pool, riverSchema string, since time.Time) {
 	t.Helper()
 	// The compute sweeps, the project purge, the branch expiry, the orphan
-	// sweep and the stuck-operation sweep, each completed at least once.
-	const want = 6
+	// sweep, the stuck-operation sweep, the usage aggregator and the
+	// webhook sender, each completed at least once.
+	const want = 8
 	q := "SELECT count(DISTINCT args->>'task') FROM " + pgx.Identifier{riverSchema, "river_job"}.Sanitize() +
 		" WHERE kind = 'periodic' AND state = 'completed' AND finalized_at > $1"
 	deadline := time.Now().Add(30 * time.Second)

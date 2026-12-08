@@ -1,0 +1,323 @@
+package metering_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+	"uuid"
+
+	"google.golang.org/protobuf/encoding/protojson"
+
+	"github.com/caredai/pigeon/libs/control/controltest"
+	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/metering"
+	"github.com/caredai/pigeon/libs/pgident"
+	meteringv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/metering/v1"
+)
+
+// fixture is a project with a root branch, a child branch and an endpoint
+// on the child.
+type fixture struct {
+	store               *controltest.Store
+	project             core.Project
+	root, child         core.Branch
+	endpoint            core.Endpoint
+	rootTL, childTL, tl pgident.TimelineID
+}
+
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	f := fixture{store: controltest.NewStore(), rootTL: pgident.NewTimelineID(), childTL: pgident.NewTimelineID(), tl: pgident.NewTimelineID()}
+	f.project = core.Project{ID: uuid.NewV7().String(), Name: "p", TenantID: pgident.NewTenantID(), PgVersion: 17, CreatedAt: now, UpdatedAt: now}
+	f.root = core.Branch{ID: uuid.NewV7().String(), ProjectID: f.project.ID, Name: "main", CurrentTimelineID: f.rootTL, CreatedAt: now, UpdatedAt: now}
+	f.child = core.Branch{ID: uuid.NewV7().String(), ProjectID: f.project.ID, Name: "dev", ParentID: f.root.ID, CurrentTimelineID: f.childTL, CreatedAt: now, UpdatedAt: now}
+	f.endpoint = core.Endpoint{ID: "ep-quiet-moon-123", ProjectID: f.project.ID, BranchID: f.child.ID, CreatedAt: now, UpdatedAt: now}
+	err := f.store.InTx(ctx, func(tx core.Tx) error {
+		if err := tx.CreateProject(ctx, &f.project); err != nil {
+			return err
+		}
+		for _, tl := range []core.Timeline{
+			{ID: f.rootTL, ProjectID: f.project.ID, CreatedAt: now},
+			{ID: f.childTL, ProjectID: f.project.ID, AncestorTimelineID: f.rootTL, AncestorLsn: 1 << 24, CreatedAt: now},
+			// A timeline no branch points at.
+			{ID: f.tl, ProjectID: f.project.ID, AncestorTimelineID: f.rootTL, AncestorLsn: 1 << 24, CreatedAt: now},
+		} {
+			if err := tx.CreateTimeline(ctx, &tl); err != nil {
+				return err
+			}
+		}
+		for _, b := range []*core.Branch{&f.root, &f.child} {
+			if err := tx.CreateBranch(ctx, b); err != nil {
+				return err
+			}
+		}
+		return tx.CreateEndpoint(ctx, &f.endpoint)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func pageserverEvent(key, metric string, tenant pgident.TenantID, tl pgident.TimelineID, at time.Time, v uint64) map[string]any {
+	return map[string]any{
+		"type": "absolute", "time": at, "metric": metric, "idempotency_key": key, "value": v,
+		"tenant_id": tenant.String(), "timeline_id": tl.String(),
+	}
+}
+
+func incremental(key, metric, endpoint string, start, stop time.Time, v uint64, extra map[string]any) map[string]any {
+	e := map[string]any{
+		"type": "incremental", "start_time": start, "stop_time": stop, "metric": metric,
+		"idempotency_key": key, "value": v, "endpoint_id": endpoint,
+	}
+	for k, x := range extra {
+		e[k] = x
+	}
+	return e
+}
+
+func body(t *testing.T, events ...map[string]any) []byte {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"events": events})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestParse(t *testing.T) {
+	tenant, tl := pgident.NewTenantID(), pgident.NewTimelineID()
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	p, err := metering.Parse(core.UsageSourcePageserver, body(t,
+		pageserverEvent("k1", core.MetricTimelineLogicalSize, tenant, tl, at, 100),
+		pageserverEvent("k2", "synthetic_storage_size", tenant, tl, at, 5),
+		pageserverEvent("", core.MetricTimelineLogicalSize, tenant, tl, at, 1),
+		map[string]any{"type": "absolute", "time": at, "metric": core.MetricTimelineLogicalSize, "idempotency_key": "k3", "value": -1, "tenant_id": tenant.String(), "timeline_id": tl.String()},
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Samples) != 1 || p.Ignored != 1 || p.Invalid != 2 {
+		t.Fatalf("parsed %+v", p)
+	}
+	s := p.Samples[0]
+	if s.Tenant != tenant || s.Timeline != tl || !s.At.Equal(at) || s.Value != 100 || s.Incremental() {
+		t.Fatalf("sample %+v", s)
+	}
+
+	p, err = metering.Parse(core.UsageSourceProxy, body(t,
+		incremental("e", core.MetricProxyIOBytes, "ep-a", at, at.Add(time.Minute), 7, map[string]any{"direction": "egress", "branch_id": "br-x", "private_link_id": ""}),
+		incremental("i", core.MetricProxyIOBytes, "ep-a", at, at.Add(time.Minute), 9, map[string]any{"direction": "ingress", "branch_id": "br-x"}),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Samples) != 1 || p.Ignored != 1 || p.Samples[0].EndpointID != "ep-a" || !p.Samples[0].Incremental() {
+		t.Fatalf("parsed %+v", p)
+	}
+
+	p, err = metering.Parse(core.UsageSourceAutoscaler, body(t,
+		incremental("c", core.MetricEffectiveComputeSeconds, "ep-a", at, at.Add(time.Minute), 30, nil),
+		incremental("a", "active_time_seconds", "ep-a", at, at.Add(time.Minute), 60, nil),
+		// stop before start
+		incremental("b", core.MetricEffectiveComputeSeconds, "ep-a", at, at.Add(-time.Minute), 30, nil),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Samples) != 1 || p.Ignored != 1 || p.Invalid != 1 || p.Samples[0].Value != 30 {
+		t.Fatalf("parsed %+v", p)
+	}
+
+	for _, bad := range []string{`[]`, `{}`, `{"events": 1}`, `nope`} {
+		if _, err := metering.Parse(core.UsageSourceProxy, []byte(bad)); err == nil {
+			t.Errorf("%s: parsed", bad)
+		}
+	}
+}
+
+// envelope is a decoded usage.batch body.
+type envelope struct {
+	Type      string          `json:"type"`
+	Timestamp time.Time       `json:"timestamp"`
+	Data      json.RawMessage `json:"data"`
+}
+
+func decode(t *testing.T, m core.WebhookMessage) *meteringv1.UsageBatch {
+	t.Helper()
+	var e envelope
+	if err := json.Unmarshal(m.Body, &e); err != nil {
+		t.Fatal(err)
+	}
+	if e.Type != metering.TypeUsageBatch || m.Type != e.Type || e.Timestamp.IsZero() {
+		t.Fatalf("envelope %+v", e)
+	}
+	b := &meteringv1.UsageBatch{}
+	if err := protojson.Unmarshal(e.Data, b); err != nil {
+		t.Fatal(err)
+	}
+	if b.GetBatchId() != m.ID {
+		t.Fatalf("batch %s in message %s", b.GetBatchId(), m.ID)
+	}
+	return b
+}
+
+func TestIngestAndAggregate(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	clock := time.Date(2026, 12, 8, 11, 0, 0, 0, time.UTC)
+	now := func() time.Time { return clock }
+	in := &metering.Ingester{Store: f.store, Now: now}
+	mux := http.NewServeMux()
+	in.Register(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	post := func(path string, b []byte) int {
+		t.Helper()
+		res, err := http.Post(srv.URL+path, "application/json", bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+
+	t0 := clock.Add(-10 * time.Minute)
+	ps := body(t,
+		pageserverEvent("p1", core.MetricTimelineLogicalSize, f.project.TenantID, f.rootTL, t0, 1000),
+		pageserverEvent("p2", core.MetricPitrHistorySinceParent, f.project.TenantID, f.rootTL, t0, 300),
+		pageserverEvent("p3", core.MetricTimelineLogicalSize, f.project.TenantID, f.childTL, t0, 1200),
+		pageserverEvent("p4", core.MetricWrittenSizeSinceParent, f.project.TenantID, f.childTL, t0, 200),
+		pageserverEvent("p5", core.MetricWrittenSizeSinceParent, f.project.TenantID, f.tl, t0, 50),
+		// A later report of the root's size wins.
+		pageserverEvent("p6", core.MetricTimelineLogicalSize, f.project.TenantID, f.rootTL, t0.Add(time.Minute), 1100),
+		// A tenant Pigeon does not know.
+		pageserverEvent("p7", core.MetricTimelineLogicalSize, pgident.NewTenantID(), f.rootTL, t0, 1),
+	)
+	if code := post(metering.PathPageserver, ps); code != http.StatusOK {
+		t.Fatalf("pageserver push: %d", code)
+	}
+	// A repeated push stores nothing new.
+	if code := post(metering.PathPageserver, ps); code != http.StatusOK {
+		t.Fatalf("repeated pageserver push: %d", code)
+	}
+	if code := post(metering.PathProxy, body(t,
+		incremental("x1", core.MetricProxyIOBytes, f.endpoint.ID, t0, t0.Add(time.Minute), 4096, map[string]any{"direction": "egress"}),
+		incremental("x2", core.MetricProxyIOBytes, f.endpoint.ID, t0.Add(time.Minute), t0.Add(2*time.Minute), 1024, map[string]any{"direction": "egress"}),
+		incremental("x3", core.MetricProxyIOBytes, "ep-unknown", t0, t0.Add(time.Minute), 1, map[string]any{"direction": "egress"}),
+	)); code != http.StatusOK {
+		t.Fatalf("proxy push: %d", code)
+	}
+	if code := post(metering.PathAutoscaler, body(t,
+		incremental("c1", core.MetricEffectiveComputeSeconds, f.endpoint.ID, t0, t0.Add(time.Minute), 15, nil),
+		// A Time Travel compute counts on its endpoint.
+		incremental("c2", core.MetricEffectiveComputeSeconds, f.endpoint.ID+"-tt-0123456789ab", t0, t0.Add(time.Minute), 30, nil),
+	)); code != http.StatusOK {
+		t.Fatalf("autoscaler push: %d", code)
+	}
+	if code := post(metering.PathProxy, []byte(`{"nope": 1}`)); code != http.StatusBadRequest {
+		t.Fatalf("bad push: %d", code)
+	}
+	if got := len(f.store.Usage()); got != 10 {
+		t.Fatalf("%d samples stored, want 10", got)
+	}
+
+	agg, err := metering.NewAggregator(metering.AggregatorConfig{Store: f.store, Now: now, BatchSize: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Second)
+	if _, err := agg.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	msgs := f.store.WebhookMessages()
+	// BatchSize 4 splits the 10 samples into three transactions.
+	if len(msgs) != 3 {
+		t.Fatalf("%d messages, want 3", len(msgs))
+	}
+	type key struct {
+		metric           meteringv1.Metric
+		branch, endpoint string
+		timeline         string
+	}
+	totals := map[key]float64{}
+	latest := map[key]time.Time{}
+	for _, m := range msgs {
+		b := decode(t, m)
+		if b.GetProjectId() != f.project.ID {
+			t.Fatalf("project %s", b.GetProjectId())
+		}
+		for _, e := range b.GetEvents() {
+			k := key{e.GetMetric(), e.GetBranchId(), e.GetEndpointId(), e.GetTimelineId()}
+			if e.HasStartTime() {
+				totals[k] += e.GetValue()
+			} else if at := e.GetEndTime().AsTime(); !at.Before(latest[k]) {
+				latest[k], totals[k] = at, e.GetValue()
+			}
+		}
+	}
+	want := map[key]float64{
+		{meteringv1.Metric_METRIC_ROOT_STORAGE_BYTES, f.root.ID, "", f.rootTL.String()}:    1100,
+		{meteringv1.Metric_METRIC_HISTORY_BYTES, f.root.ID, "", f.rootTL.String()}:         300,
+		{meteringv1.Metric_METRIC_CHILD_STORAGE_BYTES, f.child.ID, "", f.childTL.String()}: 200,
+		{meteringv1.Metric_METRIC_CHILD_STORAGE_BYTES, "", "", f.tl.String()}:              50,
+		{meteringv1.Metric_METRIC_DATA_TRANSFER_BYTES, f.child.ID, f.endpoint.ID, ""}:      5120,
+		{meteringv1.Metric_METRIC_COMPUTE_CU_SECONDS, f.child.ID, f.endpoint.ID, ""}:       45,
+	}
+	// The root's two logical sizes may land in different transactions;
+	// the later one wins either way.
+	if fmt.Sprint(totals) != fmt.Sprint(want) {
+		t.Fatalf("usage\n got %v\nwant %v", totals, want)
+	}
+
+	// Nothing is counted twice.
+	clock = clock.Add(time.Minute)
+	if n, err := agg.Run(ctx); err != nil || n != 0 {
+		t.Fatalf("second run: %d, %v", n, err)
+	}
+	// The retention purges counted samples and finished messages.
+	err = f.store.InTx(ctx, func(tx core.Tx) error {
+		for _, m := range msgs {
+			if err := tx.RecordWebhookAttempt(ctx, core.WebhookAttempt{ID: m.ID, At: clock}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(metering.DefaultRetention + time.Minute)
+	if _, err := agg.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.store.Usage()) != 0 || len(f.store.WebhookMessages()) != 0 {
+		t.Fatalf("after retention: %d samples, %d messages", len(f.store.Usage()), len(f.store.WebhookMessages()))
+	}
+}
+
+func TestAggregateChildWithoutLogicalSize(t *testing.T) {
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	tl := pgident.NewTimelineID()
+	got := metering.Aggregate([]core.UsageSample{
+		{ID: 1, ProjectID: "p", BranchID: "b", Timeline: tl, Metric: core.MetricWrittenSizeSinceParent, At: at, Value: 10},
+		{ID: 2, ProjectID: "p", BranchID: "b", Timeline: tl, Metric: core.MetricTimelineLogicalSize, At: at.Add(time.Second), Value: 4},
+	})
+	ev := got["p"]
+	if len(ev) != 1 || ev[0].GetMetric() != meteringv1.Metric_METRIC_CHILD_STORAGE_BYTES || ev[0].GetValue() != 4 ||
+		!ev[0].GetEndTime().AsTime().Equal(at.Add(time.Second)) || ev[0].HasStartTime() {
+		t.Fatalf("events %v", ev)
+	}
+	if !strings.Contains(protojson.Format(ev[0]), `"timelineId"`) {
+		t.Fatal("no timeline")
+	}
+}

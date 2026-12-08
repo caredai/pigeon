@@ -19,6 +19,10 @@ type CU float64
 // RAMPerCU is the memory of one CU.
 const RAMPerCU = 4 << 30
 
+// VCPUsPerCU is the vCPUs of one CU. Metering divides the autoscaler-agent's
+// vCPU-seconds by it to get CU-seconds.
+const VCPUsPerCU = 1
+
 // RAMBytes is the memory of a compute of size c.
 func (c CU) RAMBytes() int64 { return int64(float64(c) * RAMPerCU) }
 

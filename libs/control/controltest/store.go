@@ -69,6 +69,9 @@ type state struct {
 	sks        map[pgident.TimelineID]core.TimelineSafekeepers
 	restores   map[string]core.BranchRestore
 	ttComputes map[string]core.TimeTravelCompute
+	usage      []usageRow
+	usageID    int64
+	webhooks   map[string]core.WebhookMessage
 }
 
 func newState() *state {
@@ -87,6 +90,7 @@ func newState() *state {
 		sks:        map[pgident.TimelineID]core.TimelineSafekeepers{},
 		restores:   map[string]core.BranchRestore{},
 		ttComputes: map[string]core.TimeTravelCompute{},
+		webhooks:   map[string]core.WebhookMessage{},
 	}
 }
 
@@ -108,6 +112,9 @@ func (s *state) clone() *state {
 		shards:     maps.Clone(s.shards),
 		sks:        maps.Clone(s.sks),
 		ttComputes: maps.Clone(s.ttComputes),
+		usage:      slices.Clone(s.usage),
+		usageID:    s.usageID,
+		webhooks:   maps.Clone(s.webhooks),
 	}
 }
 

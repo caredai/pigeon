@@ -74,8 +74,10 @@ func newServe(stderr io.Writer, env lookupEnv, run runFunc) *cobra.Command {
 variable: --spec-url is PIGEON_SPEC_URL. Secrets are read only from the
 environment: PIGEON_SIGNING_KEY (Ed25519 PKCS #8 PEM, unless
 --signing-key-file is set), PIGEON_PROXY_TOKEN, PIGEON_API_TOKEN (the
-bearer token of the public API) and, with --topology storcon,
-PIGEON_STORCON_HOOK_TOKEN (storage_controller's --control-plane-jwt-token).`,
+bearer token of the public API), with --topology storcon
+PIGEON_STORCON_HOOK_TOKEN (storage_controller's --control-plane-jwt-token),
+and with --webhook-url PIGEON_WEBHOOK_SECRET (whsec_<base64>, the Standard
+Webhooks signing secret).`,
 		Args: cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if err := bindEnv(cmd.Flags(), env); err != nil {
@@ -85,6 +87,7 @@ PIGEON_STORCON_HOOK_TOKEN (storage_controller's --control-plane-jwt-token).`,
 			cfg.ProxyToken, _ = env(EnvPrefix + "PROXY_TOKEN")
 			cfg.APIToken, _ = env(EnvPrefix + "API_TOKEN")
 			cfg.Storage.HookToken, _ = env(EnvPrefix + "STORCON_HOOK_TOKEN")
+			cfg.Metering.WebhookSecret, _ = env(EnvPrefix + "WEBHOOK_SECRET")
 			r, err := app.ParseRole(role)
 			cfg.Role = r
 			return err
@@ -123,6 +126,12 @@ PIGEON_STORCON_HOOK_TOKEN (storage_controller's --control-plane-jwt-token).`,
 	f.DurationVar(&cfg.Cache.TTL, "access-cache-ttl", time.Minute, "how long a cached access-control answer is kept")
 	f.StringVar(&cfg.Cache.ValkeyURL, "valkey-url", "", "Valkey the proxies subscribe to, redis://[user:password@]host:port (or PIGEON_VALKEY_URL)")
 	f.StringVar(&cfg.Cache.Bus, "cache-bus", "", "how cache invalidations travel: valkey, postgres or none (default: valkey with --valkey-url, else postgres)")
+	f.StringVar(&cfg.Metering.Addr, "metering-addr", "", "address of the unauthenticated usage ingestion endpoints for the pageserver, proxy and autoscaler-agent; reachable by the data plane only (empty: off)")
+	f.StringVar(&cfg.Metering.WebhookURL, "webhook-url", "", "receiver of the outbound Standard Webhooks (usage batches); empty: none")
+	f.DurationVar(&cfg.Metering.AggregateInterval, "usage-aggregate-interval", time.Minute, "how often the worker counts usage into usage.batch webhooks (0: never)")
+	f.DurationVar(&cfg.Metering.Retention, "usage-retention", 7*24*time.Hour, "how long counted usage samples and finished webhooks are kept")
+	f.DurationVar(&cfg.Metering.SendInterval, "webhook-send-interval", 5*time.Second, "how often the worker delivers due webhooks (0: never)")
+	f.IntVar(&cfg.Metering.MaxAttempts, "webhook-max-attempts", 20, "attempts before a webhook is abandoned")
 	f.StringVar(&cfg.Runtime, "runtime", app.RuntimeDocker, "compute runtime: docker or neonvm")
 	f.StringVar(&cfg.Docker.Image, "compute-image", "", "compute image, e.g. a local build of compute-node-v19 (with --runtime neonvm: a vm-builder image)")
 	f.StringVar(&cfg.NeonVM.Kubeconfig, "neonvm-kubeconfig", "", "kubeconfig for the NeonVM cluster (empty: in-cluster service account)")

@@ -82,6 +82,19 @@ func TestConfigValidate(t *testing.T) {
 			t.Errorf("storcon topology, %s: %v", role, err)
 		}
 	}
+	m := validConfig(t, RoleAll)
+	m.Metering = MeteringConfig{
+		Addr: ":8081", WebhookURL: "https://hooks.example/pigeon", WebhookSecret: "whsec_" + strings.Repeat("A", 32),
+		AggregateInterval: time.Minute, SendInterval: 5 * time.Second,
+	}
+	if err := m.Validate(); err != nil {
+		t.Errorf("metering: %v", err)
+	}
+	// The api role does not sign.
+	m.Role, m.Metering.WebhookSecret = RoleAPI, ""
+	if err := m.Validate(); err != nil {
+		t.Errorf("api metering without a secret: %v", err)
+	}
 	sw := validConfig(t, RoleWorker)
 	sw.Storage.Topology = TopologyStorcon
 	if err := sw.Validate(); err != nil {
@@ -122,6 +135,15 @@ func TestConfigValidate(t *testing.T) {
 		"no stuck threshold": {func(c *Config) {
 			c.StuckOperationInterval, c.StuckOperationAfter = time.Minute, 0
 		}, "stuck-operation threshold"},
+		"ingestion without webhooks": {func(c *Config) { c.Metering.Addr = ":8081" }, "--webhook-url"},
+		"bad webhook URL": {func(c *Config) {
+			c.Metering.WebhookURL, c.Metering.WebhookSecret = "hooks.example", "whsec_"+strings.Repeat("A", 32)
+		}, "webhook URL"},
+		"no webhook secret": {func(c *Config) { c.Metering.WebhookURL = "https://hooks.example/pigeon" }, "PIGEON_WEBHOOK_SECRET"},
+		"short webhook send": {func(c *Config) {
+			c.Metering.WebhookURL, c.Metering.WebhookSecret = "https://hooks.example", "whsec_"+strings.Repeat("A", 32)
+			c.Metering.SendInterval = time.Millisecond
+		}, "metering interval"},
 		"early reaper": {func(c *Config) {
 			c.ReaperInterval, c.ComputeStaleAfter = time.Minute, c.WakeTimeout
 		}, "stale-after"},

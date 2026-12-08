@@ -29,12 +29,14 @@ import (
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/jobs"
+	"github.com/caredai/pigeon/libs/metering"
 	"github.com/caredai/pigeon/libs/neon/computespec"
 	"github.com/caredai/pigeon/libs/neon/storcon"
 	"github.com/caredai/pigeon/libs/pgident"
 	"github.com/caredai/pigeon/libs/runtime/docker"
 	"github.com/caredai/pigeon/libs/runtime/neonvm"
 	"github.com/caredai/pigeon/libs/store"
+	"github.com/caredai/pigeon/libs/webhooks"
 )
 
 // Role selects which parts of the control plane a process runs.
@@ -66,6 +68,9 @@ const telemetryShutdownTimeout = 5 * time.Second
 type process struct {
 	// routes register the role's HTTP handlers.
 	routes []func(*http.ServeMux)
+	// metering registers the usage ingestion endpoints, served on their
+	// own listener (MeteringConfig.Addr); nil when off.
+	metering func(*http.ServeMux)
 	// jobs executes Operations; nil in the api role.
 	jobs *jobs.Client
 	// background runs while serving and must return once its context
@@ -118,7 +123,14 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	return serve(ctx, cfg, log, ln, p)
+	var mln net.Listener
+	if p.metering != nil {
+		if mln, err = net.Listen("tcp", cfg.Metering.Addr); err != nil {
+			_ = ln.Close()
+			return err
+		}
+	}
+	return serve(ctx, cfg, log, ln, mln, p)
 }
 
 // assembly is what assemble takes besides the Config.
@@ -249,6 +261,10 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			HTTP:    &http.Client{Timeout: storconTimeout},
 			Tokens:  StorconTokens(signer),
 		}), cfg.EndpointStorage, signer)
+		metered, err := meteringTasks(cfg.Metering, coreStore, log)
+		if err != nil {
+			return nil, err
+		}
 		handlers := computes.OperationHandlers()
 		maps.Copy(handlers, control.NewStorageOps(coreStore, storage, control.StorageOpsConfig{Log: log}).OperationHandlers())
 		// The sweeps schedule through a Service on the same jobs client,
@@ -257,7 +273,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		p.jobs, err = jobs.New(pool, coreStore, jobs.Config{
 			Schema:     cfg.RiverSchema,
 			Handlers:   handlers,
-			Periodic:   periodicTasks(cfg, func() *control.Sweeper { return sweeper }, func() *jobs.Client { return p.jobs }, log),
+			Periodic:   append(periodicTasks(cfg, func() *control.Sweeper { return sweeper }, func() *jobs.Client { return p.jobs }, log), metered...),
 			MaxWorkers: cfg.MaxWorkers,
 			Plugins:    riverOtel,
 			Logger:     log,
@@ -331,8 +347,57 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			return nil, err
 		}
 		p.routes = append(p.routes, h.Register)
+		if cfg.Metering.Addr != "" {
+			in := &metering.Ingester{Store: coreStore, Log: log}
+			mw := tel.HTTPMiddleware()
+			p.metering = func(mux *http.ServeMux) {
+				inner := http.NewServeMux()
+				in.Register(inner)
+				for _, path := range []string{metering.PathPageserver, metering.PathProxy, metering.PathAutoscaler} {
+					mux.Handle("POST "+path, mw(inner))
+				}
+			}
+		}
 	}
 	return p, nil
+}
+
+// meteringTasks are the worker's usage aggregator and webhook sender,
+// both only with a webhook receiver.
+func meteringTasks(cfg MeteringConfig, store core.Store, log *slog.Logger) ([]jobs.PeriodicTask, error) {
+	if cfg.WebhookURL == "" {
+		return nil, nil
+	}
+	signer, err := webhooks.ParseSecret(cfg.WebhookSecret)
+	if err != nil {
+		return nil, err
+	}
+	agg, err := metering.NewAggregator(metering.AggregatorConfig{Store: store, Retention: cfg.Retention})
+	if err != nil {
+		return nil, err
+	}
+	sender, err := webhooks.NewSender(webhooks.Config{
+		Store: store, URL: cfg.WebhookURL, Signer: signer, MaxAttempts: cfg.MaxAttempts, Log: log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var tasks []jobs.PeriodicTask
+	add := func(name string, every time.Duration, run func(context.Context) (int, error)) {
+		if every == 0 {
+			return
+		}
+		tasks = append(tasks, jobs.PeriodicTask{Name: name, Interval: every, Run: func(ctx context.Context) error {
+			n, err := run(ctx)
+			if n > 0 {
+				log.Debug("periodic metering task", "task", name, "count", n)
+			}
+			return err
+		}})
+	}
+	add("usage_aggregator", cfg.AggregateInterval, agg.Run)
+	add("webhook_sender", cfg.SendInterval, sender.Run)
+	return tasks, nil
 }
 
 func serviceConfig(cfg Config, inv *cache.Invalidator, history core.HistoryReader) control.Config {
@@ -477,11 +542,16 @@ func (s StorageConfig) topology(store core.Store, signer *crypto.Signer) hook.To
 	}}
 }
 
-func serve(ctx context.Context, cfg Config, log *slog.Logger, ln net.Listener, p *process) error {
+// serve serves p on ln and, with mln, p.metering on mln.
+func serve(ctx context.Context, cfg Config, log *slog.Logger, ln, mln net.Listener, p *process) error {
 	var ready atomic.Bool
 	srv := &http.Server{
 		Handler:           NewMux(&ready, p.routes...),
 		ReadHeaderTimeout: 10 * time.Second,
+	}
+	var msrv *http.Server
+	if mln != nil {
+		msrv = &http.Server{Handler: NewMux(&ready, p.metering), ReadHeaderTimeout: 10 * time.Second}
 	}
 	// gRPC clients speak HTTP/2 without TLS (h2c); TLS ends at the
 	// ingress.
@@ -493,6 +563,9 @@ func serve(ctx context.Context, cfg Config, log *slog.Logger, ln net.Listener, p
 		// gracefully instead.
 		if err := p.jobs.Start(context.WithoutCancel(ctx)); err != nil {
 			_ = ln.Close()
+			if mln != nil {
+				_ = mln.Close()
+			}
 			return err
 		}
 	}
@@ -504,16 +577,37 @@ func serve(ctx context.Context, cfg Config, log *slog.Logger, ln net.Listener, p
 	defer func() { stopBackground(); background.Wait() }()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
+	merrc := make(chan error, 1)
+	if msrv != nil {
+		go func() { merrc <- msrv.Serve(mln) }()
+	}
 	ready.Store(true)
 	log.Info("pigeon started", "role", cfg.Role, "addr", ln.Addr().String(), "version", cfg.Version)
+	if msrv != nil {
+		log.Info("serving usage ingestion", "addr", mln.Addr().String())
+	}
 
-	var serveErr error
+	var serveErr, meteringErr error
+	meteringDone := false
 	select {
 	case serveErr = <-errc:
+	case meteringErr = <-merrc:
+		meteringDone = true
 	case <-ctx.Done():
 	}
 	ready.Store(false)
 	var errs []error
+	if msrv != nil {
+		if !meteringDone {
+			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+			errs = append(errs, msrv.Shutdown(sctx))
+			cancel()
+			meteringErr = <-merrc
+		}
+		if !errors.Is(meteringErr, http.ErrServerClosed) {
+			errs = append(errs, meteringErr)
+		}
+	}
 	if serveErr == nil {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 		errs = append(errs, srv.Shutdown(sctx))

@@ -14,12 +14,14 @@ require (
 	github.com/caredai/pigeon/libs/crypto v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/dockertest v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/jobs v0.0.0-00010101000000-000000000000
+	github.com/caredai/pigeon/libs/metering v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/neon v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/pgident v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/proto v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/runtime/docker v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/runtime/neonvm v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/store v0.0.0-00010101000000-000000000000
+	github.com/caredai/pigeon/libs/webhooks v0.0.0-00010101000000-000000000000
 	github.com/exaring/otelpgx v0.14.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/riverqueue/river/rivertype v0.51.2
@@ -138,10 +140,12 @@ replace (
 	github.com/caredai/pigeon/libs/crypto => ../../libs/crypto
 	github.com/caredai/pigeon/libs/dockertest => ../../libs/dockertest
 	github.com/caredai/pigeon/libs/jobs => ../../libs/jobs
+	github.com/caredai/pigeon/libs/metering => ../../libs/metering
 	github.com/caredai/pigeon/libs/neon => ../../libs/neon
 	github.com/caredai/pigeon/libs/pgident => ../../libs/pgident
 	github.com/caredai/pigeon/libs/proto => ../../libs/proto
 	github.com/caredai/pigeon/libs/runtime/docker => ../../libs/runtime/docker
 	github.com/caredai/pigeon/libs/runtime/neonvm => ../../libs/runtime/neonvm
 	github.com/caredai/pigeon/libs/store => ../../libs/store
+	github.com/caredai/pigeon/libs/webhooks => ../../libs/webhooks
 )

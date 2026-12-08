@@ -147,6 +147,7 @@ linters:
         infra-metering:
           files:
             - "**/libs/metering/**"
+            - "!$test"
           list-mode: lax
           deny:
             - pkg: github.com/caredai/pigeon/libs/control
@@ -168,6 +169,7 @@ linters:
         infra-webhooks:
           files:
             - "**/libs/webhooks/**"
+            - "!$test"
           list-mode: lax
           deny:
             - pkg: github.com/caredai/pigeon/libs/control
@@ -181,6 +183,51 @@ linters:
             - pkg: github.com/caredai/pigeon/libs/jobs
               desc: infrastructure modules do not import each other
             - pkg: github.com/caredai/pigeon/libs/metering
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/cache
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/crypto
+              desc: infrastructure modules do not import each other
+        # Tests of metering and webhooks run against controltest's
+        # in-memory core.Store, a test double of core ports, not control
+        # logic; everything else stays denied. ("$" makes a deny exact.)
+        infra-metering-tests:
+          files:
+            - "**/libs/metering/*_test.go"
+          list-mode: lax
+          deny:
+            - pkg: github.com/caredai/pigeon/libs/control$
+              desc: infrastructure implements core ports; tests may use only libs/control/controltest
+            - pkg: github.com/caredai/pigeon/libs/webhooks
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/neon
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/runtime
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/store
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/jobs
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/cache
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/crypto
+              desc: infrastructure modules do not import each other
+        infra-webhooks-tests:
+          files:
+            - "**/libs/webhooks/*_test.go"
+          list-mode: lax
+          deny:
+            - pkg: github.com/caredai/pigeon/libs/control$
+              desc: infrastructure implements core ports; tests may use only libs/control/controltest
+            - pkg: github.com/caredai/pigeon/libs/metering
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/neon
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/runtime
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/store
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/jobs
               desc: infrastructure modules do not import each other
             - pkg: github.com/caredai/pigeon/libs/cache
               desc: infrastructure modules do not import each other

@@ -87,7 +87,7 @@ func TestConcurrentWakeAcrossReplicas(t *testing.T) {
 		}
 		sctx, cancel := context.WithCancel(ctx)
 		done := make(chan error, 1)
-		go func() { done <- serve(sctx, cfg, log, ln, p) }()
+		go func() { done <- serve(sctx, cfg, log, ln, nil, p) }()
 		t.Cleanup(func() {
 			cancel()
 			if err := <-done; err != nil {

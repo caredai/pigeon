@@ -277,6 +277,34 @@ type Tx interface {
 	// PutIdempotencyRecord inserts r, or replaces an expired record with the
 	// same key. It returns false if a live record already holds the key.
 	PutIdempotencyRecord(ctx context.Context, r *IdempotencyRecord) (bool, error)
+
+	// InsertUsageSamples stores samples received at receivedAt, resolving
+	// each to its project and branch (UsageSample). It skips a sample
+	// whose (Source, IdempotencyKey) is already stored and one that
+	// resolves to no project, and returns how many it inserted.
+	InsertUsageSamples(ctx context.Context, samples []UsageSample, receivedAt time.Time) (int, error)
+	// ClaimUsageSamples locks up to limit samples received before cutoff
+	// and not aggregated yet, in ID order, skipping samples another
+	// transaction holds.
+	ClaimUsageSamples(ctx context.Context, cutoff time.Time, limit int) ([]UsageSample, error)
+	// MarkUsageSamplesAggregated records that the samples are counted.
+	MarkUsageSamplesAggregated(ctx context.Context, ids []int64, at time.Time) error
+	// PurgeUsage deletes samples aggregated before before and webhook
+	// messages that finished (delivered or abandoned) before it. It
+	// returns how many rows it deleted.
+	PurgeUsage(ctx context.Context, before time.Time) (int, error)
+
+	// EnqueueWebhookMessages stores pending messages, due at once.
+	EnqueueWebhookMessages(ctx context.Context, msgs []WebhookMessage) error
+	// ClaimWebhookMessages returns up to limit pending messages due at now,
+	// oldest (by creation) first, and moves their next attempt to now+lease so that no
+	// other sender picks them up while this one delivers them.
+	ClaimWebhookMessages(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]WebhookMessage, error)
+	// RecordWebhookAttempt stores the outcome of an attempt: delivered,
+	// retried at a.NextAttemptAt, or abandoned.
+	RecordWebhookAttempt(ctx context.Context, a WebhookAttempt) error
+	// GetWebhookMessage returns one message.
+	GetWebhookMessage(ctx context.Context, id string) (WebhookMessage, error)
 }
 
 // ListProjectsParams selects a page of projects.

@@ -1,0 +1,63 @@
+edition = "2023";
+
+package pigeon.metering.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Usage that Pigeon delivers to the upstream platform as Standard Webhooks
+// (architecture §5.2 item 4). A webhook body is a JSON envelope
+//
+//   {"type": "usage.batch", "timestamp": "<RFC 3339>", "data": <UsageBatch>}
+//
+// with data in protobuf JSON. The webhook-id header is the batch_id, so a
+// receiver deduplicates redelivered batches by it.
+
+// A UsageBatch is one aggregation run's usage of one project.
+message UsageBatch {
+  // UUIDv7; also the webhook-id.
+  string batch_id = 1;
+  string project_id = 2;
+  google.protobuf.Timestamp create_time = 3;
+  repeated UsageEvent events = 4;
+}
+
+// A UsageEvent is the usage of one metric by one object in a batch.
+//
+// Incremental metrics (COMPUTE_CU_SECONDS, DATA_TRANSFER_BYTES) count the
+// usage between start_time and end_time that the data plane reported
+// since the previous batch; reports that arrive late land in a later
+// batch, so a receiver sums events and never replaces one. Gauges
+// (ROOT_STORAGE_BYTES, CHILD_STORAGE_BYTES, HISTORY_BYTES) give the size at
+// end_time, the latest the pageserver reported; start_time is unset.
+message UsageEvent {
+  Metric metric = 1;
+  // Set for branch metrics, and for endpoint metrics with the endpoint's
+  // branch. Empty for storage of a timeline no branch points at any more
+  // (one kept by a restore without a backup branch).
+  string branch_id = 2;
+  // Set for endpoint metrics.
+  string endpoint_id = 3;
+  // Set for storage metrics: the timeline the size belongs to.
+  string timeline_id = 4;
+  google.protobuf.Timestamp start_time = 5;
+  google.protobuf.Timestamp end_time = 6;
+  double value = 7;
+}
+
+enum Metric {
+  METRIC_UNSPECIFIED = 0;
+  // Compute size × time: the autoscaler-agent's effective_compute_seconds
+  // (allocated vCPU-seconds, the interval minimum) ÷ vCPUs per CU. Time
+  // Travel computes count on their endpoint.
+  METRIC_COMPUTE_CU_SECONDS = 1;
+  // Logical size of a root branch's timeline.
+  METRIC_ROOT_STORAGE_BYTES = 2;
+  // min(written since the branch point, logical size) of a child branch's
+  // timeline.
+  METRIC_CHILD_STORAGE_BYTES = 3;
+  // WAL kept for point-in-time restore on the timeline itself, not its
+  // ancestors (pitr_history_size_since_parent).
+  METRIC_HISTORY_BYTES = 4;
+  // Bytes the proxy sent to clients of the endpoint (egress).
+  METRIC_DATA_TRANSFER_BYTES = 5;
+}

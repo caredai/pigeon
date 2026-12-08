@@ -10,6 +10,7 @@ import (
 
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/jobs"
+	"github.com/caredai/pigeon/libs/webhooks"
 )
 
 // Config is the process configuration. cli fills it from flags and
@@ -105,6 +106,31 @@ type Config struct {
 	EndpointStorage EndpointStorageConfig
 	Storage         StorageConfig
 	Cache           CacheConfig
+	Metering        MeteringConfig
+}
+
+// MeteringConfig configures usage ingestion and the outbound webhooks
+// (architecture §5.1 item 6, §5.2 item 4).
+type MeteringConfig struct {
+	// Addr is where the api role serves the ingestion endpoints of the
+	// pageserver, the proxy and the autoscaler-agent; empty serves none.
+	// They are unauthenticated (none of the three sends credentials), so
+	// only the data plane may reach this address.
+	Addr string
+	// WebhookURL receives the outbound webhooks; empty sends none, and the
+	// worker then aggregates no usage either.
+	WebhookURL string
+	// WebhookSecret signs them: whsec_<base64>, from PIGEON_WEBHOOK_SECRET.
+	WebhookSecret string
+	// AggregateInterval is how often the worker counts usage into
+	// usage.batch messages; 0 never.
+	AggregateInterval time.Duration
+	// Retention keeps counted samples and finished messages.
+	Retention time.Duration
+	// SendInterval is how often the worker delivers due messages.
+	SendInterval time.Duration
+	// MaxAttempts is how often a message is tried before it is abandoned.
+	MaxAttempts int
 }
 
 // Cache buses (CacheConfig.Bus).
@@ -310,6 +336,7 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("stuck-operation threshold %s must be positive", c.StuckOperationAfter))
 		}
 	}
+	errs = append(errs, c.Metering.validate(c.Role)...)
 	if c.Role.servesAPI() {
 		need(c.ProxyToken != "", "proxy token (PIGEON_PROXY_TOKEN)")
 		need(c.APIToken != "", "API token (PIGEON_API_TOKEN)")
@@ -326,6 +353,33 @@ func (c *Config) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (m *MeteringConfig) validate(role Role) []error {
+	var errs []error
+	if role.servesAPI() && m.Addr != "" && m.WebhookURL == "" {
+		errs = append(errs, errors.New("metering ingestion (--metering-addr) needs --webhook-url: usage is aggregated only for a receiver"))
+	}
+	if m.WebhookURL == "" {
+		return errs
+	}
+	if u, err := url.Parse(m.WebhookURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		errs = append(errs, fmt.Errorf("webhook URL (--webhook-url) %q must be an http(s) URL", m.WebhookURL))
+	}
+	if role.runsWorkers() {
+		if _, err := webhooks.ParseSecret(m.WebhookSecret); err != nil {
+			errs = append(errs, fmt.Errorf("webhook secret (PIGEON_WEBHOOK_SECRET): %w", err))
+		}
+		for _, d := range []time.Duration{m.AggregateInterval, m.SendInterval} {
+			if d != 0 && d < jobs.MinPeriodicInterval {
+				errs = append(errs, fmt.Errorf("metering interval %s must be 0 (off) or at least %s", d, jobs.MinPeriodicInterval))
+			}
+		}
+		if m.Retention < 0 || m.MaxAttempts < 0 {
+			errs = append(errs, errors.New("metering retention and webhook attempts must not be negative"))
+		}
+	}
+	return errs
 }
 
 // signer loads the signing key.

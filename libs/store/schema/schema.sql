@@ -277,3 +277,51 @@ CREATE TABLE timeline_safekeepers (
 
 -- PurgeProject forgets a tenant's timelines.
 CREATE INDEX timeline_safekeepers_tenant_idx ON timeline_safekeepers (tenant_id);
+
+-- Usage pushed by the pageserver, the proxy and the autoscaler-agent
+-- (architecture §5.1 item 6), resolved to a project at insert. Each source
+-- drops a batch it could not deliver and may resend one it could, so a
+-- sample is stored once per (source, idempotency_key). The aggregator
+-- counts samples in receipt order and marks them; aggregated samples are
+-- purged after the metering retention.
+CREATE TABLE usage_samples (
+    id              bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    source          text        NOT NULL CHECK (source IN ('pageserver', 'proxy', 'autoscaler')),
+    idempotency_key text        NOT NULL CHECK (idempotency_key <> ''),
+    metric          text        NOT NULL,
+    -- No foreign keys: usage outlives a purged project's rows only as
+    -- long as the retention, and a sample must not block a purge.
+    project_id      uuid        NOT NULL,
+    branch_id       uuid,
+    endpoint_id     text,
+    timeline_id     text        CHECK (timeline_id ~ '^[0-9a-f]{32}$'),
+    -- NULL for absolute metrics; at is then the time of the value.
+    start_time      timestamptz,
+    at              timestamptz NOT NULL,
+    value           bigint      NOT NULL CHECK (value >= 0),
+    received_at     timestamptz NOT NULL,
+    aggregated_at   timestamptz,
+    UNIQUE (source, idempotency_key)
+);
+
+CREATE INDEX usage_samples_pending_idx ON usage_samples (id) WHERE aggregated_at IS NULL;
+CREATE INDEX usage_samples_aggregated_idx ON usage_samples (aggregated_at) WHERE aggregated_at IS NOT NULL;
+
+-- Outbound Standard Webhooks messages (architecture §5.2 item 4), written
+-- in the transaction that produced them and delivered by the webhook
+-- sender. body is the exact payload that is signed.
+CREATE TABLE webhook_messages (
+    id              uuid        PRIMARY KEY,
+    type            text        NOT NULL CHECK (type <> ''),
+    body            bytea       NOT NULL,
+    created_at      timestamptz NOT NULL,
+    status          text        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'abandoned')),
+    attempts        integer     NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at timestamptz NOT NULL,
+    finished_at     timestamptz,
+    last_error      text        NOT NULL DEFAULT '',
+    CHECK ((status = 'pending') = (finished_at IS NULL))
+);
+
+CREATE INDEX webhook_messages_pending_idx ON webhook_messages (created_at, id) WHERE status = 'pending';
+CREATE INDEX webhook_messages_finished_idx ON webhook_messages (finished_at) WHERE finished_at IS NOT NULL;

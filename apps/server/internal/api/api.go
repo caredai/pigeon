@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"buf.build/go/protovalidate"
 	"connectrpc.com/connect"
@@ -40,6 +41,9 @@ type Config struct {
 	ProxyDomain string
 	// Log defaults to slog.Default().
 	Log *slog.Logger
+	// Interceptors run before the API's own, outermost first (the
+	// OpenTelemetry interceptor), so they also see rejected calls.
+	Interceptors []connect.Interceptor
 }
 
 // Handler serves the Connect services.
@@ -69,13 +73,15 @@ func New(cfg Config) (*Handler, error) {
 		return nil, err
 	}
 	h := &Handler{svc: cfg.Service, proxyDomain: cfg.ProxyDomain, log: cfg.Log}
-	h.opts = []connect.HandlerOption{connect.WithInterceptors(
-		// Order: authenticate, then validate, then map errors from the
-		// handler (the first two already return Connect errors).
+	// Order: the caller's, then authenticate, then validate, then map
+	// errors from the handler (the two before already return Connect
+	// errors).
+	interceptors := slices.Concat(cfg.Interceptors, []connect.Interceptor{
 		authInterceptor(cfg.Token),
 		validateInterceptor(v),
 		errorInterceptor(cfg.Log),
-	)}
+	})
+	h.opts = []connect.HandlerOption{connect.WithInterceptors(interceptors...)}
 	type service struct {
 		path    string
 		handler http.Handler
@@ -93,7 +99,12 @@ func New(cfg Config) (*Handler, error) {
 		vs = append(vs, vanguard.NewService(svc.path, svc.handler))
 		h.routes[svc.path] = svc.handler
 	}
-	t, err := vanguard.NewTranscoder(vs)
+	// Unknown query parameters are ignored, as unknown JSON fields in a
+	// body are. Vanguard v0.4.0 would otherwise answer them with
+	// INTERNAL (500).
+	t, err := vanguard.NewTranscoder(vs, vanguard.WithDefaultServiceOptions(
+		vanguard.WithRESTUnmarshalOptions(vanguard.RESTUnmarshalOptions{DiscardUnknownQueryParams: true}),
+	))
 	if err != nil {
 		return nil, fmt.Errorf("api: REST transcoding: %w", err)
 	}

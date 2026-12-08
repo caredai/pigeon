@@ -14,10 +14,16 @@ import (
 	"sync/atomic"
 	"time"
 
+	"connectrpc.com/connect"
+	"connectrpc.com/otelconnect"
+	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river/rivertype"
+	"github.com/riverqueue/rivercontrib/otelriver"
 
 	"github.com/caredai/pigeon/apps/server/internal/api"
 	"github.com/caredai/pigeon/apps/server/internal/hook"
+	"github.com/caredai/pigeon/apps/server/internal/telemetry"
 	"github.com/caredai/pigeon/libs/cache"
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
@@ -51,6 +57,9 @@ func ParseRole(s string) (Role, error) {
 // wake-up can take WakeTimeout) and finishing running Operations.
 const shutdownTimeout = 30 * time.Second
 
+// telemetryShutdownTimeout bounds the final export of spans and metrics.
+const telemetryShutdownTimeout = 5 * time.Second
+
 // process is what serve runs besides the health endpoints.
 type process struct {
 	// routes register the role's HTTP handlers.
@@ -79,7 +88,23 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	p, err := assemble(ctx, cfg, log)
+	tel, err := telemetry.New(ctx, telemetry.Config{Version: cfg.Version, Role: string(cfg.Role), Log: log})
+	if err != nil {
+		return fmt.Errorf("opentelemetry: %w", err)
+	}
+	tel.Install()
+	defer func() {
+		// After everything else stopped: flush what they recorded.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), telemetryShutdownTimeout)
+		defer cancel()
+		if err := tel.Shutdown(sctx); err != nil {
+			log.Warn("opentelemetry shutdown", "err", err)
+		}
+	}()
+	if tel.Traces || tel.Metrics {
+		log.Info("opentelemetry enabled", "traces", tel.Traces, "metrics", tel.Metrics)
+	}
+	p, err := assemble(ctx, cfg, log, tel)
 	if err != nil {
 		return err
 	}
@@ -91,8 +116,12 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	return serve(ctx, cfg, log, ln, p)
 }
 
-// assemble connects to the store and wires the role's components.
-func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, err error) {
+// assemble connects to the store and wires the role's components. tel
+// instruments the API, the database pool and River; nil records nothing.
+func assemble(ctx context.Context, cfg Config, log *slog.Logger, tel *telemetry.Telemetry) (_ *process, err error) {
+	if tel == nil {
+		tel = telemetry.Noop()
+	}
 	p := &process{}
 	defer func() {
 		if err != nil {
@@ -104,11 +133,17 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 	if err != nil {
 		return nil, err
 	}
-	pool, err := openPool(ctx, cfg.DatabaseURL)
+	pool, err := openTracedPool(ctx, cfg.DatabaseURL, tel)
 	if err != nil {
 		return nil, err
 	}
 	p.closers = append(p.closers, pool.Close)
+	riverOtel := []rivertype.Plugin{otelriver.NewMiddleware(&otelriver.MiddlewareConfig{
+		TracerProvider: tel.TracerProvider,
+		MeterProvider:  tel.MeterProvider,
+		// The job's span links to the request that enqueued it.
+		EnableTracePropagation: true,
+	})}
 	if cfg.SkipMigrationCheck {
 		log.Warn("skipping the migration check")
 	} else if err := store.CheckMigrations(ctx, pool); err != nil {
@@ -177,6 +212,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 			Handlers:   handlers,
 			Periodic:   periodicTasks(cfg, func() *control.Sweeper { return sweeper }, func() *jobs.Client { return p.jobs }, log),
 			MaxWorkers: cfg.MaxWorkers,
+			Plugins:    riverOtel,
 			Logger:     log,
 		})
 		if err != nil {
@@ -194,13 +230,24 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 		// The api role only enqueues Operations; in the all role the
 		// worker's Service does both.
 		if svc == nil {
-			enqueuer, err := jobs.New(pool, nil, jobs.Config{Schema: cfg.RiverSchema, Logger: log})
+			enqueuer, err := jobs.New(pool, nil, jobs.Config{Schema: cfg.RiverSchema, Plugins: riverOtel, Logger: log})
 			if err != nil {
 				return nil, err
 			}
 			svc = control.New(coreStore, enqueuer, serviceConfig(cfg, invalidator, historyReader(cfg, signer)))
 		}
-		a, err := api.New(api.Config{Service: svc, Token: cfg.APIToken, ProxyDomain: cfg.ProxyDomain, Log: log})
+		otelInterceptor, err := otelconnect.NewInterceptor(
+			otelconnect.WithTracerProvider(tel.TracerProvider),
+			otelconnect.WithMeterProvider(tel.MeterProvider),
+			otelconnect.WithPropagator(tel.Propagator),
+		)
+		if err != nil {
+			return nil, err
+		}
+		a, err := api.New(api.Config{
+			Service: svc, Token: cfg.APIToken, ProxyDomain: cfg.ProxyDomain, Log: log,
+			Interceptors: []connect.Interceptor{otelInterceptor},
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -316,9 +363,25 @@ func periodicTasks(cfg Config, sweeper func() *control.Sweeper, client func() *j
 }
 
 func openPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	return openTracedPool(ctx, url, nil)
+}
+
+// openTracedPool opens a pool whose queries become spans of the request or
+// job that runs them (not the query parameters), with query and pool
+// metrics. A nil tel leaves the pool uninstrumented.
+func openTracedPool(ctx context.Context, url string, tel *telemetry.Telemetry) (*pgxpool.Pool, error) {
 	pc, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("database URL: %w", err)
+	}
+	if tel != nil {
+		pc.ConnConfig.Tracer = otelpgx.NewTracer(
+			otelpgx.WithTracerProvider(telemetry.ChildSpansOnly(tel.TracerProvider)),
+			otelpgx.WithMeterProvider(tel.MeterProvider),
+			// Pool acquisition is not a query; one span per query is
+			// enough.
+			otelpgx.WithDisableAcquireTracer(),
+		)
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, pc)
 	if err != nil {
@@ -327,6 +390,12 @@ func openPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("database: %w", err)
+	}
+	if tel != nil && tel.Metrics {
+		if err := otelpgx.RecordStats(pool, otelpgx.WithStatsMeterProvider(tel.MeterProvider)); err != nil {
+			pool.Close()
+			return nil, fmt.Errorf("database pool metrics: %w", err)
+		}
 	}
 	return pool, nil
 }

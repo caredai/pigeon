@@ -71,7 +71,7 @@ func TestAssembleAndServe(t *testing.T) {
 	if err := store.ApplyMigrations(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := assemble(ctx, cfg, log); !errors.Is(err, store.ErrSchemaOutdated) {
+	if _, err := assemble(ctx, cfg, log, nil); !errors.Is(err, store.ErrSchemaOutdated) {
 		t.Fatalf("unrecorded migrations: %v", err)
 	}
 	vs, err := store.MigrationVersions()
@@ -100,7 +100,13 @@ func TestAssembleAndServe(t *testing.T) {
 				// The api role serves notify-attach with storcon's topology.
 				cfg.Storage.Topology, cfg.Storage.HookToken = TopologyStorcon, "hook-secret"
 			}
-			p, err := assemble(ctx, cfg, log)
+			// The all role exercises the API, the database and River, so
+			// it records telemetry for checkTelemetry.
+			var tel *recorder
+			if role == RoleAll {
+				tel = newRecorder(t)
+			}
+			p, err := assemble(ctx, cfg, log, tel.telemetry())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -163,6 +169,9 @@ func TestAssembleAndServe(t *testing.T) {
 			cancel()
 			if err := <-done; err != nil {
 				t.Fatal(err)
+			}
+			if tel != nil {
+				tel.check(t, pool)
 			}
 		})
 	}

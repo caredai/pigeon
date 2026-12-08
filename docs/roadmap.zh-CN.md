@@ -73,9 +73,12 @@
 **目标**：在 Kubernetes + NeonVM 上达到可生产运行的单 Region 控制面。
 
 - `libs/runtime/neonvm`：NeonVM CRD + Informer、CU 上下限、临时盘容量（按 `computeplan` 公式）、热迁移状态处理；autoscaling 标签与 `bounds`/`billing-endpoint-id` 注解、`schedulerName: autoscale-scheduler`、以 `extraNetIP` 作为唤醒地址、`targetRevision` 确认变更。
+  - 状态 2026-12-08：`libs/runtime/neonvm` 用 client-go 动态客户端（`vm.neon.tech/v1`）实现 `ComputeRuntime`，由 `--runtime neonvm` 选用。只有自动伸缩的 endpoint 才带 autoscaling 标签和 `bounds` 注解（固定规格与 min = max 都不带），另设 `billing-endpoint-id` 注解、`autoscale-scheduler`、按 CU 上下限的 CPU 和 1 GiB 内存槽、按 `computeplan` 临时盘公式设定容量并启用配额的 `emptyDisk`、`AUTOSCALING=true`（不设则 `compute_ctl` 不启动 vm-monitor，A2 测试中发现），开启 overlay 网络时唤醒地址取 `extraNetIP`。同一 `compute_id` 重复启动是幂等的，旧 VM 会被替换；`Migrating` 视为运行中。单元测试基于 fake 动态客户端；设置 `PIGEON_TEST_NEONVM_KUBECONFIG` 和 `PIGEON_TEST_NEONVM_IMAGE` 时，`TestNeonVMCluster` 在真实集群上运行。未完成：Informer 缓存（目前每次调用都读 API server）、`targetRevision` 确认（`ComputeRuntime` 尚无在线调整规格的调用）。
 - autoscaler-agent 配置：`scaling.computeUnit` 与 `computeplan` 的 CU 定义一致，计费端点指向 Pigeon（同时作为 Phase 2 计量的 CU 数据源）。
 - `endpoint_storage` 部署与 ComputeSpec 预热参数（`autoprewarm`、`offload_lfc_interval_seconds`）。
+  - 状态 2026-12-08：设置 `--endpoint-storage-addr` 后，主 Compute 的 spec 带 `autoprewarm`、`offload_lfc_interval_seconds`（`--lfc-offload-interval`，默认 5 分钟）、`endpoint_storage_addr`，以及限定到其租户、timeline 和 endpoint 的 EdDSA `endpoint_storage_token`；只读副本不带。`delete_tenant` 同时删除该租户在 `endpoint_storage` 中的对象（`--endpoint-storage-url`，默认 `http://<addr>`）。尚未对真实的 `endpoint_storage` 运行：compose 没有部署它。
 - 并发活跃 Compute 准入控制（`max_active_computes`）。
+  - 状态 2026-12-08：已在 Phase 1a 完成（`libs/control`，启动路径在项目锁下占用名额）；`ProjectLimits` 校验同样已完成。
 - **Kubernetes 版本风险**：neon-autoscaling 基线锁定 1.31，已超出上游社区支持期，生产集群只能依赖托管云厂商的延长支持。Phase 1b 内需定案：等待上游 autoscaling 升级，或在 fork 中按其 `UPDATING-K8S.md` 自行升级（`go.mod`、调度器插件、cluster-autoscaler 补丁），并为升级建立 kind/k3d 回归测试。
 - mTLS/JWKS 鉴权；`ProjectLimits` 全量字段校验。
 - `deploy/helm/pigeon` & `deploy/helm/neon`：生产级 Kubernetes Helm Charts（Kubernetes 版本跟随 neon-autoscaling 基线，当前 1.31；含 Valkey 高可用、`neonvm-vxlan-controller` + Multus、`generic-device-plugin`、出站 NAT IP 规划）。

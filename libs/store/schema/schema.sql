@@ -21,10 +21,15 @@ CREATE TABLE projects (
     defaults                  jsonb       NOT NULL,
     created_at                timestamptz NOT NULL,
     updated_at                timestamptz NOT NULL,
-    deleted_at                timestamptz
+    deleted_at                timestamptz,
+    -- Set once delete_tenant removed the tenant from storage, after the
+    -- soft-delete retention. The row stays as a tombstone.
+    purged_at                 timestamptz,
+    CONSTRAINT projects_purged_check CHECK (purged_at IS NULL OR deleted_at IS NOT NULL)
 );
 
-CREATE INDEX projects_purge_idx ON projects (deleted_at) WHERE deleted_at IS NOT NULL;
+-- The purge sweep scans soft-deleted projects whose tenant still exists.
+CREATE INDEX projects_purge_idx ON projects (deleted_at) WHERE deleted_at IS NOT NULL AND purged_at IS NULL;
 
 -- Immutable storage objects. A branch points at its current timeline;
 -- restores create a new timeline and swap the pointer.
@@ -168,6 +173,9 @@ CREATE TABLE operations (
 CREATE INDEX operations_project_idx ON operations (project_id, id DESC);
 -- Lock checks look only at unfinished Operations.
 CREATE INDEX operations_unfinished_idx ON operations (project_id, branch_id)
+    WHERE status IN ('scheduling', 'running', 'error', 'cancelling');
+-- The stuck-operation sweep scans unfinished Operations by age.
+CREATE INDEX operations_stale_idx ON operations (updated_at)
     WHERE status IN ('scheduling', 'running', 'error', 'cancelling');
 
 -- Compute start/suspend/CU events, kept so metering can replay history.

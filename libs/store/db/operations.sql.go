@@ -160,6 +160,49 @@ func (q *Queries) ListOperations(ctx context.Context, arg ListOperationsParams) 
 	return items, nil
 }
 
+const listStaleOperations = `-- name: ListStaleOperations :many
+SELECT id, project_id, branch_id, endpoint_id, action, status, error, attempt, created_at, updated_at FROM operations
+WHERE status IN ('scheduling', 'running', 'error', 'cancelling') AND updated_at < $1
+ORDER BY updated_at
+LIMIT $2
+`
+
+type ListStaleOperationsParams struct {
+	Before  time.Time
+	MaxRows int32
+}
+
+func (q *Queries) ListStaleOperations(ctx context.Context, arg ListStaleOperationsParams) ([]Operation, error) {
+	rows, err := q.db.Query(ctx, listStaleOperations, arg.Before, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Operation{}
+	for rows.Next() {
+		var i Operation
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.BranchID,
+			&i.EndpointID,
+			&i.Action,
+			&i.Status,
+			&i.Error,
+			&i.Attempt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnfinishedOperations = `-- name: ListUnfinishedOperations :many
 SELECT id, project_id, branch_id, endpoint_id, action, status, error, attempt, created_at, updated_at FROM operations
 WHERE project_id = $1 AND status IN ('scheduling', 'running', 'error', 'cancelling')

@@ -58,14 +58,22 @@ type Querier interface {
 	// Keyset pagination: pass the last id of the previous page, or the nil
 	// UUID for the first page.
 	ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error)
-	ListProjectsToPurge(ctx context.Context, arg ListProjectsToPurgeParams) ([]ListProjectsToPurgeRow, error)
+	ListProjectsToPurge(ctx context.Context, arg ListProjectsToPurgeParams) ([]Project, error)
 	ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, error)
+	ListStaleOperations(ctx context.Context, arg ListStaleOperationsParams) ([]Operation, error)
 	ListUnfinishedOperations(ctx context.Context, projectID uuid.UUID) ([]Operation, error)
+	MarkProjectPurged(ctx context.Context, arg MarkProjectPurgedParams) (int64, error)
 	MarkProjectTimelinesDeleted(ctx context.Context, arg MarkProjectTimelinesDeletedParams) (int64, error)
 	MarkTimelineDeleted(ctx context.Context, arg MarkTimelineDeletedParams) (int64, error)
 	// ancestor_lsn is only set for a branch-mode timeline (the CHECK keeps it
 	// NULL on a root).
 	MarkTimelineReady(ctx context.Context, arg MarkTimelineReadyParams) (int64, error)
+	PurgeBranches(ctx context.Context, arg PurgeBranchesParams) error
+	// Databases reference roles (ON DELETE RESTRICT), so they go first.
+	PurgeDatabases(ctx context.Context, projectID uuid.UUID) error
+	PurgeEndpoints(ctx context.Context, arg PurgeEndpointsParams) error
+	PurgeIPAllowRules(ctx context.Context, projectID uuid.UUID) error
+	PurgeRoles(ctx context.Context, projectID uuid.UUID) error
 	// Inserts a key, or takes over an expired one that was not purged yet.
 	// Returns 0 rows if a live record holds the key.
 	PutIdempotencyKey(ctx context.Context, arg PutIdempotencyKeyParams) (int64, error)

@@ -35,6 +35,13 @@ func TestProjectSoftDelete(t *testing.T) {
 	if !p.Recoverable(t0.Add(SoftDeleteRetention-time.Second)) || p.Recoverable(t0.Add(SoftDeleteRetention)) {
 		t.Fatal("recovery window")
 	}
+	if p.IsPurged() {
+		t.Fatal("purged before the purge")
+	}
+	p.PurgedAt = &t0
+	if !p.IsPurged() || p.Recoverable(t0) {
+		t.Fatal("a purged project is not recoverable")
+	}
 }
 
 func TestCheckCompute(t *testing.T) {

@@ -414,17 +414,54 @@ func (tx *Tx) MarkTimelineDeleted(_ context.Context, id pgident.TimelineID, at t
 	return nil
 }
 
-// MarkProjectTimelinesDeleted implements core.Tx.
-func (tx *Tx) MarkProjectTimelinesDeleted(_ context.Context, projectID string, at time.Time) error {
+// ListProjectsToPurge implements core.Tx.
+func (tx *Tx) ListProjectsToPurge(_ context.Context, before time.Time, limit int) ([]core.Project, error) {
+	out := sortedByID(tx.st.projects,
+		func(p core.Project) bool {
+			return p.DeletedAt != nil && p.PurgedAt == nil && p.DeletedAt.Before(before)
+		},
+		func(p core.Project) string { return p.ID })
+	slices.SortStableFunc(out, func(a, b core.Project) int { return a.DeletedAt.Compare(*b.DeletedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// PurgeProject implements core.Tx.
+func (tx *Tx) PurgeProject(_ context.Context, id string, at time.Time) error {
 	if err := tx.write(); err != nil {
 		return err
 	}
-	for id, t := range tx.st.timelines {
-		if t.ProjectID == projectID && t.DeletedAt == nil {
+	p, ok := tx.st.projects[id]
+	switch {
+	case !ok:
+		return notFound("project", id)
+	case p.PurgedAt != nil:
+		return nil
+	case p.DeletedAt == nil:
+		return fmt.Errorf("controltest: purge project %s: %w: it is not deleted", id, core.ErrFailedPrecondition)
+	}
+	for tid, t := range tx.st.timelines {
+		if t.ProjectID == id && t.DeletedAt == nil {
 			t.DeletedAt = &at
-			tx.st.timelines[id] = t
+			tx.st.timelines[tid] = t
 		}
 	}
+	for bid, b := range tx.st.branches {
+		if b.ProjectID == id {
+			tx.st.branchDel[bid] = true
+			delete(tx.st.access, bid)
+		}
+	}
+	for eid, e := range tx.st.endpoints {
+		if e.ProjectID == id {
+			tx.st.endpDel[eid] = true
+		}
+	}
+	delete(tx.st.ipRules, id)
+	p.PurgedAt, p.UpdatedAt = &at, at
+	tx.st.projects[id] = p
 	return nil
 }
 
@@ -863,6 +900,18 @@ func (tx *Tx) ListUnfinishedOperations(_ context.Context, projectID string) ([]c
 	return sortedByID(tx.st.operations,
 		func(op core.Operation) bool { return op.ProjectID == projectID && !op.Status.IsTerminal() },
 		func(op core.Operation) string { return op.ID }), nil
+}
+
+// ListStaleOperations implements core.Tx.
+func (tx *Tx) ListStaleOperations(_ context.Context, before time.Time, limit int) ([]core.Operation, error) {
+	out := sortedByID(tx.st.operations,
+		func(op core.Operation) bool { return !op.Status.IsTerminal() && op.UpdatedAt.Before(before) },
+		func(op core.Operation) string { return op.ID })
+	slices.SortStableFunc(out, func(a, b core.Operation) int { return a.UpdatedAt.Compare(b.UpdatedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 // UpdateOperationStatus implements core.Tx.

@@ -45,7 +45,7 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) er
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at FROM projects WHERE id = $1
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at FROM projects WHERE id = $1
 `
 
 func (q *Queries) GetProject(ctx context.Context, id uuid.UUID) (Project, error) {
@@ -63,12 +63,13 @@ func (q *Queries) GetProject(ctx context.Context, id uuid.UUID) (Project, error)
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.PurgedAt,
 	)
 	return i, err
 }
 
 const getProjectForUpdate = `-- name: GetProjectForUpdate :one
-SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at FROM projects WHERE id = $1 FOR UPDATE
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at FROM projects WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetProjectForUpdate(ctx context.Context, id uuid.UUID) (Project, error) {
@@ -86,12 +87,13 @@ func (q *Queries) GetProjectForUpdate(ctx context.Context, id uuid.UUID) (Projec
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.PurgedAt,
 	)
 	return i, err
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at FROM projects
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at FROM projects
 WHERE id > $1 AND (deleted_at IS NULL OR $2::boolean)
 ORDER BY id
 LIMIT $3
@@ -126,6 +128,7 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]P
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DeletedAt,
+			&i.PurgedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -138,7 +141,10 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]P
 }
 
 const listProjectsToPurge = `-- name: ListProjectsToPurge :many
-SELECT id, tenant_id FROM projects WHERE deleted_at < $1 ORDER BY deleted_at LIMIT $2
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at FROM projects
+WHERE deleted_at < $1 AND purged_at IS NULL
+ORDER BY deleted_at
+LIMIT $2
 `
 
 type ListProjectsToPurgeParams struct {
@@ -146,21 +152,29 @@ type ListProjectsToPurgeParams struct {
 	Batch  int32
 }
 
-type ListProjectsToPurgeRow struct {
-	ID       uuid.UUID
-	TenantID string
-}
-
-func (q *Queries) ListProjectsToPurge(ctx context.Context, arg ListProjectsToPurgeParams) ([]ListProjectsToPurgeRow, error) {
+func (q *Queries) ListProjectsToPurge(ctx context.Context, arg ListProjectsToPurgeParams) ([]Project, error) {
 	rows, err := q.db.Query(ctx, listProjectsToPurge, arg.Before, arg.Batch)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListProjectsToPurgeRow{}
+	items := []Project{}
 	for rows.Next() {
-		var i ListProjectsToPurgeRow
-		if err := rows.Scan(&i.ID, &i.TenantID); err != nil {
+		var i Project
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.RegionID,
+			&i.TenantID,
+			&i.PgVersion,
+			&i.HistoryRetentionSeconds,
+			&i.Limits,
+			&i.Defaults,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.PurgedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -169,6 +183,84 @@ func (q *Queries) ListProjectsToPurge(ctx context.Context, arg ListProjectsToPur
 		return nil, err
 	}
 	return items, nil
+}
+
+const markProjectPurged = `-- name: MarkProjectPurged :execrows
+UPDATE projects SET purged_at = $1, updated_at = $1
+WHERE id = $2 AND deleted_at IS NOT NULL AND purged_at IS NULL
+`
+
+type MarkProjectPurgedParams struct {
+	PurgedAt *time.Time
+	ID       uuid.UUID
+}
+
+func (q *Queries) MarkProjectPurged(ctx context.Context, arg MarkProjectPurgedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markProjectPurged, arg.PurgedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const purgeBranches = `-- name: PurgeBranches :exec
+UPDATE branches SET deleted_at = $1, updated_at = $1
+WHERE project_id = $2 AND deleted_at IS NULL
+`
+
+type PurgeBranchesParams struct {
+	DeletedAt *time.Time
+	ProjectID uuid.UUID
+}
+
+func (q *Queries) PurgeBranches(ctx context.Context, arg PurgeBranchesParams) error {
+	_, err := q.db.Exec(ctx, purgeBranches, arg.DeletedAt, arg.ProjectID)
+	return err
+}
+
+const purgeDatabases = `-- name: PurgeDatabases :exec
+DELETE FROM databases
+WHERE branch_id IN (SELECT id FROM branches WHERE project_id = $1)
+`
+
+// Databases reference roles (ON DELETE RESTRICT), so they go first.
+func (q *Queries) PurgeDatabases(ctx context.Context, projectID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, purgeDatabases, projectID)
+	return err
+}
+
+const purgeEndpoints = `-- name: PurgeEndpoints :exec
+UPDATE endpoints SET deleted_at = $1, updated_at = $1
+WHERE project_id = $2 AND deleted_at IS NULL
+`
+
+type PurgeEndpointsParams struct {
+	DeletedAt *time.Time
+	ProjectID uuid.UUID
+}
+
+func (q *Queries) PurgeEndpoints(ctx context.Context, arg PurgeEndpointsParams) error {
+	_, err := q.db.Exec(ctx, purgeEndpoints, arg.DeletedAt, arg.ProjectID)
+	return err
+}
+
+const purgeIPAllowRules = `-- name: PurgeIPAllowRules :exec
+DELETE FROM ip_allow_rules WHERE project_id = $1
+`
+
+func (q *Queries) PurgeIPAllowRules(ctx context.Context, projectID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, purgeIPAllowRules, projectID)
+	return err
+}
+
+const purgeRoles = `-- name: PurgeRoles :exec
+DELETE FROM roles
+WHERE branch_id IN (SELECT id FROM branches WHERE project_id = $1)
+`
+
+func (q *Queries) PurgeRoles(ctx context.Context, projectID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, purgeRoles, projectID)
+	return err
 }
 
 const softDeleteProject = `-- name: SoftDeleteProject :execrows

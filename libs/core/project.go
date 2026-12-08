@@ -61,15 +61,21 @@ type Project struct {
 	UpdatedAt        time.Time
 	// DeletedAt is set on soft delete.
 	DeletedAt *time.Time
+	// PurgedAt is set once delete_tenant removed the tenant from storage
+	// after SoftDeleteRetention. The project row stays as a tombstone.
+	PurgedAt *time.Time
 }
 
 // IsDeleted reports whether the project was soft-deleted.
 func (p *Project) IsDeleted() bool { return p.DeletedAt != nil }
 
+// IsPurged reports whether the project's tenant was deleted from storage.
+func (p *Project) IsPurged() bool { return p.PurgedAt != nil }
+
 // Recoverable reports whether a soft-deleted project can still be restored
 // at now.
 func (p *Project) Recoverable(now time.Time) bool {
-	return p.DeletedAt != nil && now.Before(p.DeletedAt.Add(SoftDeleteRetention))
+	return p.DeletedAt != nil && p.PurgedAt == nil && now.Before(p.DeletedAt.Add(SoftDeleteRetention))
 }
 
 // PurgeAt is when the purge job may delete the tenant, or zero if the

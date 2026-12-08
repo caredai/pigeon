@@ -203,7 +203,13 @@ func TestCoreStoreRoundTrip(t *testing.T) {
 		if err := tx.MarkTimelineDeleted(ctx, childTL.ID, later); err != nil {
 			t.Errorf("delete twice: %v", err)
 		}
-		return tx.MarkProjectTimelinesDeleted(ctx, p.ID, later)
+		if err := tx.PurgeProject(ctx, p.ID, later); !errors.Is(err, core.ErrFailedPrecondition) {
+			t.Errorf("purge a live project: %v", err)
+		}
+		if err := tx.SoftDeleteProject(ctx, p.ID, later); err != nil {
+			return err
+		}
+		return tx.PurgeProject(ctx, p.ID, later)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -221,6 +227,191 @@ func TestCoreStoreRoundTrip(t *testing.T) {
 		}
 		if _, err := tx.GetTimeline(ctx, pgident.NewTimelineID()); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("unknown timeline: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// PurgeProject leaves tombstones of the project, its branches, endpoints
+// and timelines, deletes its credentials, and is repeatable.
+func TestCoreStorePurgeProject(t *testing.T) {
+	s := newCoreStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	newProject := func(name string) (core.Project, core.Branch, core.Endpoint) {
+		p := core.Project{
+			ID: uuid.Must(uuid.NewV7()).String(), Name: name, RegionID: "local", TenantID: pgident.NewTenantID(),
+			PgVersion: 19, CreatedAt: now, UpdatedAt: now,
+		}
+		tl := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, CreatedAt: now}
+		b := core.Branch{
+			ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "main", Kind: core.BranchStandard,
+			CurrentTimelineID: tl.ID, Default: true, CreatedAt: now, UpdatedAt: now,
+		}
+		ep := core.Endpoint{
+			ID: "ep-" + name, ProjectID: p.ID, BranchID: b.ID, Type: core.EndpointReadWrite,
+			Bounds: computeplan.Bounds{Min: 0.25, Max: 2}, SuspendTimeoutSeconds: -1, State: core.ComputeIdle,
+			CreatedAt: now, UpdatedAt: now,
+		}
+		err := s.InTx(ctx, func(tx core.Tx) error {
+			for _, f := range []func() error{
+				func() error { return tx.CreateProject(ctx, &p) },
+				func() error { return tx.CreateTimeline(ctx, &tl) },
+				func() error { return tx.CreateBranch(ctx, &b) },
+				func() error { return tx.CreateEndpoint(ctx, &ep) },
+				func() error { return tx.PutRole(ctx, b.ID, "owner", "SCRAM-SHA-256$4096:c2FsdA==$a:b", now) },
+				func() error { return tx.PutRole(ctx, b.ID, "gone", "SCRAM-SHA-256$4096:c2FsdA==$a:b", now) },
+				func() error { return tx.DeleteRole(ctx, b.ID, "gone", now) },
+				func() error {
+					return tx.CreateDatabase(ctx, b.ID, &core.Database{Name: "app", Owner: "owner", CreatedAt: now})
+				},
+				func() error {
+					return tx.ReplaceIPAllowRules(ctx, p.ID, []core.IPAllowRule{{Pattern: "10.0.0.0/8"}}, now)
+				},
+			} {
+				if err := f(); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p, b, ep
+	}
+	p, b, ep := newProject("old")
+	recent, _, _ := newProject("recent")
+	newProject("live")
+
+	deleted := now.Add(time.Hour)
+	err := s.InTx(ctx, func(tx core.Tx) error {
+		if err := tx.SoftDeleteProject(ctx, p.ID, now); err != nil {
+			return err
+		}
+		return tx.SoftDeleteProject(ctx, recent.ID, deleted)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	toPurge := func(before time.Time) []string {
+		var ids []string
+		err := s.ReadTx(ctx, func(tx core.Tx) error {
+			ps, err := tx.ListProjectsToPurge(ctx, before, 10)
+			for _, p := range ps {
+				ids = append(ids, p.ID)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	if got := toPurge(deleted); !reflect.DeepEqual(got, []string{p.ID}) {
+		t.Fatalf("to purge: %v", got)
+	}
+	if got := toPurge(deleted.Add(time.Second)); !reflect.DeepEqual(got, []string{p.ID, recent.ID}) {
+		t.Fatalf("to purge later: %v", got)
+	}
+
+	purged := now.Add(2 * time.Hour)
+	for range 2 {
+		if err := s.InTx(ctx, func(tx core.Tx) error { return tx.PurgeProject(ctx, p.ID, purged) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := toPurge(deleted.Add(time.Second)); !reflect.DeepEqual(got, []string{recent.ID}) {
+		t.Fatalf("to purge after the purge: %v", got)
+	}
+	err = s.ReadTx(ctx, func(tx core.Tx) error {
+		got, err := tx.GetProject(ctx, p.ID)
+		if err != nil || got.PurgedAt == nil || !got.PurgedAt.Equal(purged) || got.Recoverable(now) {
+			t.Errorf("project: %+v %v", got, err)
+		}
+		tl, err := tx.GetTimeline(ctx, b.CurrentTimelineID)
+		if err != nil || tl.DeletedAt == nil {
+			t.Errorf("timeline: %+v %v", tl, err)
+		}
+		if _, deleted, err := tx.GetBranchWithDeleted(ctx, b.ID); err != nil || !deleted {
+			t.Errorf("branch: %v %v", deleted, err)
+		}
+		if _, err := tx.GetEndpoint(ctx, ep.ID); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("endpoint: %v", err)
+		}
+		roles, err := tx.ListRoles(ctx, b.ID)
+		if err != nil || len(roles) != 0 {
+			t.Errorf("roles: %v %v", roles, err)
+		}
+		if gone, err := tx.ListDeletedRoles(ctx, b.ID); err != nil || len(gone) != 0 {
+			t.Errorf("role tombstones: %v %v", gone, err)
+		}
+		if dbs, err := tx.ListDatabases(ctx, b.ID); err != nil || len(dbs) != 0 {
+			t.Errorf("databases: %v %v", dbs, err)
+		}
+		if rules, err := tx.ListIPAllowRules(ctx, p.ID); err != nil || len(rules) != 0 {
+			t.Errorf("allowlist: %v %v", rules, err)
+		}
+		// The other projects keep theirs.
+		if rules, err := tx.ListIPAllowRules(ctx, recent.ID); err != nil || len(rules) != 1 {
+			t.Errorf("other allowlist: %v %v", rules, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ListStaleOperations returns unfinished Operations of every project by
+// age.
+func TestCoreStoreStaleOperations(t *testing.T) {
+	s := newCoreStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	p := core.Project{
+		ID: uuid.Must(uuid.NewV7()).String(), Name: "ops", RegionID: "local", TenantID: pgident.NewTenantID(),
+		PgVersion: 19, CreatedAt: now, UpdatedAt: now,
+	}
+	newOp := func(at time.Time) core.Operation {
+		return core.Operation{
+			ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Action: core.ActionTenantConfig,
+			Status: core.OperationScheduling, CreatedAt: at, UpdatedAt: at,
+		}
+	}
+	old, oldest, fresh, done := newOp(now.Add(-time.Hour)), newOp(now.Add(-2*time.Hour)), newOp(now), newOp(now.Add(-3*time.Hour))
+	err := s.InTx(ctx, func(tx core.Tx) error {
+		if err := tx.CreateProject(ctx, &p); err != nil {
+			return err
+		}
+		for _, op := range []*core.Operation{&old, &oldest, &fresh, &done} {
+			if err := tx.CreateOperation(ctx, op); err != nil {
+				return err
+			}
+		}
+		next := done
+		if err := next.Transition(core.OperationSkipped, done.UpdatedAt); err != nil {
+			return err
+		}
+		_, err := tx.UpdateOperationStatus(ctx, &next, core.OperationScheduling)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.ReadTx(ctx, func(tx core.Tx) error {
+		got, err := tx.ListStaleOperations(ctx, now.Add(-time.Minute), 10)
+		if err != nil {
+			return err
+		}
+		if len(got) != 2 || got[0].ID != oldest.ID || got[1].ID != old.ID {
+			t.Errorf("stale: %+v", got)
+		}
+		if got, err := tx.ListStaleOperations(ctx, now.Add(-time.Minute), 1); err != nil || len(got) != 1 {
+			t.Errorf("limit: %+v %v", got, err)
 		}
 		return nil
 	})

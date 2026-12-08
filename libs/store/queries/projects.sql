@@ -24,7 +24,34 @@ UPDATE projects SET deleted_at = @deleted_at, updated_at = @deleted_at
 WHERE id = @id AND deleted_at IS NULL;
 
 -- name: ListProjectsToPurge :many
-SELECT id, tenant_id FROM projects WHERE deleted_at < @before ORDER BY deleted_at LIMIT @batch;
+SELECT * FROM projects
+WHERE deleted_at < @before AND purged_at IS NULL
+ORDER BY deleted_at
+LIMIT @batch;
+
+-- name: MarkProjectPurged :execrows
+UPDATE projects SET purged_at = @purged_at, updated_at = @purged_at
+WHERE id = @id AND deleted_at IS NOT NULL AND purged_at IS NULL;
+
+-- name: PurgeBranches :exec
+UPDATE branches SET deleted_at = @deleted_at, updated_at = @deleted_at
+WHERE project_id = @project_id AND deleted_at IS NULL;
+
+-- name: PurgeEndpoints :exec
+UPDATE endpoints SET deleted_at = @deleted_at, updated_at = @deleted_at
+WHERE project_id = @project_id AND deleted_at IS NULL;
+
+-- Databases reference roles (ON DELETE RESTRICT), so they go first.
+-- name: PurgeDatabases :exec
+DELETE FROM databases
+WHERE branch_id IN (SELECT id FROM branches WHERE project_id = @project_id);
+
+-- name: PurgeRoles :exec
+DELETE FROM roles
+WHERE branch_id IN (SELECT id FROM branches WHERE project_id = @project_id);
+
+-- name: PurgeIPAllowRules :exec
+DELETE FROM ip_allow_rules WHERE project_id = @project_id;
 
 -- name: UpdateProject :execrows
 UPDATE projects

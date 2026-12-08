@@ -241,6 +241,7 @@ func toProject(r db.Project) (core.Project, error) {
 		CreatedAt:        utc(r.CreatedAt),
 		UpdatedAt:        utc(r.UpdatedAt),
 		DeletedAt:        utcPtr(r.DeletedAt),
+		PurgedAt:         utcPtr(r.PurgedAt),
 	}, nil
 }
 
@@ -303,6 +304,10 @@ func (t *Tx) ListProjects(ctx context.Context, p core.ListProjectsParams) ([]cor
 	if err != nil {
 		return nil, mapErr(err, "list projects")
 	}
+	return toProjects(rows)
+}
+
+func toProjects(rows []db.Project) ([]core.Project, error) {
 	out := make([]core.Project, 0, len(rows))
 	for _, r := range rows {
 		p, err := toProject(r)
@@ -343,6 +348,54 @@ func (t *Tx) SoftDeleteProject(ctx context.Context, id string, at time.Time) err
 	}
 	n, err := t.q.SoftDeleteProject(ctx, db.SoftDeleteProjectParams{DeletedAt: &at, ID: uid})
 	return affected(n, err, "delete project %s", id)
+}
+
+// ListProjectsToPurge implements core.Tx.
+func (t *Tx) ListProjectsToPurge(ctx context.Context, before time.Time, limit int) ([]core.Project, error) {
+	rows, err := t.q.ListProjectsToPurge(ctx, db.ListProjectsToPurgeParams{Before: &before, Batch: int32(min(limit, 1<<20))})
+	if err != nil {
+		return nil, mapErr(err, "list projects to purge")
+	}
+	return toProjects(rows)
+}
+
+// PurgeProject implements core.Tx. The project must be soft-deleted.
+func (t *Tx) PurgeProject(ctx context.Context, id string, at time.Time) error {
+	pid, err := parseID("project", id)
+	if err != nil {
+		return err
+	}
+	r, err := t.q.GetProjectForUpdate(ctx, pid)
+	if err != nil {
+		return mapErr(err, "project %s", id)
+	}
+	switch {
+	case r.PurgedAt != nil:
+		return nil
+	case r.DeletedAt == nil:
+		return fmt.Errorf("store: purge project %s: %w: it is not deleted", id, core.ErrFailedPrecondition)
+	}
+	steps := []func() error{
+		func() error {
+			_, err := t.q.MarkProjectTimelinesDeleted(ctx, db.MarkProjectTimelinesDeletedParams{ProjectID: pid, DeletedAt: &at})
+			return err
+		},
+		func() error { return t.q.PurgeBranches(ctx, db.PurgeBranchesParams{ProjectID: pid, DeletedAt: &at}) },
+		func() error { return t.q.PurgeEndpoints(ctx, db.PurgeEndpointsParams{ProjectID: pid, DeletedAt: &at}) },
+		func() error { return t.q.PurgeDatabases(ctx, pid) },
+		func() error { return t.q.PurgeRoles(ctx, pid) },
+		func() error { return t.q.PurgeIPAllowRules(ctx, pid) },
+		func() error {
+			_, err := t.q.MarkProjectPurged(ctx, db.MarkProjectPurgedParams{ID: pid, PurgedAt: &at})
+			return err
+		},
+	}
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return mapErr(err, "purge project %s", id)
+		}
+	}
+	return nil
 }
 
 // CreateTimeline implements core.Tx.
@@ -396,16 +449,6 @@ func (t *Tx) MarkTimelineReady(ctx context.Context, id pgident.TimelineID, ances
 func (t *Tx) MarkTimelineDeleted(ctx context.Context, id pgident.TimelineID, at time.Time) error {
 	_, err := t.q.MarkTimelineDeleted(ctx, db.MarkTimelineDeletedParams{TimelineID: id.String(), DeletedAt: &at})
 	return mapErr(err, "delete timeline %s", id)
-}
-
-// MarkProjectTimelinesDeleted implements core.Tx.
-func (t *Tx) MarkProjectTimelinesDeleted(ctx context.Context, projectID string, at time.Time) error {
-	pid, err := parseID("project", projectID)
-	if err != nil {
-		return err
-	}
-	_, err = t.q.MarkProjectTimelinesDeleted(ctx, db.MarkProjectTimelinesDeletedParams{ProjectID: pid, DeletedAt: &at})
-	return mapErr(err, "delete timelines of project %s", projectID)
 }
 
 func toBranch(r db.Branch) (core.Branch, error) {
@@ -1042,6 +1085,15 @@ func (t *Tx) ListUnfinishedOperations(ctx context.Context, projectID string) ([]
 	rows, err := t.q.ListUnfinishedOperations(ctx, pid)
 	if err != nil {
 		return nil, mapErr(err, "list unfinished operations")
+	}
+	return toOperations(rows), nil
+}
+
+// ListStaleOperations implements core.Tx.
+func (t *Tx) ListStaleOperations(ctx context.Context, before time.Time, limit int) ([]core.Operation, error) {
+	rows, err := t.q.ListStaleOperations(ctx, db.ListStaleOperationsParams{Before: before, MaxRows: int32(min(limit, 1<<20))})
+	if err != nil {
+		return nil, mapErr(err, "list stale operations")
 	}
 	return toOperations(rows), nil
 }

@@ -34,10 +34,10 @@ type SweeperConfig struct {
 	Now func() time.Time
 }
 
-// Sweeper runs the compute lifecycle sweeps the worker schedules
-// periodically: scale-to-zero (SuspendIdle) and the reaper (Reap). Both
-// change endpoints only through suspend_compute Operations scheduled with
-// the conflict check, so they never race an Operation on the same endpoint.
+// Sweeper runs the lifecycle sweeps the worker schedules periodically:
+// scale-to-zero (SuspendIdle), the reaper (Reap) and the project purge
+// (Purge). They change state only through Operations scheduled with the
+// conflict check, so they never race an Operation on the same resource.
 type Sweeper struct {
 	svc     *Service
 	runtime core.ComputeRuntime
@@ -164,6 +164,71 @@ func (s *Sweeper) Reap(ctx context.Context) (int, error) {
 		errs = append(errs, err)
 	}
 	return n, errors.Join(errs...)
+}
+
+// Purge schedules the deletion of the tenant of every project soft-deleted
+// more than core.SoftDeleteRetention ago and not purged yet: a
+// suspend_project, which stops the project's computes, then a delete_tenant,
+// which deletes the tenant and purges the metadata (Tx.PurgeProject). Both
+// are project-wide, so the job runner runs them in that order. A project
+// with an unfinished Operation is left for the next sweep, and so is one
+// whose delete_tenant failed: the next sweep schedules it again. It returns
+// how many projects it scheduled.
+func (s *Sweeper) Purge(ctx context.Context) (int, error) {
+	var ps []core.Project
+	err := s.svc.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		ps, err = tx.ListProjectsToPurge(ctx, s.cfg.Now().Add(-core.SoftDeleteRetention), s.cfg.BatchSize)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	for _, p := range ps {
+		ok, err := s.svc.schedulePurge(ctx, p.ID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if ok {
+			n++
+			s.cfg.Log.Info("purging deleted project", "project_id", p.ID, "deleted_at", p.DeletedAt)
+		}
+	}
+	return n, errors.Join(errs...)
+}
+
+// schedulePurge schedules suspend_project and delete_tenant for a deleted
+// project that is not purged. It reports false, without error, when the
+// project is live or purged, or an Operation of it is unfinished.
+func (s *Service) schedulePurge(ctx context.Context, projectID string) (bool, error) {
+	ok := false
+	err := s.store.InTx(ctx, func(tx core.Tx) error {
+		p, err := tx.LockProject(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		if !p.IsDeleted() || p.IsPurged() {
+			return nil
+		}
+		at := now()
+		if _, err := s.schedule(ctx, tx, p.ID,
+			newOp(at, p.ID, "", "", core.ActionSuspendProject),
+			newOp(at, p.ID, "", "", core.ActionDeleteTenant)); err != nil {
+			return err
+		}
+		ok = true
+		return nil
+	})
+	switch {
+	case errors.Is(err, ErrLocked), errors.Is(err, core.ErrNotFound):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return ok, nil
 }
 
 // computeGone reports whether ep's compute no longer runs: the runtime has

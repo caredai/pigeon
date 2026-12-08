@@ -55,6 +55,17 @@ type Tx interface {
 	UpdateProject(ctx context.Context, p *Project) error
 	// SoftDeleteProject sets deleted_at on a live project.
 	SoftDeleteProject(ctx context.Context, id string, at time.Time) error
+	// ListProjectsToPurge returns up to limit soft-deleted projects not
+	// purged yet whose deleted_at is before before, oldest first.
+	ListProjectsToPurge(ctx context.Context, before time.Time, limit int) ([]Project, error)
+	// PurgeProject records that a soft-deleted project's tenant is gone
+	// from storage: it sets purged_at (once), marks every timeline, branch
+	// and endpoint of the project deleted, and deletes its roles,
+	// databases and IP allowlist, so no credential outlives the tenant.
+	// The project, branch, endpoint and timeline rows stay as tombstones;
+	// Operations and compute events stay as the audit log and metering
+	// history. Purging again changes nothing.
+	PurgeProject(ctx context.Context, id string, at time.Time) error
 
 	// CreateTimeline inserts t in TimelineCreating.
 	CreateTimeline(ctx context.Context, t *Timeline) error
@@ -65,9 +76,6 @@ type Tx interface {
 	MarkTimelineReady(ctx context.Context, id pgident.TimelineID, ancestorLsn pgident.Lsn) error
 	// MarkTimelineDeleted sets deleted_at on a timeline not deleted yet.
 	MarkTimelineDeleted(ctx context.Context, id pgident.TimelineID, at time.Time) error
-	// MarkProjectTimelinesDeleted sets deleted_at on every timeline of a
-	// project not deleted yet.
-	MarkProjectTimelinesDeleted(ctx context.Context, projectID string, at time.Time) error
 
 	// CreateBranch inserts b. A taken name or a second default branch
 	// returns ErrAlreadyExists.
@@ -169,6 +177,10 @@ type Tx interface {
 	// ListUnfinishedOperations returns a project's non-terminal Operations
 	// in ID order.
 	ListUnfinishedOperations(ctx context.Context, projectID string) ([]Operation, error)
+	// ListStaleOperations returns up to limit unfinished Operations of any
+	// project last updated before before, least recently updated first.
+	// The stuck-operation sweep checks their jobs.
+	ListStaleOperations(ctx context.Context, before time.Time, limit int) ([]Operation, error)
 	// UpdateOperationStatus writes op's Status, Error and UpdatedAt if the
 	// stored status is still from, and reports whether it did. Callers move
 	// op with Operation.Transition first; the compare-and-set keeps two

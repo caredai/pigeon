@@ -3,6 +3,7 @@ package control_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -119,7 +120,7 @@ func TestStorageCreateTimelines(t *testing.T) {
 }
 
 func TestStorageDeleteTimelineAndTenant(t *testing.T) {
-	e := newEnv(t)
+	e := newComputeEnv(t, nil)
 	st := controltest.NewStorage()
 	ops := control.NewStorageOps(e.store, st, control.StorageOpsConfig{})
 	ctx := context.Background()
@@ -187,18 +188,83 @@ func TestStorageDeleteTimelineAndTenant(t *testing.T) {
 		t.Fatalf("retention %v", cfg.HistoryRetention)
 	}
 
-	// delete_tenant removes everything; repeatable.
+	// delete_tenant refuses a live project.
 	purge := core.Operation{ID: "op-purge", ProjectID: p.ID, Action: core.ActionDeleteTenant}
-	for range 2 {
-		if err := runStorageOp(t, ops, purge); err != nil {
-			t.Fatal(err)
-		}
+	if err := runStorageOp(t, ops, purge); !core.IsOperationFailure(err) {
+		t.Fatalf("live project: %v", err)
 	}
+	if _, ok := st.Tenant(p.TenantID); !ok {
+		t.Fatal("tenant of a live project deleted")
+	}
+	e.store.FinishOperations()
+	if _, err := e.svc.DeleteProject(ctx, noIdem, p.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// It waits while an endpoint still has a compute.
+	e.setState(t, res.Endpoint.ID, core.ComputeActive, "c-1")
+	if err := runStorageOp(t, ops, purge); err == nil || core.IsOperationFailure(err) || errors.Is(err, core.ErrOperationSkipped) {
+		t.Fatalf("running compute: %v", err)
+	}
+	e.setState(t, res.Endpoint.ID, core.ComputeIdle, "")
+
+	// A storage error is retried; when the retry finds the tenant gone
+	// (storcon 404), the delete counts as done.
+	st.Err = func(m string) error {
+		if m == "DeleteTenant" {
+			return errors.New("storcon: 503")
+		}
+		return nil
+	}
+	if err := runStorageOp(t, ops, purge); err == nil || core.IsOperationFailure(err) || errors.Is(err, core.ErrOperationSkipped) {
+		t.Fatalf("transient: %v", err)
+	}
+	if got, _ := e.store.Timeline(res.Branch.CurrentTimelineID); got.DeletedAt != nil {
+		t.Fatalf("marked deleted before the tenant went: %+v", got)
+	}
+	st.Err = nil
+	if err := st.DeleteTenant(ctx, p.TenantID); err != nil {
+		t.Fatal(err)
+	}
+	st.Err = func(m string) error {
+		if m == "DeleteTenant" {
+			return fmt.Errorf("%w: storcon: 404", core.ErrNotFound)
+		}
+		return nil
+	}
+	if err := runStorageOp(t, ops, purge); err != nil {
+		t.Fatal(err)
+	}
+	st.Err = nil
 	if _, ok := st.Tenant(p.TenantID); ok {
 		t.Fatal("tenant left")
 	}
 	if got, _ := e.store.Timeline(res.Branch.CurrentTimelineID); got.DeletedAt == nil {
 		t.Fatalf("root not marked deleted: %+v", got)
+	}
+	err = e.store.ReadTx(ctx, func(tx core.Tx) error {
+		got, err := tx.GetProject(ctx, p.ID)
+		if err != nil || !got.IsPurged() {
+			t.Errorf("project: %+v %v", got, err)
+		}
+		if _, err := tx.GetEndpoint(ctx, res.Endpoint.ID); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("endpoint: %v", err)
+		}
+		if roles, err := tx.ListRoles(ctx, res.Branch.ID); err != nil || len(roles) != 0 {
+			t.Errorf("roles: %v %v", roles, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Once purged, it is skipped without calling storage.
+	calls := countCalls(st, "DeleteTenant")
+	if err := runStorageOp(t, ops, purge); !errors.Is(err, core.ErrOperationSkipped) {
+		t.Fatalf("purged: %v", err)
+	}
+	if n := countCalls(st, "DeleteTenant"); n != calls {
+		t.Fatalf("storage called again: %d → %d", calls, n)
 	}
 	// With the tenant gone, tenant_config is skipped.
 	cfgOp := core.Operation{ID: "op-cfg", ProjectID: p.ID, Action: core.ActionTenantConfig}

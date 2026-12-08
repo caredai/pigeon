@@ -295,9 +295,10 @@ func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in Update
 }
 
 // DeleteProject soft-deletes a project and schedules suspend_project to
-// stop its computes. The tenant is purged after core.SoftDeleteRetention by
-// a periodic job. It fails with ErrLocked while any Operation of the
-// project is unfinished.
+// stop its computes. After core.SoftDeleteRetention the purge sweep
+// (Sweeper.Purge) schedules delete_tenant, which deletes the tenant and
+// leaves tombstones (Tx.PurgeProject). It fails with ErrLocked while any
+// Operation of the project is unfinished.
 func (s *Service) DeleteProject(ctx context.Context, idem Idempotency, projectID string) (ProjectResult, error) {
 	out, err := mutate(s, ctx, idem, "DeleteProject", projectID, func(tx core.Tx, at time.Time) (ProjectResult, error) {
 		p, err := lockLiveProject(ctx, tx, projectID)

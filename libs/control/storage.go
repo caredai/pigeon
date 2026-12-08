@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/caredai/pigeon/libs/core"
 )
@@ -179,19 +180,48 @@ func (s *StorageOps) handleTenantConfig(ctx context.Context, op core.Operation) 
 	return permanent(err)
 }
 
-// handleDeleteTenant deletes the project's tenant with every timeline. The
-// purge of soft-deleted projects enqueues it.
+// handleDeleteTenant deletes the tenant of a soft-deleted project with
+// every timeline, then purges the project's metadata (Tx.PurgeProject). The
+// purge sweep (Sweeper.Purge) schedules it after core.SoftDeleteRetention,
+// behind a suspend_project that stops the computes; the job runner runs
+// them in that order. It refuses a live project, and waits while an
+// endpoint of the project still has a compute. Storage answers 404 for a
+// tenant a previous attempt deleted, which counts as done
+// (storage_controller/src/http.rs handle_tenant_delete).
 func (s *StorageOps) handleDeleteTenant(ctx context.Context, op core.Operation) error {
 	p, err := s.project(ctx, op)
 	if err != nil {
 		return err
 	}
-	if err := s.storage.DeleteTenant(ctx, p.TenantID); err != nil {
+	switch {
+	case !p.IsDeleted():
+		return core.FailOperation(fmt.Errorf("control: delete_tenant %s: project %s is not deleted", op.ID, p.ID))
+	case p.IsPurged():
+		return skipped("project %s was purged at %s", p.ID, p.PurgedAt.Format(time.RFC3339))
+	}
+	var eps []core.Endpoint
+	err = s.store.ReadTx(ctx, func(tx core.Tx) error {
+		eps, err = tx.ListEndpoints(ctx, p.ID, "")
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	for _, ep := range eps {
+		if ep.State != core.ComputeIdle && ep.State != core.ComputeInit {
+			return fmt.Errorf("control: delete_tenant %s: endpoint %s is %s; waiting for suspend_project", op.ID, ep.ID, ep.State)
+		}
+	}
+	if err := s.storage.DeleteTenant(ctx, p.TenantID); err != nil && !errors.Is(err, core.ErrNotFound) {
 		return permanent(fmt.Errorf("control: delete tenant %s: %w", p.TenantID, err))
 	}
-	return s.store.InTx(ctx, func(tx core.Tx) error {
-		return tx.MarkProjectTimelinesDeleted(ctx, p.ID, now())
+	err = s.store.InTx(ctx, func(tx core.Tx) error {
+		return tx.PurgeProject(ctx, p.ID, now())
 	})
+	if err == nil {
+		s.cfg.Log.Info("project purged", "project_id", p.ID, "tenant_id", p.TenantID.String())
+	}
+	return err
 }
 
 func (s *StorageOps) project(ctx context.Context, op core.Operation) (core.Project, error) {

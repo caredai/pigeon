@@ -106,6 +106,7 @@ type Project struct {
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
 	DeletedAt               *time.Time
+	PurgedAt                *time.Time
 }
 
 type Role struct {

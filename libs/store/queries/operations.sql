@@ -22,6 +22,12 @@ SELECT * FROM operations
 WHERE project_id = @project_id AND status IN ('scheduling', 'running', 'error', 'cancelling')
 ORDER BY id;
 
+-- name: ListStaleOperations :many
+SELECT * FROM operations
+WHERE status IN ('scheduling', 'running', 'error', 'cancelling') AND updated_at < @before
+ORDER BY updated_at
+LIMIT @max_rows;
+
 -- The Operations that must finish before Operation @id may run: earlier
 -- unfinished ones on the same branch or without a branch, or, for an
 -- Operation without a branch (NULL @branch_id), all earlier unfinished

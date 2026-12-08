@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/control/controltest"
 	"github.com/caredai/pigeon/libs/core"
 )
 
@@ -244,5 +245,66 @@ func TestSuspendProjectOperation(t *testing.T) {
 	}
 	if got := s.endpoint(t, other.Endpoint.ID); got.State != core.ComputeIdle {
 		t.Fatalf("deleted project: %s", got.State)
+	}
+}
+
+func TestPurge(t *testing.T) {
+	s := newSweepEnv(t)
+	ctx := context.Background()
+	storage := controltest.NewStorage()
+	deleteTenant := control.NewStorageOps(s.store, storage, control.StorageOpsConfig{}).OperationHandlers()[core.ActionDeleteTenant]
+	suspendProject := s.cpu.OperationHandlers()[core.ActionSuspendProject]
+
+	live := s.newProject(t)
+	res := s.newProject(t)
+	s.wake(t, res.Endpoint.ID)
+	if _, err := s.svc.DeleteProject(ctx, noIdem, res.Project.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.store.FinishOperations()
+
+	// Still recoverable: nothing to do.
+	if n, err := s.sw.Purge(ctx); err != nil || n != 0 {
+		t.Fatalf("within retention: %d %v", n, err)
+	}
+	// Past the retention: suspend_project, then delete_tenant, once.
+	s.clock = s.clock.Add(core.SoftDeleteRetention + time.Minute)
+	if n, err := s.sw.Purge(ctx); err != nil || n != 1 {
+		t.Fatalf("purge: %d %v", n, err)
+	}
+	ops := s.store.Operations(res.Project.ID)
+	var pending []core.Operation
+	for _, op := range ops {
+		if !op.Status.IsTerminal() {
+			pending = append(pending, op)
+		}
+	}
+	if len(pending) != 2 || pending[0].Action != core.ActionSuspendProject || pending[1].Action != core.ActionDeleteTenant ||
+		pending[0].ID >= pending[1].ID {
+		t.Fatalf("operations %+v", pending)
+	}
+	if n, err := s.sw.Purge(ctx); err != nil || n != 0 {
+		t.Fatalf("while scheduled: %d %v", n, err)
+	}
+	if got := s.unfinished(live.Project.ID); len(got) != 0 {
+		t.Fatalf("live project: %v", got)
+	}
+
+	// The job runner runs them in order.
+	for _, op := range pending {
+		h := suspendProject
+		if op.Action == core.ActionDeleteTenant {
+			h = deleteTenant
+		}
+		if err := h.HandleOperation(ctx, op); err != nil {
+			t.Fatalf("%s: %v", op.Action, err)
+		}
+	}
+	s.store.FinishOperations()
+	if cs, _ := s.rt.ListComputes(ctx); len(cs) != 0 {
+		t.Fatalf("computes left %+v", cs)
+	}
+	if n, err := s.sw.Purge(ctx); err != nil || n != 0 {
+		t.Fatalf("after the purge: %d %v", n, err)
 	}
 }

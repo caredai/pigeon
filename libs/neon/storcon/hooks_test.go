@@ -24,8 +24,8 @@ func TestDecodeNotifyAttach(t *testing.T) {
 		`{"tenant_id":"nothex","shards":[{"node_id":1,"shard_number":0}]}`,
 		`{`,
 	} {
-		if _, err := DecodeNotifyAttach(strings.NewReader(bad)); err == nil {
-			t.Errorf("accepted %s", bad)
+		if _, err := DecodeNotifyAttach(strings.NewReader(bad)); HookStatus(err) != http.StatusBadRequest {
+			t.Errorf("%s: got %v, want a fatal error", bad, err)
 		}
 	}
 }
@@ -45,10 +45,10 @@ func TestDecodeNotifySafekeepers(t *testing.T) {
 
 func TestHookStatus(t *testing.T) {
 	for err, want := range map[error]int{
-		nil:                                     http.StatusOK,
-		fmt.Errorf("op 1: %w", ErrHookBusy):     http.StatusLocked,
-		fmt.Errorf("db down: %w", ErrHookRetry): http.StatusServiceUnavailable,
-		errors.New("unknown tenant"):            http.StatusBadRequest,
+		nil:                                 http.StatusOK,
+		fmt.Errorf("op 1: %w", ErrHookBusy): http.StatusLocked,
+		fmt.Errorf("unknown tenant: %w", ErrHookFatal): http.StatusBadRequest,
+		errors.New("db down"):                          http.StatusServiceUnavailable,
 	} {
 		if got := HookStatus(err); got != want {
 			t.Errorf("HookStatus(%v) = %d, want %d", err, got, want)

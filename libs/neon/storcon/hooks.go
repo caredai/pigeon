@@ -70,12 +70,12 @@ func DecodeNotifyAttach(r io.Reader) (NotifyAttach, error) {
 		return n, err
 	}
 	if n.TenantID.IsZero() || len(n.Shards) == 0 {
-		return n, errors.New("storcon: notify-attach needs a tenant and at least one shard")
+		return n, fmt.Errorf("%w: notify-attach needs a tenant and at least one shard", ErrHookFatal)
 	}
 	seen := map[uint8]bool{}
 	for _, s := range n.Shards {
 		if seen[s.ShardNumber] {
-			return n, fmt.Errorf("storcon: notify-attach lists shard %d twice", s.ShardNumber)
+			return n, fmt.Errorf("%w: notify-attach lists shard %d twice", ErrHookFatal, s.ShardNumber)
 		}
 		seen[s.ShardNumber] = true
 	}
@@ -89,7 +89,7 @@ func DecodeNotifySafekeepers(r io.Reader) (NotifySafekeepers, error) {
 		return n, err
 	}
 	if n.TenantID.IsZero() || n.TimelineID.IsZero() || len(n.Safekeepers) == 0 {
-		return n, errors.New("storcon: notify-safekeepers needs a tenant, a timeline and safekeepers")
+		return n, fmt.Errorf("%w: notify-safekeepers needs a tenant, a timeline and safekeepers", ErrHookFatal)
 	}
 	return n, nil
 }
@@ -97,36 +97,39 @@ func DecodeNotifySafekeepers(r io.Reader) (NotifySafekeepers, error) {
 func decodeHook(r io.Reader, v any) error {
 	b, err := io.ReadAll(io.LimitReader(r, maxHookBody+1))
 	if err != nil {
-		return err
+		return fmt.Errorf("storcon: reading hook body: %w", err)
 	}
 	if len(b) > maxHookBody {
-		return errors.New("storcon: hook body too large")
+		return fmt.Errorf("%w: hook body too large", ErrHookFatal)
 	}
 	if err := json.Unmarshal(b, v); err != nil {
-		return fmt.Errorf("storcon: hook body: %w", err)
+		return fmt.Errorf("%w: hook body: %v", ErrHookFatal, err)
 	}
 	return nil
 }
 
 // HookStatus maps the outcome of handling a hook to the status the
-// storage_controller acts on: nil → 200, ErrHookBusy → 423, ErrHookRetry →
-// 503, anything else → 400 (fatal, not retried).
+// storage_controller acts on: nil → 200, ErrHookBusy → 423, ErrHookFatal →
+// 400 (not retried), anything else → 503 (retried). Unclassified errors are
+// retried because most are transient (database, network); only a request
+// that can never succeed should be fatal.
 func HookStatus(err error) int {
 	switch {
 	case err == nil:
 		return http.StatusOK
 	case errors.Is(err, ErrHookBusy):
 		return http.StatusLocked
-	case errors.Is(err, ErrHookRetry):
-		return http.StatusServiceUnavailable
+	case errors.Is(err, ErrHookFatal):
+		return http.StatusBadRequest
 	}
-	return http.StatusBadRequest
+	return http.StatusServiceUnavailable
 }
 
 var (
 	// ErrHookBusy: an Operation holds the tenant; the storage_controller
 	// fails this reconcile and retries later.
 	ErrHookBusy = errors.New("storcon: tenant is locked by an operation")
-	// ErrHookRetry: a transient failure; the storage_controller retries.
-	ErrHookRetry = errors.New("storcon: hook temporarily unavailable")
+	// ErrHookFatal: the request can never succeed (malformed body, unknown
+	// tenant or timeline); the storage_controller does not retry it.
+	ErrHookFatal = errors.New("storcon: invalid hook request")
 )

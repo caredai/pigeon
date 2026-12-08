@@ -1,0 +1,267 @@
+# Local all-in-one development stack (architecture §3, roadmap Phase 0):
+# Pigeon with the Docker compute runtime, the Neon storage services, the
+# proxy, Valkey, MinIO and the metadata database. Development only: the
+# storage controller runs with --dev (no auth), the proxy's certificate is
+# self-signed, and the tokens below are fixed.
+#
+# Images. Pigeon is built from this repository (apps/server/Dockerfile).
+# The Neon images are not published for Pigeon; build them from the sibling
+# checkout and name them with NEON_IMAGE and COMPUTE_IMAGE:
+#
+#   NEON_IMAGE     storage binaries (pageserver, safekeeper, storage_broker,
+#                  storage_controller, proxy): docker build -t neon:local ../neon
+#   COMPUTE_IMAGE  compute-node with compute_ctl, from
+#                  ../neon/compute/compute-node.Dockerfile; Pigeon starts
+#                  one container per compute on the pigeon-dev network.
+#                  For the v17 baseline image set PIGEON_ALLOW_BASELINE=true
+#                  and create projects with pg_version 17.
+#
+# The signing key (Ed25519, PKCS #8 PEM) is read from ./secrets, which git
+# ignores:
+#
+#   mkdir -p deploy/compose/secrets
+#   openssl genpkey -algorithm ed25519 -out deploy/compose/secrets/signing-key.pem
+#
+# Then, from the repository root:
+#
+#   docker compose -f deploy/compose/compose.yaml up -d
+#
+# The API listens on http://127.0.0.1:8080 (bearer PIGEON_API_TOKEN). The
+# proxy listens on 127.0.0.1:5432 with TLS; endpoint hostnames are
+# <endpoint_id>[-pooler].localtest.me, a public name for 127.0.0.1, so the
+# connection URIs CreateProject returns work from the host. (A host proxy
+# tool with fake-IP DNS may resolve it elsewhere; see AGENTS.md.)
+
+name: pigeon
+
+x-neon: &neon
+  image: ${NEON_IMAGE:-neon:local}
+  pull_policy: never
+  restart: unless-stopped
+  environment:
+    AWS_ACCESS_KEY_ID: minio
+    AWS_SECRET_ACCESS_KEY: minio-dev-password
+    AWS_REGION: us-east-1
+
+services:
+  metadb:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: pigeon
+    volumes:
+      - metadb:/var/lib/postgresql/data
+      - ./metadb/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  valkey:
+    image: valkey/valkey:8
+    restart: unless-stopped
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  minio:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    restart: unless-stopped
+    command: ["server", "/data", "--address", ":9000", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: minio-dev-password
+    volumes:
+      - minio:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # Creates the bucket the pageserver and safekeepers offload to.
+  minio-init:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - mc alias set local http://minio:9000 minio minio-dev-password && mc mb --ignore-existing local/neon
+
+  # Applies Pigeon's metadata migrations; `pigeon serve` refuses to start
+  # until they ran. The Atlas version matches mise.toml.
+  migrate:
+    image: arigaio/atlas:1.0.1
+    depends_on:
+      metadb:
+        condition: service_healthy
+    volumes:
+      - ../../libs/store/migrations:/migrations:ro
+    command:
+      - migrate
+      - apply
+      - --dir
+      - file:///migrations
+      - --url
+      - postgres://postgres:pigeon@metadb:5432/pigeon?sslmode=disable
+
+  storage_broker:
+    <<: *neon
+    command: ["storage_broker", "--listen-addr=0.0.0.0:50051"]
+
+  # --dev: no JWT auth and no --control-plane-url (Pigeon does not serve
+  # notify-attach yet; architecture §5.1). In production it runs strict,
+  # with Pigeon's public key as --public-key.
+  storage_controller:
+    <<: *neon
+    depends_on:
+      metadb:
+        condition: service_healthy
+    command:
+      - storage_controller
+      - --dev
+      - --listen=0.0.0.0:1234
+      - --database-url=postgres://postgres:pigeon@metadb:5432/storage_controller
+
+  pageserver:
+    <<: *neon
+    depends_on:
+      storage_broker:
+        condition: service_started
+      storage_controller:
+        condition: service_started
+      minio-init:
+        condition: service_completed_successfully
+    command: ["pageserver", "-D", "/data/.neon"]
+    volumes:
+      - pageserver:/data/.neon
+      - ./pageserver/pageserver.toml:/data/.neon/pageserver.toml:ro
+      - ./pageserver/identity.toml:/data/.neon/identity.toml:ro
+      - ./pageserver/metadata.json:/data/.neon/metadata.json:ro
+
+  # One safekeeper is enough for development; Pigeon hands its address to
+  # every compute (--safekeepers).
+  safekeeper1:
+    <<: *neon
+    depends_on:
+      storage_broker:
+        condition: service_started
+      minio-init:
+        condition: service_completed_successfully
+    command:
+      - safekeeper
+      - --id=1
+      - --listen-pg=safekeeper1:5454
+      - --listen-http=0.0.0.0:7676
+      - --broker-endpoint=http://storage_broker:50051
+      - -D
+      - /data
+      - "--remote-storage={endpoint='http://minio:9000', bucket_name='neon', bucket_region='us-east-1', prefix_in_bucket='/safekeeper/'}"
+    volumes:
+      - safekeeper1:/data
+
+  # A self-signed certificate for *.localtest.me; the proxy requires TLS
+  # once it has one.
+  proxy-cert:
+    <<: *neon
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        test -s /certs/tls.crt ||
+        (openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650
+        -subj '/CN=*.localtest.me' -addext 'subjectAltName=DNS:*.localtest.me'
+        -keyout /certs/tls.key -out /certs/tls.crt && chmod 644 /certs/tls.key /certs/tls.crt)
+    volumes:
+      - proxy-certs:/certs
+
+  proxy:
+    <<: *neon
+    depends_on:
+      proxy-cert:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+    environment:
+      NEON_PROXY_TO_CONTROLPLANE_TOKEN: ${PIGEON_PROXY_TOKEN:-dev-proxy-token}
+    command:
+      - proxy
+      - --region=local
+      - --auth-backend=cplane-v1
+      - --auth-endpoint=http://pigeon:8080/proxy/api/v1
+      - --proxy=0.0.0.0:4432
+      - --mgmt=0.0.0.0:7000
+      - --http=0.0.0.0:7001
+      - --tls-key=/certs/tls.key
+      - --tls-cert=/certs/tls.crt
+      - --redis-auth-type=plain
+      - --redis-plain=redis://valkey:6379
+    volumes:
+      - proxy-certs:/certs:ro
+    ports:
+      - "127.0.0.1:${PROXY_PORT:-5432}:4432"
+
+  pigeon:
+    build:
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+    image: ${PIGEON_IMAGE:-pigeon:dev}
+    restart: unless-stopped
+    # Root for the Docker socket: the compute runtime starts compute
+    # containers on the host's Docker.
+    user: "0:0"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+      pageserver:
+        condition: service_started
+      safekeeper1:
+        condition: service_started
+    command: ["serve"]
+    environment:
+      PIGEON_ROLE: all
+      PIGEON_DATABASE_URL: postgres://postgres:pigeon@metadb:5432/pigeon?sslmode=disable
+      PIGEON_SIGNING_KEY_FILE: /run/secrets/signing_key
+      PIGEON_API_TOKEN: ${PIGEON_API_TOKEN:-dev-api-token}
+      PIGEON_PROXY_TOKEN: ${PIGEON_PROXY_TOKEN:-dev-proxy-token}
+      PIGEON_ALLOW_BASELINE_PG_VERSION: ${PIGEON_ALLOW_BASELINE:-false}
+      PIGEON_SPEC_URL: http://pigeon:8080
+      PIGEON_PROXY_DOMAIN: localtest.me
+      PIGEON_VALKEY_URL: redis://valkey:6379
+      PIGEON_COMPUTE_IMAGE: ${COMPUTE_IMAGE:-compute-node-v19:local}
+      PIGEON_DOCKER_NETWORK: pigeon-dev
+      PIGEON_DOCKER_INSTANCE: compose
+      PIGEON_STORCON_URL: http://storage_controller:1234
+      PIGEON_PAGESERVER_URL: postgresql://pageserver:6400
+      PIGEON_PAGESERVER_ID: "1"
+      PIGEON_SAFEKEEPERS: safekeeper1:5454
+    secrets:
+      - signing_key
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "127.0.0.1:${PIGEON_PORT:-8080}:8080"
+
+secrets:
+  signing_key:
+    file: ./secrets/signing-key.pem
+
+volumes:
+  metadb:
+  minio:
+  pageserver:
+  safekeeper1:
+  proxy-certs:
+
+networks:
+  default:
+    # Fixed so Pigeon can attach computes to it (PIGEON_DOCKER_NETWORK).
+    name: pigeon-dev

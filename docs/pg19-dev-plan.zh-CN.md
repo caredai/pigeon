@@ -70,7 +70,7 @@
 
 | 编号 | 任务 | 依赖 | 工作量 | 验收 |
 | :--- | :--- | :--- | :--- | :--- |
-| X1 | **Dockerfile 的 v19 分支**：在 `compute-node.Dockerfile` 约 15 个 `case "${PG_VERSION}"` 中加入 v19；把 `contrib_pg17.patch`、`pg_stat_statements_pg17.patch`、`pg_hint_plan_v17.patch`、`pgaudit-parallel_workers-v17.patch`、`cloud_regress_pg17.patch` 移植到 v19；已弃用或被禁止的扩展不加 v19 分支（postgres-fork §2.4） | N5 | 1–1.5 | v19 镜像能在 amd64 和 arm64 上构建 |
+| X1 | **Dockerfile 的 v19 分支**：在 `compute-node.Dockerfile` 约 15 个 `case "${PG_VERSION}"` 中加入 v19；把 `contrib_pg17.patch`、`pg_stat_statements_pg17.patch`、`pg_hint_plan_v17.patch`、`pgaudit-parallel_workers-v17.patch`、`cloud_regress_pg17.patch` 移植到 v19；已弃用或被禁止的扩展不加 v19 分支，`pg_search` 和 `pg_duckdb` 暂缓（postgres-fork §2.4） | N5 | 1–1.5 | v19 镜像能在 arm64 上构建（工作站；amd64 由 CI 检查，不在工作站上靠模拟验收） |
 | X2 | **一级扩展**：为 `pgvector`、`postgis`、`pg_cron`、`wal2json`、`pg_stat_statements`、`pgaudit`、`pg_hint_plan` 选定支持 PG 19 的版本，并更新各自的扩展补丁 | X1 | 1–2 | 在 v19 上 `CREATE EXTENSION` 和各扩展自带的测试都通过 |
 | X3 | **Phase 3 所需扩展**：`pg_session_jwt` 固定到 `main` 的 `137bbd39fb`（pgrx 0.19.5）；`anon` 用 3.4.0 并 rebase `anon_v2.patch`，保留在 `neon.unstable_extensions` 中；`pg_tiktoken` 固定到 `main` 的 `99cb61d1f6`；`pg_repack` 固定到 `master` 的某个 commit，并 rebase `pg_repack.patch` | X1 | 1 | 同 X2；anon 的授权对 `neon.privileged_role_name` 生效 |
 | X4 | **`pg_graphql` / `pg_jsonschema` fork**：在 `pg19` 分支上应用上游 PR #667 和 #111（pgrx 0.20.1），并加上针对我们 `REL_19_STABLE_neon` 的 CI。打 tag `v<上游版本>-caredai.N`。移植 `pg_graphql.patch`（测试期望）。上游发版后弃用 fork | —（CI 需要 P5） | 1 | `cargo pgrx test pg19` 通过；镜像使用该 tag |

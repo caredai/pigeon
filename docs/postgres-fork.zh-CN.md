@@ -90,7 +90,7 @@
 结论：
 
 - **Phase 3 不再被扩展卡住。** `pg_session_jwt`（Neon 自有仓库）和 `anon`（dalibo 上游）都已支持 PG 19，各自只需在我们 neon fork 的 `compute-node.Dockerfile` 里升级版本。Neon 云上这两项在 PG 19 仍显示缺失，只是因为它还没上线这些版本。
-- **不进 v19 镜像**（2026-12-08 决定）。Pigeon 只支持 PG 19，没有需要继续可用的旧安装。因此 Neon 已弃用或禁止新安装的扩展不为 v19 构建：`plv8`（连同 `plcoffee`、`plls`）、`pgrag`（`rag`，也是 vendored `onnxruntime` 的唯一使用者）、`pg_mooncake`、`pg_ivm`。`pg_search` 在 Neon 上不可用。`pg_duckdb` 在 Dockerfile 中有构建阶段，但不在 Neon 的扩展目录中。这些扩展在 Dockerfile 中都不加 v19 分支，也都不进能力集（Neon 扩展目录的摘要见 [extensions-catalog §1.5](neon/postgres/06-extensions-and-ai/extensions-catalog.zh-CN.md)）。
+- **不进 v19 镜像**（2026-12-08 决定）。Pigeon 只支持 PG 19，没有需要继续可用的旧安装。因此 Neon 已弃用或禁止新安装的扩展不为 v19 构建：`plv8`（连同 `plcoffee`、`plls`）、`pgrag`（`rag`，也是 vendored `onnxruntime` 的唯一使用者）、`pg_mooncake`、`pg_ivm`。这些扩展在 Dockerfile 中都不加 v19 分支，也不进能力集。`pg_search`（在 Neon 上不可用）和 `pg_duckdb`（Dockerfile 中有构建阶段，但不在 Neon 的扩展目录中）暂缓：现在不为 v19 构建，以后再决定是否加入（Neon 扩展目录的摘要见 [extensions-catalog §1.5](neon/postgres/06-extensions-and-ai/extensions-catalog.zh-CN.md)）。
 - **pgrx 工具链**：这些 Rust 扩展在 PG 19 上用的是 pgrx 0.19.2–0.19.5，而未合并的 PR（#59、#667、#111）正在迁往 0.20.1。按扩展分别建 pgrx 构建 stage，沿用 neon Dockerfile 的现有做法，不要强求全局统一一个 pgrx 版本。
 - **需要 fork 到我们组织下的仓库**：
   - 必需：`supabase/pg_graphql` 和 `supabase/pg_jsonschema`。从这两个上游 fork，不要用停滞的 `neondatabase/*` 副本。

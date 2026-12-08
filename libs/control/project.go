@@ -321,6 +321,62 @@ func (s *Service) DeleteProject(ctx context.Context, idem Idempotency, projectID
 	return out, err
 }
 
+// RecoverProject undoes DeleteProject while the project is still
+// recoverable (core.Project.Recoverable: within core.SoftDeleteRetention
+// and before the purge deleted the tenant). Deletion only marked the
+// project row, so clearing that mark brings back its branches, endpoints,
+// roles, databases and allowlist exactly as they were. It schedules no
+// Operation: the computes suspend_project stopped stay idle until the next
+// wake-up or start. Recovering a live project returns it unchanged, so a
+// retry without an Idempotency-Key is harmless too.
+//
+// While suspend_project (or any other Operation) of the project is
+// unfinished it fails with ErrLocked, so a compute woken after recovery
+// cannot be suspended by it. Once the purge has scheduled delete_tenant,
+// which happens only after the retention, the project is no longer
+// recoverable: ErrNotFound, like a purged one. The purge cannot overtake
+// a recovery either: both lock the project row, the purge sweep skips a
+// project that is not deleted, and delete_tenant fails on one.
+func (s *Service) RecoverProject(ctx context.Context, idem Idempotency, projectID string) (ProjectResult, error) {
+	recovered := false
+	out, err := mutate(s, ctx, idem, "RecoverProject", projectID, func(tx core.Tx, at time.Time) (ProjectResult, error) {
+		p, err := tx.LockProject(ctx, projectID)
+		if err != nil {
+			return ProjectResult{}, err
+		}
+		if !p.IsDeleted() {
+			return ProjectResult{Project: p, Operations: []core.Operation{}}, nil
+		}
+		if !p.Recoverable(at) {
+			return ProjectResult{}, notFoundf("project %s was deleted at %s and can no longer be recovered",
+				p.ID, p.DeletedAt.Format(time.RFC3339))
+		}
+		running, err := tx.ListUnfinishedOperations(ctx, p.ID)
+		if err != nil {
+			return ProjectResult{}, err
+		}
+		for _, op := range running {
+			if op.Action == core.ActionDeleteTenant {
+				return ProjectResult{}, notFoundf("project %s is being purged", p.ID)
+			}
+		}
+		if len(running) > 0 {
+			return ProjectResult{}, &LockedError{Blocking: running}
+		}
+		if err := tx.RecoverProject(ctx, p.ID, at); err != nil {
+			return ProjectResult{}, err
+		}
+		p.DeletedAt, p.UpdatedAt = nil, at
+		recovered = true
+		return ProjectResult{Project: p, Operations: []core.Operation{}}, nil
+	})
+	if err == nil && recovered {
+		// Proxies cache "endpoint disabled" for the deleted project.
+		s.invalidate(ctx, core.ProjectChanged(projectID))
+	}
+	return out, err
+}
+
 // lockLiveProject locks a project for the rest of tx and returns it, or
 // ErrNotFound if it does not exist or is soft-deleted.
 func lockLiveProject(ctx context.Context, tx core.Tx, id string) (core.Project, error) {

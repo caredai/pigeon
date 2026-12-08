@@ -232,6 +232,30 @@ func (s *Service) UpdateEndpoint(ctx context.Context, idem Idempotency, in Updat
 	})
 }
 
+// RestartEndpoint schedules restart_compute, which replaces the running
+// compute with a new one (a new compute ID) that starts with the current
+// settings. The job skips an endpoint without a running compute: its next
+// start pulls the current spec anyway, and that includes the endpoints of
+// a suspended project. It fails with ErrLocked while another Operation
+// holds the endpoint.
+func (s *Service) RestartEndpoint(ctx context.Context, idem Idempotency, projectID, endpointID string) (EndpointResult, error) {
+	in := struct{ ProjectID, EndpointID string }{projectID, endpointID}
+	return mutate(s, ctx, idem, "RestartEndpoint", in, func(tx core.Tx, at time.Time) (EndpointResult, error) {
+		if _, err := lockLiveProject(ctx, tx, projectID); err != nil {
+			return EndpointResult{}, err
+		}
+		e, err := projectEndpoint(ctx, tx, projectID, endpointID)
+		if err != nil {
+			return EndpointResult{}, err
+		}
+		created, err := s.schedule(ctx, tx, projectID, newOp(at, projectID, e.BranchID, e.ID, core.ActionRestartCompute))
+		if err != nil {
+			return EndpointResult{}, err
+		}
+		return EndpointResult{Endpoint: e, Operations: created}, nil
+	})
+}
+
 // changed reports whether a setting selected by pick differs between a
 // and b.
 func changed(a, b map[string]string, pick func(string) bool) bool {

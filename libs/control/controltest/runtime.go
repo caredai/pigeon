@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/caredai/pigeon/libs/computeplan"
 	"github.com/caredai/pigeon/libs/core"
 )
 
@@ -15,11 +16,13 @@ import (
 // pending until Inspect has been called PendingPolls times, then running
 // with addresses on 10.0.0.1, unless Exit changes it.
 type Runtime struct {
-	mu       sync.Mutex
-	computes map[string]*fakeCompute
-	launches []core.ComputeLaunch
-	created  int
-	startErr error
+	mu        sync.Mutex
+	computes  map[string]*fakeCompute
+	launches  []core.ComputeLaunch
+	created   int
+	startErr  error
+	resizes   []Resize
+	resizeErr error
 	// PendingPolls is how many InspectCompute calls a new compute stays
 	// pending for.
 	PendingPolls int
@@ -89,7 +92,7 @@ func (r *Runtime) StartCompute(_ context.Context, c core.ComputeLaunch) (core.Co
 	}
 	fc := &fakeCompute{inst: core.ComputeInstance{
 		EndpointID: c.EndpointID, ProjectID: c.ProjectID, BranchID: c.BranchID, ComputeID: c.ComputeID,
-		Phase: core.ComputePhasePending, Image: c.Image, StartedAt: time.Now().UTC(),
+		Phase: core.ComputePhasePending, Image: c.Image, StartedAt: time.Now().UTC(), Bounds: c.Bounds,
 	}}
 	r.computes[c.EndpointID] = fc
 	r.created++
@@ -139,4 +142,46 @@ func (r *Runtime) ListComputes(context.Context) ([]core.ComputeInstance, error) 
 		out = append(out, r.computes[id].inst)
 	}
 	return out, nil
+}
+
+// Resize is a ResizeCompute call that changed a compute's bounds.
+type Resize struct {
+	EndpointID string
+	ComputeID  string
+	Bounds     computeplan.Bounds
+}
+
+// Resizes returns every ResizeCompute call that changed bounds, in order.
+func (r *Runtime) Resizes() []Resize {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.resizes)
+}
+
+// FailResizeWith makes ResizeCompute fail with err (nil to stop) when the
+// bounds would change, e.g. with core.ErrRestartRequired.
+func (r *Runtime) FailResizeWith(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.resizeErr = err
+}
+
+// ResizeCompute implements core.ComputeRuntime: it records the new bounds
+// on the compute.
+func (r *Runtime) ResizeCompute(_ context.Context, endpointID, computeID string, b computeplan.Bounds) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.computes[endpointID]
+	if !ok || c.inst.ComputeID != computeID {
+		return fmt.Errorf("controltest: compute %s of %s: %w", computeID, endpointID, core.ErrNotFound)
+	}
+	if c.inst.Bounds == b {
+		return nil
+	}
+	if r.resizeErr != nil {
+		return r.resizeErr
+	}
+	c.inst.Bounds = b
+	r.resizes = append(r.resizes, Resize{EndpointID: endpointID, ComputeID: computeID, Bounds: b})
+	return nil
 }

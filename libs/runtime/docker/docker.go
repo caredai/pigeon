@@ -23,6 +23,7 @@ import (
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
+	"github.com/caredai/pigeon/libs/computeplan"
 	"github.com/caredai/pigeon/libs/core"
 )
 
@@ -378,6 +379,29 @@ func (r *Runtime) ListComputes(ctx context.Context) ([]core.ComputeInstance, err
 	}
 	slices.SortFunc(out, func(a, b core.ComputeInstance) int { return strings.Compare(a.EndpointID, b.EndpointID) })
 	return out, nil
+}
+
+// ResizeCompute implements core.ComputeRuntime. Containers do not
+// autoscale and compute_ctl takes its sizes from the spec, so new bounds
+// change nothing unless EnforceLimits caps the container at the maximum
+// CU; a different maximum then needs a new container.
+func (r *Runtime) ResizeCompute(ctx context.Context, endpointID, computeID string, b computeplan.Bounds) error {
+	name := r.containerName(endpointID)
+	res, err := r.api.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+	if isNotFound(err) || (err == nil && (!r.owns(res.Container) || res.Container.Config.Labels[LabelComputeID] != computeID)) {
+		return fmt.Errorf("docker: compute %s of %s: %w", computeID, name, core.ErrNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("docker: inspect %s: %w", name, err)
+	}
+	if !r.cfg.EnforceLimits {
+		return nil
+	}
+	h := res.Container.HostConfig
+	if h != nil && h.NanoCPUs == int64(float64(b.Max)*1e9) && h.Memory == b.Max.RAMBytes() {
+		return nil
+	}
+	return fmt.Errorf("docker: %s is capped at its old maximum CU: %w", name, core.ErrRestartRequired)
 }
 
 // instance converts a container to the runtime-neutral view.

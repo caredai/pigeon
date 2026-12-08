@@ -31,7 +31,20 @@ type ComputeRuntime interface {
 	// ListComputes returns every compute the runtime manages, so
 	// reapers can find computes whose endpoint is idle or gone.
 	ListComputes(ctx context.Context) ([]ComputeInstance, error)
+	// ResizeCompute changes the CU bounds of the endpoint's running
+	// compute computeID without restarting it. It returns once the
+	// runtime has accepted the bounds, not when the compute has scaled
+	// into them: ComputeInstance.Resizing reports that. It is idempotent,
+	// and a no-op when the compute already runs with b. It returns
+	// ErrRestartRequired when the compute cannot take b live (the
+	// caller restarts it instead), and ErrNotFound when the endpoint has
+	// no compute with computeID.
+	ResizeCompute(ctx context.Context, endpointID, computeID string, b computeplan.Bounds) error
 }
+
+// ErrRestartRequired is returned by ResizeCompute when the new bounds take
+// effect only in a new compute.
+var ErrRestartRequired = errors.New("restart required")
 
 // ComputeLaunch is what a runtime needs to start a compute.
 type ComputeLaunch struct {
@@ -91,6 +104,12 @@ type ComputeInstance struct {
 	HTTPAddr     string
 	Image        string
 	StartedAt    time.Time
+	// Bounds are the CU bounds the compute runs with, zero when the
+	// runtime does not track them.
+	Bounds computeplan.Bounds
+	// Resizing reports that the compute has not yet scaled into its
+	// latest bounds (see ResizeCompute).
+	Resizing bool
 	// Error describes a failed compute.
 	Error string
 }

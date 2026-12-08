@@ -18,16 +18,18 @@ package neonvm
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -108,6 +110,12 @@ type Config struct {
 	MultusNetwork string
 	// DisableAcceleration runs VMs without KVM (development clusters).
 	DisableAcceleration bool
+	// CPUScalingMode sets spec.cpuScalingMode: "QmpScaling" (CPU
+	// hotplug) or "SysfsScaling" (all CPUs plugged, onlined in the guest
+	// by neonvm-daemon). Empty uses the controller's
+	// --default-cpu-scaling-mode. QEMU's arm64 virt machine cannot
+	// hotplug CPUs, so arm64 clusters need SysfsScaling.
+	CPUScalingMode string
 	// Env is added to every compute's environment.
 	Env map[string]string
 	// NodeSelector and Tolerations place the runner pods.
@@ -121,12 +129,25 @@ type Config struct {
 	// Limits classify fixed-size computes; zero uses
 	// computeplan.DefaultLimits.
 	Limits computeplan.Limits
+	// CacheSyncTimeout bounds Start's wait for the informer's first
+	// list; zero uses DefaultCacheSyncTimeout.
+	CacheSyncTimeout time.Duration
+	// Log receives the informer's and live resizes' messages; nil uses
+	// slog.Default().
+	Log *slog.Logger
+	// MeterProvider records the runtime's metrics; nil records nothing.
+	MeterProvider metric.MeterProvider
 }
 
 // Runtime is the NeonVM core.ComputeRuntime.
 type Runtime struct {
-	client dynamic.ResourceInterface
-	cfg    Config
+	dyn     dynamic.Interface
+	client  dynamic.ResourceInterface
+	cfg     Config
+	log     *slog.Logger
+	metrics *metrics
+	// cache is the informer started by Start, nil before.
+	cache atomic.Pointer[vmCache]
 }
 
 var _ core.ComputeRuntime = (*Runtime)(nil)
@@ -160,7 +181,18 @@ func New(client dynamic.Interface, cfg Config) (*Runtime, error) {
 	if cfg.Limits == (computeplan.Limits{}) {
 		cfg.Limits = computeplan.DefaultLimits
 	}
-	return &Runtime{client: client.Resource(GVR).Namespace(cfg.Namespace), cfg: cfg}, nil
+	if cfg.CacheSyncTimeout <= 0 {
+		cfg.CacheSyncTimeout = DefaultCacheSyncTimeout
+	}
+	log := cfg.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	m, err := newMetrics(cfg.MeterProvider)
+	if err != nil {
+		return nil, fmt.Errorf("neonvm: metrics: %w", err)
+	}
+	return &Runtime{dyn: client, client: client.Resource(GVR).Namespace(cfg.Namespace), cfg: cfg, log: log, metrics: m}, nil
 }
 
 // vmName is the endpoint's VirtualMachine. Endpoint IDs are DNS labels
@@ -187,7 +219,7 @@ func (r *Runtime) StartCompute(ctx context.Context, c core.ComputeLaunch) (core.
 
 func (r *Runtime) startCompute(ctx context.Context, c core.ComputeLaunch) (core.ComputeInstance, error) {
 	name := r.vmName(c.EndpointID)
-	cur, err := r.client.Get(ctx, name, metav1.GetOptions{})
+	cur, err := r.get(ctx, name)
 	switch {
 	case apierrors.IsNotFound(err):
 	case err != nil:
@@ -211,6 +243,9 @@ func (r *Runtime) startCompute(ctx context.Context, c core.ComputeLaunch) (core.
 	created, err := r.client.Create(ctx, vm, metav1.CreateOptions{})
 	if err != nil {
 		if apierrors.IsAlreadyExists(err) {
+			// Read it back from the API server: the cache may not
+			// have it yet.
+			r.wrote(name, pendingWrite{resourceVersion: "0"})
 			return core.ComputeInstance{}, err
 		}
 		if apierrors.IsInvalid(err) || apierrors.IsNotFound(err) {
@@ -219,6 +254,7 @@ func (r *Runtime) startCompute(ctx context.Context, c core.ComputeLaunch) (core.
 		}
 		return core.ComputeInstance{}, fmt.Errorf("neonvm: create %s: %w", name, err)
 	}
+	r.wrote(name, pendingWrite{resourceVersion: created.GetResourceVersion()})
 	return r.instance(created), nil
 }
 
@@ -285,14 +321,11 @@ func (r *Runtime) virtualMachine(c core.ComputeLaunch, name string) (*unstructur
 	annotations := map[string]any{AnnotationBillingEP: c.EndpointID}
 	if autoscaled {
 		labels[LabelAutoscaling] = "true"
-		bounds, err := json.Marshal(map[string]any{
-			"min": map[string]string{"cpu": milliCPU(b.Min), "mem": strconv.FormatInt(b.Min.RAMBytes(), 10)},
-			"max": map[string]string{"cpu": milliCPU(b.Max), "mem": strconv.FormatInt(b.Max.RAMBytes(), 10)},
-		})
+		bounds, err := boundsAnnotation(b)
 		if err != nil {
 			return nil, err
 		}
-		annotations[AnnotationBounds] = string(bounds)
+		annotations[AnnotationBounds] = bounds
 	}
 
 	image := c.Image
@@ -336,6 +369,9 @@ func (r *Runtime) virtualMachine(c core.ComputeLaunch, name string) (*unstructur
 				"enableQuotas": true,
 			},
 		}},
+	}
+	if r.cfg.CPUScalingMode != "" {
+		spec["cpuScalingMode"] = r.cfg.CPUScalingMode
 	}
 	if r.cfg.ExtraNetwork {
 		en := map[string]any{"enable": true, "interface": "net1"}
@@ -404,11 +440,12 @@ func (r *Runtime) deleteAndWait(ctx context.Context, u *unstructured.Unstructure
 		if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
 			return fmt.Errorf("neonvm: delete %s: %w", name, err)
 		}
+		r.wrote(name, pendingWrite{deleting: true})
 	}
 	tick := time.NewTicker(r.cfg.DeletePoll)
 	defer tick.Stop()
 	for {
-		cur, err := r.client.Get(ctx, name, metav1.GetOptions{})
+		cur, err := r.get(ctx, name)
 		if apierrors.IsNotFound(err) || (err == nil && cur.GetUID() != u.GetUID()) {
 			return nil
 		}
@@ -427,7 +464,7 @@ func (r *Runtime) deleteAndWait(ctx context.Context, u *unstructured.Unstructure
 // gone.
 func (r *Runtime) StopCompute(ctx context.Context, endpointID string) error {
 	name := r.vmName(endpointID)
-	cur, err := r.client.Get(ctx, name, metav1.GetOptions{})
+	cur, err := r.get(ctx, name)
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
@@ -443,7 +480,7 @@ func (r *Runtime) StopCompute(ctx context.Context, endpointID string) error {
 // InspectCompute implements core.ComputeRuntime.
 func (r *Runtime) InspectCompute(ctx context.Context, endpointID string) (core.ComputeInstance, error) {
 	name := r.vmName(endpointID)
-	cur, err := r.client.Get(ctx, name, metav1.GetOptions{})
+	cur, err := r.get(ctx, name)
 	if apierrors.IsNotFound(err) || (err == nil && !r.owns(cur)) {
 		return core.ComputeInstance{}, fmt.Errorf("neonvm: compute %s: %w", name, core.ErrNotFound)
 	}
@@ -455,19 +492,13 @@ func (r *Runtime) InspectCompute(ctx context.Context, endpointID string) (core.C
 
 // ListComputes implements core.ComputeRuntime.
 func (r *Runtime) ListComputes(ctx context.Context) ([]core.ComputeInstance, error) {
-	var out []core.ComputeInstance
-	opts := metav1.ListOptions{LabelSelector: LabelInstance + "=" + r.cfg.Instance}
-	for {
-		list, err := r.client.List(ctx, opts)
-		if err != nil {
-			return nil, fmt.Errorf("neonvm: list computes: %w", err)
-		}
-		for i := range list.Items {
-			out = append(out, r.instance(&list.Items[i]))
-		}
-		if opts.Continue = list.GetContinue(); opts.Continue == "" {
-			break
-		}
+	vms, err := r.list(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("neonvm: list computes: %w", err)
+	}
+	out := make([]core.ComputeInstance, 0, len(vms))
+	for _, u := range vms {
+		out = append(out, r.instance(u))
 	}
 	slices.SortFunc(out, func(a, b core.ComputeInstance) int { return strings.Compare(a.EndpointID, b.EndpointID) })
 	return out, nil
@@ -494,6 +525,10 @@ func (r *Runtime) instance(u *unstructured.Unstructured) core.ComputeInstance {
 	if inst.Phase == core.ComputePhaseFailed {
 		inst.Error = failure(u)
 	}
+	inst.Bounds, _ = vmBounds(u)
+	if inst.Phase == core.ComputePhaseRunning {
+		inst.Resizing = resizing(u, inst.Bounds)
+	}
 	if inst.Phase == core.ComputePhaseRunning {
 		if ip := r.address(u); ip != "" {
 			inst.PostgresAddr = net.JoinHostPort(ip, strconv.Itoa(PostgresPort))
@@ -504,11 +539,12 @@ func (r *Runtime) instance(u *unstructured.Unstructured) core.ComputeInstance {
 	return inst
 }
 
-// phase maps NeonVM's VmPhase (neonvm/apis/neonvm/v1).
+// phase maps NeonVM's VmPhase (neonvm/apis/neonvm/v1/virtualmachine_types.go):
+// the VM runs while it scales and migrates too.
 func phase(u *unstructured.Unstructured) core.ComputePhase {
 	p, _, _ := unstructured.NestedString(u.Object, "status", "phase")
 	switch p {
-	case "Running", "Migrating":
+	case "Running", "Scaling", "PreMigrating", "Migrating":
 		return core.ComputePhaseRunning
 	case "Succeeded":
 		return core.ComputePhaseSucceeded

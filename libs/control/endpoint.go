@@ -173,7 +173,9 @@ type UpdateEndpointInput struct {
 
 // UpdateEndpoint changes an endpoint's compute settings. If a CU-derived
 // parameter that needs a restart changes (computeplan.RequiresRestart), it
-// schedules restart_compute, otherwise apply_config; if the endpoint is a
+// schedules restart_compute, otherwise apply_config, which also hands new
+// bounds to the running compute (core.ComputeRuntime.ResizeCompute) and
+// restarts it when the runtime cannot take them live; if the endpoint is a
 // primary and a parameter its replicas must not undercut changes, it also
 // schedules restart_compute for each read replica of the branch. The jobs
 // skip computes that are not running. A request that changes nothing

@@ -217,11 +217,14 @@ func TestStartIsIdempotentAndReplaces(t *testing.T) {
 }
 
 func TestExtraNetIP(t *testing.T) {
-	r, fc := newRuntime(t, Config{ExtraNetwork: true, MultusNetwork: "neonvm-system/neonvm-overlay-for-vms"})
+	r, fc := newRuntime(t, Config{ExtraNetwork: true, MultusNetwork: "neonvm-system/neonvm-overlay-for-vms", CPUScalingMode: "SysfsScaling"})
 	if _, err := r.StartCompute(context.Background(), launch("c1", computeplan.Bounds{Min: 0.5, Max: 1})); err != nil {
 		t.Fatal(err)
 	}
 	vm := get(t, fc, "compute-ep-a")
+	if got := str(t, vm, "spec", "cpuScalingMode"); got != "SysfsScaling" {
+		t.Errorf("cpuScalingMode %s", got)
+	}
 	if got := str(t, vm, "spec", "extraNetwork"); got != `{"enable":true,"interface":"net1","multusNetwork":"neonvm-system/neonvm-overlay-for-vms"}` {
 		t.Errorf("extraNetwork %s", got)
 	}

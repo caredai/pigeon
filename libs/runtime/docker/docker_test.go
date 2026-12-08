@@ -296,6 +296,31 @@ func TestStopCompute(t *testing.T) {
 	}
 }
 
+func TestResizeCompute(t *testing.T) {
+	ctx := context.Background()
+	for _, enforce := range []bool{false, true} {
+		f := newFakeAPI(testImage)
+		r := newRuntime(t, f, Config{EnforceLimits: enforce})
+		if _, err := r.StartCompute(ctx, launch("ep-a", "c1")); err != nil {
+			t.Fatal(err)
+		}
+		// The same maximum fits the container's limits either way.
+		if err := r.ResizeCompute(ctx, "ep-a", "c1", computeplan.Bounds{Min: 1, Max: 2}); err != nil {
+			t.Fatalf("enforce=%v, same max: %v", enforce, err)
+		}
+		err := r.ResizeCompute(ctx, "ep-a", "c1", computeplan.Bounds{Min: 0.25, Max: 4})
+		if enforce != errors.Is(err, core.ErrRestartRequired) || (!enforce && err != nil) {
+			t.Fatalf("enforce=%v, new max: %v", enforce, err)
+		}
+		if err := r.ResizeCompute(ctx, "ep-a", "c0", computeplan.Bounds{Min: 1, Max: 2}); !errors.Is(err, core.ErrNotFound) {
+			t.Fatalf("other compute ID: %v", err)
+		}
+		if err := r.ResizeCompute(ctx, "ep-b", "c1", computeplan.Bounds{Min: 1, Max: 2}); !errors.Is(err, core.ErrNotFound) {
+			t.Fatalf("no compute: %v", err)
+		}
+	}
+}
+
 func TestPhase(t *testing.T) {
 	tests := []struct {
 		s     container.State

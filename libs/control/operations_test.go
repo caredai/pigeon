@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/caredai/pigeon/libs/computeplan"
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
 )
@@ -173,6 +174,78 @@ func TestApplyConfigOperation(t *testing.T) {
 	}
 	if err := runOp(t, plain, core.ActionApplyConfig, res.Endpoint.ID); !errors.Is(err, core.ErrOperationSkipped) {
 		t.Errorf("no configurer: %v", err)
+	}
+}
+
+// setBounds changes an endpoint's bounds in the store, as UpdateEndpoint
+// does before it schedules apply_config.
+func (e *computeEnv) setBounds(t *testing.T, id string, b computeplan.Bounds) {
+	t.Helper()
+	err := e.store.InTx(context.Background(), func(tx core.Tx) error {
+		ep, err := tx.GetEndpoint(context.Background(), id)
+		if err != nil {
+			return err
+		}
+		ep.Bounds = b
+		return tx.UpdateEndpointSettings(context.Background(), &ep)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApplyConfigResizes(t *testing.T) {
+	var configured []computeplan.Bounds
+	e := newComputeEnv(t, func(c *control.ComputesConfig) {
+		c.Configure = func(_ context.Context, _ core.ComputeInstance, cc control.ComputeConfig) error {
+			configured = append(configured, cc.Endpoint.Bounds)
+			return nil
+		}
+	})
+	res := e.newProject(t)
+	id := res.Endpoint.ID
+	if err := runOp(t, e, core.ActionStartCompute, id); err != nil {
+		t.Fatal(err)
+	}
+	first := e.endpoint(t, id)
+
+	// Unchanged bounds resize nothing.
+	if err := runOp(t, e, core.ActionApplyConfig, id); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.rt.Resizes(); len(r) != 0 {
+		t.Fatalf("resized without a change: %+v", r)
+	}
+	// New bounds reach the running compute before its configuration.
+	b := computeplan.Bounds{Min: first.Bounds.Min, Max: first.Bounds.Max * 2}
+	e.setBounds(t, id, b)
+	if err := runOp(t, e, core.ActionApplyConfig, id); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.rt.Resizes(); len(r) != 1 || r[0].ComputeID != first.ComputeID || r[0].Bounds != b {
+		t.Fatalf("resizes %+v", r)
+	}
+	if got := e.endpoint(t, id); got.ComputeID != first.ComputeID || len(configured) != 2 || configured[1] != b {
+		t.Fatalf("after a live resize: %+v, configured %v", got, configured)
+	}
+
+	// Bounds the compute cannot take live restart it instead.
+	e.rt.FailResizeWith(fmt.Errorf("fixed-size VM: %w", core.ErrRestartRequired))
+	b2 := computeplan.Bounds{Min: b.Max, Max: b.Max}
+	e.setBounds(t, id, b2)
+	if err := runOp(t, e, core.ActionApplyConfig, id); err != nil {
+		t.Fatal(err)
+	}
+	got := e.endpoint(t, id)
+	if got.State != core.ComputeActive || got.ComputeID == first.ComputeID {
+		t.Fatalf("after a restart-required resize: %+v", got)
+	}
+	launches := e.rt.Launches()
+	if l := launches[len(launches)-1]; l.ComputeID != got.ComputeID || l.Bounds != b2 {
+		t.Fatalf("restarted with %+v", l)
+	}
+	if len(configured) != 2 {
+		t.Fatalf("the restarted compute was configured through /configure: %v", configured)
 	}
 }
 

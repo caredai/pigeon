@@ -73,6 +73,21 @@ func (c *Computes) handleApplyConfig(ctx context.Context, op core.Operation) err
 		// The reaper replaces it; the replacement pulls the current spec.
 		return fmt.Errorf("%w: compute %s of endpoint %s is not running", core.ErrOperationSkipped, ep.ComputeID, ep.ID)
 	}
+	// The runtime scales the compute within its bounds (NeonVM: the
+	// autoscaler-agent), so a bounds change UpdateEndpoint found
+	// reloadable reaches it here, before compute_ctl gets the settings
+	// derived from the new bounds.
+	switch err := c.runtime.ResizeCompute(ctx, ep.ID, ep.ComputeID, ep.Bounds); {
+	case errors.Is(err, core.ErrRestartRequired):
+		c.cfg.Log.InfoContext(ctx, "compute cannot take its new bounds live; restarting it",
+			"endpoint_id", ep.ID, "compute_id", ep.ComputeID, "min_cu", float64(ep.Bounds.Min),
+			"max_cu", float64(ep.Bounds.Max), "reason", err.Error())
+		return c.handleRestartCompute(ctx, op)
+	case errors.Is(err, core.ErrNotFound):
+		return fmt.Errorf("%w: compute %s of endpoint %s is gone", core.ErrOperationSkipped, ep.ComputeID, ep.ID)
+	case err != nil:
+		return fmt.Errorf("control: resize compute %s of endpoint %s: %w", ep.ComputeID, ep.ID, err)
+	}
 	cc, err := c.ComputeConfig(ctx, ep.ComputeID)
 	if errors.Is(err, core.ErrNotFound) {
 		return fmt.Errorf("%w: %w", core.ErrOperationSkipped, err)

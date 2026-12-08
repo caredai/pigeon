@@ -205,10 +205,18 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			ExtraNetwork:        cfg.NeonVM.ExtraNetwork,
 			MultusNetwork:       cfg.NeonVM.MultusNetwork,
 			DisableAcceleration: cfg.NeonVM.DisableAcceleration,
+			Log:                 log,
+			MeterProvider:       tel.MeterProvider,
 		})
 		if err != nil {
 			return nil, err
 		}
+		// Reads come from an informer cache from here on; the process
+		// stops it on shutdown.
+		if err := nr.Start(ctx); err != nil {
+			return nil, err
+		}
+		p.closers = append(p.closers, nr.Stop)
 		runtime = nr
 	}
 	if runtime == nil {

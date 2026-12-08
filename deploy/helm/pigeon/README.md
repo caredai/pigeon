@@ -27,7 +27,7 @@ installed there with a throwaway PostgreSQL 17 (see "Validation").
 | NetworkPolicy `<release>-api` | Admits the API/hooks port from anyone, the metering port only from the data plane |
 | PodDisruptionBudgets | api `minAvailable: 1`, worker `maxUnavailable: 1` |
 | HorizontalPodAutoscaler | Optional, api only (CPU) |
-| ServiceAccount, Role, RoleBinding | `vm.neon.tech/virtualmachines` get/list/create/delete in `neonvm.namespace` (runtime `neonvm`) |
+| ServiceAccount, Role, RoleBinding | `vm.neon.tech/virtualmachines` get/list/watch/create/patch/delete in `neonvm.namespace` (runtime `neonvm`; watch for the informer, patch for live resizes, 2026-12-08) |
 | ConfigMap + Job `<release>-migrate` | Helm pre-install/pre-upgrade hook: Atlas migrations, then River's |
 
 ## Prerequisites

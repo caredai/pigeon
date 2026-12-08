@@ -38,6 +38,10 @@ type Input struct {
 
 	Roles     []Role
 	Databases []Database
+	// DeleteRoles and DeleteDatabases are dropped on a primary with
+	// delta operations. They must not also be in Roles or Databases.
+	DeleteRoles     []string
+	DeleteDatabases []string
 	// Settings are postgresql.conf settings on top of compute_ctl's own.
 	Settings map[string]string
 	// PgBouncer settings, written to pgbouncer.ini by compute_ctl.
@@ -172,6 +176,20 @@ func Build(in Input) (*Spec, error) {
 		dbs = append(dbs, d)
 	}
 
+	var delta []DeltaOp
+	for _, name := range in.DeleteDatabases {
+		if !identName.MatchString(name) || seenDB[name] {
+			fail("deleted database %q: invalid name or still listed", name)
+		}
+		delta = append(delta, DeltaOp{Action: DeltaDeleteDB, Name: name})
+	}
+	for _, name := range in.DeleteRoles {
+		if !identName.MatchString(name) || seenRole[name] {
+			fail("deleted role %q: invalid name or still listed", name)
+		}
+		delta = append(delta, DeltaOp{Action: DeltaDeleteRole, Name: name})
+	}
+
 	settings := make([]GenericOption, 0, len(in.Settings))
 	for _, name := range slices.Sorted(maps.Keys(in.Settings)) {
 		if !settingName.MatchString(name) || reservedSettings[name] {
@@ -208,6 +226,7 @@ func Build(in Input) (*Spec, error) {
 		ReconfigureConcurrency:       1,
 		DropSubscriptionsBeforeStart: in.DropSubscriptions,
 		SuspendTimeoutSeconds:        in.SuspendTimeoutSeconds,
+		DeltaOperations:              delta,
 	}
 	if s.SafekeeperConnstrings == nil {
 		s.SafekeeperConnstrings = []string{}

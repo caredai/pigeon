@@ -125,6 +125,8 @@ func TestBuildRejects(t *testing.T) {
 		"bad endpoint id":             func(in *Input) { in.EndpointID = "EP!" },
 		"suspend below -1":            func(in *Input) { in.SuspendTimeoutSeconds = -2 },
 		"pgbouncer newline":           func(in *Input) { in.PgBouncer["x"] = "1\ny=2" },
+		"deleted role still listed":   func(in *Input) { in.DeleteRoles = []string{"app"} },
+		"deleted db still listed":     func(in *Input) { in.DeleteDatabases = []string{"appdb"} },
 		"unquoted option": func(in *Input) {
 			v := "C'; DROP TABLE t; --"
 			in.Databases[0].Options = []GenericOption{{Name: "LC_COLLATE", Value: &v, Vartype: "enum"}}
@@ -137,6 +139,40 @@ func TestBuildRejects(t *testing.T) {
 				t.Fatal("Build accepted an invalid input")
 			}
 		})
+	}
+}
+
+func TestDeltaOperations(t *testing.T) {
+	in := validInput(t)
+	s, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(s)
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	if _, ok := m["delta_operations"]; ok {
+		t.Errorf("delta_operations should be omitted when empty")
+	}
+
+	in.DeleteRoles = []string{"gone"}
+	in.DeleteDatabases = []string{"olddb"}
+	if s, err = Build(in); err != nil {
+		t.Fatal(err)
+	}
+	want := []DeltaOp{{Action: DeltaDeleteDB, Name: "olddb"}, {Action: DeltaDeleteRole, Name: "gone"}}
+	if !slices.Equal(s.DeltaOperations, want) {
+		t.Errorf("delta operations = %+v, want %+v", s.DeltaOperations, want)
+	}
+	b, _ = json.Marshal(s)
+	var back struct {
+		Delta []map[string]any `json:"delta_operations"`
+	}
+	if err := json.Unmarshal(b, &back); err != nil || len(back.Delta) != 2 || back.Delta[1]["action"] != "delete_role" || back.Delta[1]["name"] != "gone" {
+		t.Errorf("delta_operations JSON: %s", b)
+	}
+	if _, ok := back.Delta[0]["new_name"]; ok {
+		t.Errorf("new_name should be omitted: %s", b)
 	}
 }
 
@@ -199,7 +235,8 @@ func TestDecodeNeonFixture(t *testing.T) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.FormatVersion != FormatVersion || s.SuspendTimeoutSeconds != 3600 || len(s.Cluster.Roles) == 0 {
+	if s.FormatVersion != FormatVersion || s.SuspendTimeoutSeconds != 3600 || len(s.Cluster.Roles) == 0 ||
+		len(s.DeltaOperations) == 0 || s.DeltaOperations[0].Action != DeltaDeleteDB {
 		t.Errorf("unexpected decode: %+v", s)
 	}
 }

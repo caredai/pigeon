@@ -2,7 +2,7 @@
 // the control plane at /compute/api/v2/computes/{compute_id}/spec.
 //
 // The JSON shapes mirror ../neon libs/compute_api/src/spec.rs (ComputeSpec,
-// Cluster, Role, Database, GenericOption, ComputeMode,
+// Cluster, Role, Database, GenericOption, DeltaOp, ComputeMode,
 // PageserverConnectionInfo) and responses.rs (ControlPlaneConfigResponse),
 // checked against neon fa504217c on 2026-12-08. Only the fields Pigeon sets
 // are modelled; compute_ctl fills serde defaults for the rest.
@@ -49,7 +49,28 @@ type Spec struct {
 	DropSubscriptionsBeforeStart bool `json:"drop_subscriptions_before_start"`
 
 	SuspendTimeoutSeconds int64 `json:"suspend_timeout_seconds"`
+
+	// DeltaOperations drop roles and databases, which the declarative
+	// Cluster cannot express.
+	DeltaOperations []DeltaOp `json:"delta_operations,omitempty"`
 }
+
+// DeltaOp is compute_api::spec::DeltaOp. compute_ctl applies "delete_db"
+// (DROP DATABASE IF EXISTS … WITH (FORCE)) and "delete_role" (reassigns
+// and drops the role's objects in every database, then DROP ROLE IF
+// EXISTS) on a primary, and both are safe to repeat
+// (compute_tools/src/spec_apply.rs).
+type DeltaOp struct {
+	Action  string  `json:"action"`
+	Name    string  `json:"name"`
+	NewName *string `json:"new_name,omitempty"`
+}
+
+// Delta actions Pigeon sends.
+const (
+	DeltaDeleteDB   = "delete_db"
+	DeltaDeleteRole = "delete_role"
+)
 
 // Cluster is compute_api::spec::Cluster: the desired roles, databases and
 // postgresql.conf settings.

@@ -1,0 +1,158 @@
+package controltest
+
+import (
+	"context"
+	"fmt"
+	"sync"
+
+	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/pgident"
+)
+
+// Storage is an in-memory core.Storage with the idempotency rules of the
+// storage_controller adapter (libs/neon/storcon): creates and deletes may
+// be repeated, a timeline with the same ID and other parameters is
+// rejected. A branch from the head is taken at Head.
+type Storage struct {
+	mu        sync.Mutex
+	tenants   map[pgident.TenantID]core.TenantConfig
+	timelines map[pgident.TenantID]map[pgident.TimelineID]core.TimelineSpec
+	branchLsn map[pgident.TimelineID]pgident.Lsn
+	// Head is the LSN a branch from the head starts at.
+	Head pgident.Lsn
+	// Err, if set, is called before each call with the method name; a
+	// non-nil result fails the call.
+	Err   func(method string) error
+	calls []string
+}
+
+// NewStorage returns an empty Storage with Head at 0/1000000.
+func NewStorage() *Storage {
+	return &Storage{
+		tenants:   map[pgident.TenantID]core.TenantConfig{},
+		timelines: map[pgident.TenantID]map[pgident.TimelineID]core.TimelineSpec{},
+		branchLsn: map[pgident.TimelineID]pgident.Lsn{},
+		Head:      0x1000000,
+	}
+}
+
+var _ core.Storage = (*Storage)(nil)
+
+func (s *Storage) begin(method string) error {
+	s.calls = append(s.calls, method)
+	if s.Err != nil {
+		return s.Err(method)
+	}
+	return nil
+}
+
+// Calls returns the methods called so far, in order.
+func (s *Storage) Calls() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.calls...)
+}
+
+// Tenant returns a tenant's config and whether it exists.
+func (s *Storage) Tenant(id pgident.TenantID) (core.TenantConfig, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.tenants[id]
+	return c, ok
+}
+
+// Timeline returns a timeline and whether it exists.
+func (s *Storage) Timeline(tenant pgident.TenantID, id pgident.TimelineID) (core.TimelineSpec, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.timelines[tenant][id]
+	return t, ok
+}
+
+// CreateTenant implements core.Storage.
+func (s *Storage) CreateTenant(_ context.Context, tenant pgident.TenantID, cfg core.TenantConfig) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.begin("CreateTenant"); err != nil {
+		return err
+	}
+	if _, ok := s.tenants[tenant]; !ok {
+		s.tenants[tenant] = cfg
+		s.timelines[tenant] = map[pgident.TimelineID]core.TimelineSpec{}
+	}
+	return nil
+}
+
+// SetTenantConfig implements core.Storage.
+func (s *Storage) SetTenantConfig(_ context.Context, tenant pgident.TenantID, cfg core.TenantConfig) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.begin("SetTenantConfig"); err != nil {
+		return err
+	}
+	if _, ok := s.tenants[tenant]; !ok {
+		return notFound("tenant", tenant.String())
+	}
+	s.tenants[tenant] = cfg
+	return nil
+}
+
+// DeleteTenant implements core.Storage.
+func (s *Storage) DeleteTenant(_ context.Context, tenant pgident.TenantID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.begin("DeleteTenant"); err != nil {
+		return err
+	}
+	delete(s.tenants, tenant)
+	delete(s.timelines, tenant)
+	return nil
+}
+
+// CreateTimeline implements core.Storage.
+func (s *Storage) CreateTimeline(_ context.Context, tenant pgident.TenantID, t core.TimelineSpec) (core.StorageTimeline, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.begin("CreateTimeline"); err != nil {
+		return core.StorageTimeline{}, err
+	}
+	tls, ok := s.timelines[tenant]
+	if !ok {
+		return core.StorageTimeline{}, notFound("tenant", tenant.String())
+	}
+	if got, ok := tls[t.ID]; ok {
+		same := got.AncestorTimelineID == t.AncestorTimelineID &&
+			(!t.AncestorLsn.IsValid() || s.branchLsn[t.ID] == t.AncestorLsn) &&
+			(!t.AncestorTimelineID.IsZero() || got.PgVersion == t.PgVersion)
+		if !same {
+			return core.StorageTimeline{}, fmt.Errorf("%w: timeline %s exists", core.ErrStorageRejected, t.ID)
+		}
+		return core.StorageTimeline{ID: t.ID, AncestorLsn: s.branchLsn[t.ID], LastRecordLsn: s.Head}, nil
+	}
+	var lsn pgident.Lsn
+	if !t.AncestorTimelineID.IsZero() {
+		if _, ok := tls[t.AncestorTimelineID]; !ok {
+			return core.StorageTimeline{}, notFound("timeline", t.AncestorTimelineID.String())
+		}
+		lsn = t.AncestorLsn
+		if !lsn.IsValid() {
+			lsn = s.Head
+		}
+		if lsn > s.Head {
+			return core.StorageTimeline{}, fmt.Errorf("%w: LSN %s is in the future", core.ErrStorageRejected, lsn)
+		}
+	}
+	tls[t.ID], s.branchLsn[t.ID] = t, lsn
+	return core.StorageTimeline{ID: t.ID, AncestorLsn: lsn, LastRecordLsn: s.Head}, nil
+}
+
+// DeleteTimeline implements core.Storage.
+func (s *Storage) DeleteTimeline(_ context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.begin("DeleteTimeline"); err != nil {
+		return err
+	}
+	delete(s.timelines[tenant], timeline)
+	return nil
+}

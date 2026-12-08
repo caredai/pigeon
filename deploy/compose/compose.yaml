@@ -63,7 +63,7 @@
 #   PIGEON_IMAGE              (pigeon:dev) built from this repository if absent
 #
 # The third-party images (postgres:17, valkey/valkey:8, rustfs/rustfs,
-# arigaio/atlas) must also be present locally; --pull never does not fetch
+# arigaio/atlas, and postgrest/postgrest:v16.7 for the Data API) must also be present locally; --pull never does not fetch
 # them either.
 #
 # The signing key (Ed25519, PKCS #8 PEM) is read from ./secrets, which git
@@ -530,6 +530,16 @@ services:
       # A tenant-scoped storage token in every compute spec; compute_ctl
       # passes it to PostgreSQL as NEON_AUTH_TOKEN.
       PIGEON_STORAGE_AUTH: "true"
+      # Seals stored secrets (telemetry export headers, the Data API's role
+      # passwords). A fixed development key: never use it elsewhere.
+      PIGEON_SECRETS_KEY: ${PIGEON_SECRETS_KEY:-cGlnZW9uLWRldi1zZWNyZXRzLWtleS0zMi1ieXRlcyE=}
+      # Data API: one postgrest/postgrest container per branch on the
+      # pigeon-dev network, reaching the database through the proxy; the
+      # gateway is http://127.0.0.1:8080/data-api/<endpoint_id>/<db>/rest/v1.
+      PIGEON_DATA_API_URL: http://127.0.0.1:${PIGEON_PORT:-8080}/data-api
+      PIGEON_DATA_API_PROXY_ADDR: proxy:4432
+      PIGEON_DATA_API_PROXY_SSLMODE: require
+      PIGEON_DATA_API_ALLOW_INSECURE_JWKS: "true"
     secrets:
       - signing_key
     volumes:

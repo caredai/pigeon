@@ -101,4 +101,10 @@ func TestGateway(t *testing.T) {
 	if code, _ := do(http.MethodGet, "/data-api/ep-a/my%20db/rest/v1/t", ""); code != http.StatusBadGateway {
 		t.Fatalf("upstream down: %d", code)
 	}
+	// A failed upstream drops the cached route.
+	before := ft.calls.Load()
+	do(http.MethodGet, "/data-api/ep-a/my%20db/rest/v1/t", "")
+	if n := ft.calls.Load(); n != before+1 {
+		t.Fatalf("targets resolved %d times after an upstream failure, want %d", n, before+1)
+	}
 }

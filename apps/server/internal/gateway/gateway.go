@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -75,6 +76,9 @@ func New(cfg Config) (*Gateway, error) {
 	if cfg.Transport == nil {
 		t := http.DefaultTransport.(*http.Transport).Clone()
 		t.Proxy = nil
+		// PostgREST runs next to Pigeon: a slow connect means the instance
+		// is gone (its container or pod replaced), not a slow network.
+		t.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 		t.ResponseHeaderTimeout = 2 * time.Minute
 		cfg.Transport = t
 	}
@@ -93,13 +97,15 @@ func New(cfg Config) (*Gateway, error) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			cfg.Log.WarnContext(r.Context(), "data api gateway", "err", err)
+			// Resolve the target again next time: it may have moved.
+			g.forget(r.Context().Value(ctxKey{}).(target).key)
 			writeError(w, http.StatusBadGateway, "PGRST_GATEWAY", "the Data API did not answer")
 		},
 	}
 	return g, nil
 }
 
-type target struct{ addr, path string }
+type target struct{ key, addr, path string }
 
 // Register mounts the gateway on mux under the prefix.
 func (g *Gateway) Register(mux *http.ServeMux) {
@@ -131,17 +137,23 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p, err := url.PathUnescape(path); err == nil {
 		path = p
 	}
-	addr, err := g.target(r.Context(), parts[0], db)
+	key := parts[0] + "/" + db
+	addr, err := g.target(r.Context(), key, parts[0], db)
 	if err != nil {
 		g.fail(w, r, err)
 		return
 	}
-	ctx := context.WithValue(r.Context(), ctxKey{}, target{addr: addr, path: path})
+	ctx := context.WithValue(r.Context(), ctxKey{}, target{key: key, addr: addr, path: path})
 	g.proxy.ServeHTTP(w, r.WithContext(ctx))
 }
 
-func (g *Gateway) target(ctx context.Context, endpointID, db string) (string, error) {
-	key := endpointID + "/" + db
+func (g *Gateway) forget(key string) {
+	g.mu.Lock()
+	delete(g.cache, key)
+	g.mu.Unlock()
+}
+
+func (g *Gateway) target(ctx context.Context, key, endpointID, db string) (string, error) {
 	now := time.Now()
 	g.mu.Lock()
 	c, ok := g.cache[key]

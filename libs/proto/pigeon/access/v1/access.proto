@@ -1,0 +1,260 @@
+edition = "2023";
+
+package pigeon.access.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+import "pigeon/operation/v1/operation.proto";
+
+// A Role is a PostgreSQL role of a branch. Child branches inherit their
+// parent's roles. Pigeon stores only the role's SCRAM-SHA-256 verifier; the
+// password is returned once, when the role is created or its password
+// reset (architecture §4.5).
+message Role {
+  string project_id = 1;
+  string branch_id = 2;
+  string name = 3;
+  google.protobuf.Timestamp create_time = 4;
+  // Changes when the password is reset.
+  google.protobuf.Timestamp update_time = 5;
+}
+
+// A Database of a branch and the role that owns it.
+message Database {
+  string project_id = 1;
+  string branch_id = 2;
+  string name = 3;
+  string owner_name = 4;
+  google.protobuf.Timestamp create_time = 5;
+}
+
+// One entry of a project's IP allowlist, enforced by the proxy.
+message IPAllowRule {
+  // A single address ("203.0.113.7"), an inclusive range
+  // ("203.0.113.1-203.0.113.9") or a CIDR ("203.0.113.0/24"), IPv4 or
+  // IPv6, as the Neon proxy parses allowed_ips.
+  string pattern = 1 [
+    (buf.validate.field).string.min_len = 1,
+    (buf.validate.field).string.max_len = 100
+  ];
+  // Apply the rule only to protected branches.
+  bool protected_branches_only = 2;
+}
+
+// AccessService manages who can connect: PostgreSQL roles and databases of
+// a branch, and a project's IP allowlist. Role and database changes reach
+// a running primary compute through an apply_config Operation.
+service AccessService {
+  // Creates a role with a generated password, returned once.
+  rpc CreateRole(CreateRoleRequest) returns (CreateRoleResponse) {
+    option (google.api.http) = {
+      post: "/v1/projects/{project_id}/branches/{branch_id}/roles"
+      body: "*"
+    };
+  }
+  rpc ListRoles(ListRolesRequest) returns (ListRolesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/branches/{branch_id}/roles"};
+  }
+  // Deletes a role. Its objects are reassigned to each database's owner.
+  // A role that owns a database cannot be deleted (FAILED_PRECONDITION).
+  rpc DeleteRole(DeleteRoleRequest) returns (DeleteRoleResponse) {
+    option (google.api.http) = {delete: "/v1/projects/{project_id}/branches/{branch_id}/roles/{role_name}"};
+  }
+  // Replaces a role's password with a generated one, returned once.
+  rpc ResetRolePassword(ResetRolePasswordRequest) returns (ResetRolePasswordResponse) {
+    option (google.api.http) = {post: "/v1/projects/{project_id}/branches/{branch_id}/roles/{role_name}/reset_password"};
+  }
+
+  // Creates a database owned by an existing role of the branch.
+  rpc CreateDatabase(CreateDatabaseRequest) returns (CreateDatabaseResponse) {
+    option (google.api.http) = {
+      post: "/v1/projects/{project_id}/branches/{branch_id}/databases"
+      body: "*"
+    };
+  }
+  rpc ListDatabases(ListDatabasesRequest) returns (ListDatabasesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/branches/{branch_id}/databases"};
+  }
+  // Deletes a database and its data.
+  rpc DeleteDatabase(DeleteDatabaseRequest) returns (DeleteDatabaseResponse) {
+    option (google.api.http) = {delete: "/v1/projects/{project_id}/branches/{branch_id}/databases/{database_name}"};
+  }
+
+  rpc GetIPAllowlist(GetIPAllowlistRequest) returns (GetIPAllowlistResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/ip_allowlist"};
+  }
+  // Replaces the project's IP allowlist. An empty list allows every
+  // address.
+  rpc SetIPAllowlist(SetIPAllowlistRequest) returns (SetIPAllowlistResponse) {
+    option (google.api.http) = {
+      put: "/v1/projects/{project_id}/ip_allowlist"
+      body: "*"
+    };
+  }
+}
+
+message CreateRoleRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string name = 3 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.max_bytes = 63
+  ];
+}
+
+message CreateRoleResponse {
+  Role role = 1;
+  // The plaintext password. Pigeon does not keep it: it is empty when an
+  // Idempotency-Key replays an earlier response.
+  string password = 2;
+  repeated pigeon.operation.v1.Operation operations = 3;
+}
+
+message ListRolesRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message ListRolesResponse {
+  repeated Role roles = 1;
+}
+
+message DeleteRoleRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string role_name = 3 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.max_bytes = 63
+  ];
+}
+
+message DeleteRoleResponse {
+  Role role = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}
+
+message ResetRolePasswordRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string role_name = 3 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.max_bytes = 63
+  ];
+}
+
+message ResetRolePasswordResponse {
+  Role role = 1;
+  // The new plaintext password; empty on an Idempotency-Key replay.
+  string password = 2;
+  repeated pigeon.operation.v1.Operation operations = 3;
+}
+
+message CreateDatabaseRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string name = 3 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.max_bytes = 63
+  ];
+  string owner_name = 4 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.max_bytes = 63
+  ];
+}
+
+message CreateDatabaseResponse {
+  Database database = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}
+
+message ListDatabasesRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message ListDatabasesResponse {
+  repeated Database databases = 1;
+}
+
+message DeleteDatabaseRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string database_name = 3 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.max_bytes = 63
+  ];
+}
+
+message DeleteDatabaseResponse {
+  Database database = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}
+
+message GetIPAllowlistRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message GetIPAllowlistResponse {
+  repeated IPAllowRule rules = 1;
+}
+
+message SetIPAllowlistRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  repeated IPAllowRule rules = 2 [(buf.validate.field).repeated.max_items = 100];
+}
+
+message SetIPAllowlistResponse {
+  repeated IPAllowRule rules = 1;
+}

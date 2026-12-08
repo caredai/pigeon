@@ -49,6 +49,9 @@ type Config struct {
 	// handlers only inserts jobs (the api role); Start fails on it. In a
 	// working Client, an Operation whose action has no handler fails.
 	Handlers map[core.OperationAction]core.OperationHandler
+	// Periodic tasks run on this Client's workers. River's leader enqueues
+	// them, so every worker process should register the same tasks.
+	Periodic []PeriodicTask
 	// MaxWorkers caps the Operations executed at once by this process.
 	MaxWorkers int
 	// MaxAttempts is how often an Operation is tried before it fails.
@@ -61,7 +64,8 @@ type Config struct {
 	// attempts: RetryBase × 2^(attempt-1), at most RetryMax, ±20 % jitter.
 	RetryBase time.Duration
 	RetryMax  time.Duration
-	// JobTimeout bounds one attempt; a negative value disables it.
+	// JobTimeout bounds one attempt, and one periodic run; a negative
+	// value disables it.
 	JobTimeout time.Duration
 	Logger     *slog.Logger
 	// Now returns the time written to Operations; tests override it.
@@ -108,7 +112,7 @@ type PgxTx interface {
 }
 
 // Client is the River client: it enqueues Operation jobs and, when it has
-// handlers, executes them.
+// handlers, executes them; when it has periodic tasks, it runs them.
 type Client struct {
 	river *river.Client[pgx.Tx]
 	cfg   Config
@@ -126,17 +130,32 @@ func New(pool *pgxpool.Pool, store core.Store, cfg Config) (*Client, error) {
 		MaxAttempts: cfg.MaxAttempts,
 		JobTimeout:  cfg.JobTimeout,
 	}
+	workers := river.NewWorkers()
+	queues := map[string]river.QueueConfig{}
 	if len(cfg.Handlers) > 0 {
 		if store == nil {
 			return nil, errors.New("jobs: handlers need a store")
 		}
-		workers := river.NewWorkers()
 		r := &runner{store: store, cfg: cfg}
 		if err := river.AddWorkerSafely(workers, &operationWorker{r: r}); err != nil {
 			return nil, fmt.Errorf("jobs: %w", err)
 		}
+		queues[QueueOperations] = river.QueueConfig{MaxWorkers: cfg.MaxWorkers}
+	}
+	if len(cfg.Periodic) > 0 {
+		w, periodic, err := periodicJobs(cfg.Periodic, cfg.JobTimeout)
+		if err != nil {
+			return nil, err
+		}
+		if err := river.AddWorkerSafely(workers, w); err != nil {
+			return nil, fmt.Errorf("jobs: %w", err)
+		}
+		queues[QueuePeriodic] = river.QueueConfig{MaxWorkers: len(cfg.Periodic)}
+		rc.PeriodicJobs = periodic
+	}
+	if len(queues) > 0 {
 		rc.Workers = workers
-		rc.Queues = map[string]river.QueueConfig{QueueOperations: {MaxWorkers: cfg.MaxWorkers}}
+		rc.Queues = queues
 	}
 	c, err := river.NewClient(riverpgxv5.New(pool), rc)
 	if err != nil {
@@ -175,8 +194,8 @@ func (c *Client) Enqueue(ctx context.Context, tx core.Tx, jobs ...core.Operation
 
 // Start begins executing jobs. It returns at once; Stop ends the work.
 func (c *Client) Start(ctx context.Context) error {
-	if len(c.cfg.Handlers) == 0 {
-		return errors.New("jobs: a client without handlers cannot start")
+	if len(c.cfg.Handlers) == 0 && len(c.cfg.Periodic) == 0 {
+		return errors.New("jobs: a client without handlers or periodic tasks cannot start")
 	}
 	return c.river.Start(ctx)
 }

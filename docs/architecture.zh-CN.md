@@ -230,7 +230,7 @@ Project (1:1 Neon Tenant, pg_version 创建后不可变且当前只接受 19, re
 | PgBouncer | 镜像内置，监听 `6432`；`pool_mode=transaction`、`max_client_conn=10000`、`default_pool_size = 0.9 × max_connections`、`max_prepared_statements=1000`、`query_wait_timeout=120`。镜像默认值（`default_pool_size=64`、`max_prepared_statements=0`）必须经 ComputeSpec `pgbouncer_settings` 覆盖。 |
 | 缓存 | ≤ 16 CU：LFC 上限由 ComputeSpec 中 `neon.max_file_cache_size` 给出，实际大小由 vm-monitor 随扩缩容设置为 `min(0.75 × 内存, (内存 − 256 MiB) / 1.1)`；≥ 18 CU 固定规格：关闭 LFC（`disable_lfc_resizing`），`shared_buffers` = 75% 内存并使用大页。 |
 | 临时盘 | `max(20 GiB, 15 GiB × max_cu)`，用于 NeonVM 磁盘规格。 |
-| 只读副本 | `max_connections`、`max_prepared_transactions`、`max_locks_per_transaction`、`max_wal_senders`、`max_worker_processes` 不得低于主节点；副本启动时从主节点同步。 |
+| 只读副本 | `max_connections`、`max_prepared_transactions`、`max_locks_per_transaction`、`max_wal_senders`、`max_worker_processes` 不得低于主节点；副本启动时从主节点同步（`computeplan.ApplyReplicaFloor`，只升不降），主节点变更改动其中任一参数时副本重启（2026-12-08）。 |
 | 逻辑复制 | `max_wal_senders=10`、`max_replication_slots=10`、`wal_sender_timeout=10s`、`wal_receiver_timeout=1m`（运维可调）。 |
 
 `computeplan` 需显式区分“可 `SIGHUP` 热加载”与“需重启”的参数：后者变更时由 `control` 生成一个滚动重启 Operation（主节点 `max_cu` 变化时同时重启其只读副本）。

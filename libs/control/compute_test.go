@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caredai/pigeon/libs/computeplan"
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/control/controltest"
 	"github.com/caredai/pigeon/libs/core"
@@ -378,5 +379,40 @@ func TestWakeComputeAdmission(t *testing.T) {
 	// The default branch is not counted.
 	if _, err := e.cpu.WakeCompute(ctx, res.Endpoint.ID); err != nil {
 		t.Errorf("default branch: %v", err)
+	}
+}
+
+func TestComputeConfigReplicaFloor(t *testing.T) {
+	e := newComputeEnv(t, nil)
+	ctx := context.Background()
+	res := e.newProject(t)
+	pid, bid := res.Project.ID, res.Branch.ID
+	_, err := e.svc.UpdateEndpoint(ctx, noIdem, control.UpdateEndpointInput{
+		ProjectID: pid, EndpointID: res.Endpoint.ID, Bounds: &computeplan.Bounds{Min: 2, Max: 8},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.svc.CreateEndpoint(ctx, noIdem, control.CreateEndpointInput{
+		ProjectID: pid, BranchID: bid, Type: core.EndpointReadOnly,
+		ComputeSettings: control.ComputeSettings{Bounds: computeplan.Bounds{Min: 0.25, Max: 1}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.store.FinishOperations()
+	w, err := e.cpu.WakeCompute(ctx, r.Endpoint.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc, err := e.cpu.ComputeConfig(ctx, w.Compute.ComputeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	primary := computeplan.PostgresSettings(computeplan.Bounds{Min: 2, Max: 8}, computeplan.DefaultLimits)
+	own := computeplan.PostgresSettings(computeplan.Bounds{Min: 0.25, Max: 1}, computeplan.DefaultLimits)
+	if cc.Settings["max_connections"] != primary["max_connections"] || cc.Settings["max_worker_processes"] != primary["max_worker_processes"] ||
+		cc.Settings["shared_buffers"] != own["shared_buffers"] {
+		t.Fatalf("replica settings %v", cc.Settings)
 	}
 }

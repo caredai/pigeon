@@ -1,5 +1,7 @@
 package computeplan
 
+import "strconv"
+
 // restartRequired lists the GUCs Pigeon sets or lets users set that have
 // PostgreSQL context "postmaster": compute_ctl's /configure only reloads, so
 // changing any of them needs a restart Operation. Names are lower case.
@@ -38,4 +40,24 @@ var ReplicaFloorSettings = []string{
 	"max_locks_per_transaction",
 	"max_wal_senders",
 	"max_worker_processes",
+}
+
+// ApplyReplicaFloor raises each ReplicaFloorSettings value of a replica's
+// settings to the primary's where the primary's is higher: PostgreSQL
+// refuses to replay WAL on a standby whose limits are below the primary's
+// (hot standby "insufficient parameter settings"). Both maps hold integers
+// for these names; a value missing on either side is left as it is (the
+// compute then uses the image default on both). It changes replica in
+// place and returns it.
+func ApplyReplicaFloor(replica, primary map[string]string) map[string]string {
+	for _, name := range ReplicaFloorSettings {
+		p, err := strconv.Atoi(primary[name])
+		if err != nil {
+			continue
+		}
+		if r, err := strconv.Atoi(replica[name]); err == nil && r < p {
+			replica[name] = primary[name]
+		}
+	}
+	return replica
 }

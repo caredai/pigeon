@@ -230,7 +230,7 @@ Project (1:1 Neon Tenant, pg_version immutable after creation and currently 19 o
 | PgBouncer | Built into the image, listening on `6432`; `pool_mode=transaction`, `max_client_conn=10000`, `default_pool_size = 0.9 × max_connections`, `max_prepared_statements=1000`, `query_wait_timeout=120`. The image defaults (`default_pool_size=64`, `max_prepared_statements=0`) must be overridden via ComputeSpec `pgbouncer_settings`. |
 | Caching | ≤ 16 CU: the LFC cap comes from `neon.max_file_cache_size` in the ComputeSpec, and vm-monitor sets the actual size during scaling to `min(0.75 × RAM, (RAM − 256 MiB) / 1.1)`; ≥ 18 CU fixed-size: LFC disabled (`disable_lfc_resizing`), `shared_buffers` = 75% of RAM with huge pages. |
 | Temp disk | `max(20 GiB, 15 GiB × max_cu)`, used to size NeonVM disks. |
-| Read replicas | `max_connections`, `max_prepared_transactions`, `max_locks_per_transaction`, `max_wal_senders`, `max_worker_processes` must not be lower than the primary; synced from the primary when a replica starts. |
+| Read replicas | `max_connections`, `max_prepared_transactions`, `max_locks_per_transaction`, `max_wal_senders`, `max_worker_processes` must not be lower than the primary; synced from the primary when a replica starts (`computeplan.ApplyReplicaFloor`, raising only), and replicas restart when a primary change moves one (2026-12-08). |
 | Logical replication | `max_wal_senders=10`, `max_replication_slots=10`, `wal_sender_timeout=10s`, `wal_receiver_timeout=1m` (operator-tunable). |
 
 `computeplan` must explicitly classify parameters as `SIGHUP`-reloadable vs. restart-required. Changing the latter makes `control` emit a rolling-restart Operation (a change to the primary's `max_cu` also restarts its read replicas).

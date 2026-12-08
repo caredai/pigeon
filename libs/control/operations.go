@@ -15,7 +15,140 @@ func (c *Computes) OperationHandlers() map[core.OperationAction]core.OperationHa
 		core.ActionStartCompute:   core.OperationHandlerFunc(c.handleStartCompute),
 		core.ActionSuspendCompute: core.OperationHandlerFunc(c.handleSuspendCompute),
 		core.ActionSuspendProject: core.OperationHandlerFunc(c.handleSuspendProject),
+		core.ActionApplyConfig:    core.OperationHandlerFunc(c.handleApplyConfig),
+		core.ActionRestartCompute: core.OperationHandlerFunc(c.handleRestartCompute),
 	}
+}
+
+// endpoint reads a live endpoint.
+func (c *Computes) endpoint(ctx context.Context, id string) (core.Endpoint, error) {
+	var ep core.Endpoint
+	err := c.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		ep, err = tx.GetEndpoint(ctx, id)
+		return err
+	})
+	return ep, err
+}
+
+// handleApplyConfig pushes the endpoint's current configuration (roles,
+// databases with their tombstones, settings) to its running compute
+// without a restart: compute_ctl /configure, which accepts a new spec only
+// while the compute is running and applies roles and databases only on a
+// primary (compute_tools/src/http/routes/configure.rs, compute.rs
+// reconfigure). The configuration is read when the job runs, so a later
+// change is never undone by an older job. A compute that is starting or
+// restarting may have pulled its spec before the change committed, so the
+// job retries until it is active. Any other state is skipped: the next
+// compute pulls the current spec.
+func (c *Computes) handleApplyConfig(ctx context.Context, op core.Operation) error {
+	if op.EndpointID == "" {
+		return core.FailOperation(fmt.Errorf("control: apply_config %s has no endpoint", op.ID))
+	}
+	ep, err := c.endpoint(ctx, op.EndpointID)
+	if errors.Is(err, core.ErrNotFound) {
+		return fmt.Errorf("%w: %w", core.ErrOperationSkipped, err)
+	}
+	if err != nil {
+		return err
+	}
+	switch ep.State {
+	case core.ComputeActive:
+	case core.ComputeStarting, core.ComputeRestarting:
+		return fmt.Errorf("control: endpoint %s is %s; apply_config waits until it is active", ep.ID, ep.State)
+	default:
+		return fmt.Errorf("%w: endpoint %s is %s", core.ErrOperationSkipped, ep.ID, ep.State)
+	}
+	if c.cfg.Configure == nil {
+		return fmt.Errorf("%w: no compute configurer", core.ErrOperationSkipped)
+	}
+	inst, err := c.runtime.InspectCompute(ctx, ep.ID)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return fmt.Errorf("%w: endpoint %s has no compute", core.ErrOperationSkipped, ep.ID)
+	case err != nil:
+		return err
+	case inst.ComputeID != ep.ComputeID || inst.Phase != core.ComputePhaseRunning:
+		// The reaper replaces it; the replacement pulls the current spec.
+		return fmt.Errorf("%w: compute %s of endpoint %s is not running", core.ErrOperationSkipped, ep.ComputeID, ep.ID)
+	}
+	cc, err := c.ComputeConfig(ctx, ep.ComputeID)
+	if errors.Is(err, core.ErrNotFound) {
+		return fmt.Errorf("%w: %w", core.ErrOperationSkipped, err)
+	}
+	if err != nil {
+		return err
+	}
+	err = c.cfg.Configure(ctx, inst, cc)
+	if errors.Is(err, ErrComputeBroken) {
+		// compute_ctl leaves a failed reconfiguration to the control plane
+		// (compute_tools/src/http/routes/configure.rs).
+		if _, terr := c.transition(ctx, ep, core.ComputeFailed, ep.ComputeID); terr != nil {
+			return terr
+		}
+		return fmt.Errorf("%w: compute %s of endpoint %s failed to apply its configuration and will be replaced: %w",
+			core.ErrOperationSkipped, inst.ComputeID, ep.ID, err)
+	}
+	if err != nil {
+		return fmt.Errorf("control: configure compute %s of endpoint %s: %w", inst.ComputeID, ep.ID, err)
+	}
+	return nil
+}
+
+// handleRestartCompute replaces the endpoint's running compute with a new
+// one (a new compute ID), for settings that need a Postgres restart: it
+// moves the endpoint to restarting, shuts the old compute down cleanly
+// (best effort), and starts and waits for the new one, which pulls the
+// current spec. A retry resumes a restarting endpoint. A compute that is
+// starting may have pulled its spec before the change committed, so the
+// job retries until it is active; any other state is skipped.
+func (c *Computes) handleRestartCompute(ctx context.Context, op core.Operation) error {
+	if op.EndpointID == "" {
+		return core.FailOperation(fmt.Errorf("control: restart_compute %s has no endpoint", op.ID))
+	}
+	ep, err := c.endpoint(ctx, op.EndpointID)
+	if errors.Is(err, core.ErrNotFound) {
+		return fmt.Errorf("%w: %w", core.ErrOperationSkipped, err)
+	}
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.cfg.WakeTimeout)
+	defer cancel()
+	switch ep.State {
+	case core.ComputeActive:
+		old, ierr := c.runtime.InspectCompute(ctx, ep.ID)
+		if ierr != nil && !errors.Is(ierr, core.ErrNotFound) {
+			return ierr
+		}
+		running := ierr == nil && old.ComputeID == ep.ComputeID && old.Phase == core.ComputePhaseRunning
+		from := ep.Generation
+		if _, err := ep.Transition(core.ComputeRestarting, newComputeID(), now()); err != nil {
+			return core.FailOperation(err)
+		}
+		ok, err := c.casEndpoint(ctx, &ep, from)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("control: endpoint %s changed while restarting; retrying", ep.ID)
+		}
+		if c.cfg.Terminate != nil && running {
+			if err := c.cfg.Terminate(ctx, old); err != nil {
+				c.cfg.Log.Warn("terminate compute before restart; replacing it anyway",
+					"endpoint_id", ep.ID, "compute_id", old.ComputeID, "err", err)
+			}
+		}
+	case core.ComputeRestarting:
+	case core.ComputeStarting:
+		return fmt.Errorf("control: endpoint %s is starting; restart_compute waits until it is active", ep.ID)
+	default:
+		return fmt.Errorf("%w: endpoint %s is %s", core.ErrOperationSkipped, ep.ID, ep.State)
+	}
+	if _, err := c.startAndWait(ctx, ep, false); err != nil {
+		return err
+	}
+	return nil
 }
 
 // handleStartCompute starts the endpoint's compute and waits until it is
@@ -46,12 +179,7 @@ func (c *Computes) handleSuspendCompute(ctx context.Context, op core.Operation) 
 	if op.EndpointID == "" {
 		return core.FailOperation(fmt.Errorf("control: suspend_compute %s has no endpoint", op.ID))
 	}
-	var ep core.Endpoint
-	err := c.store.ReadTx(ctx, func(tx core.Tx) error {
-		var err error
-		ep, err = tx.GetEndpoint(ctx, op.EndpointID)
-		return err
-	})
+	ep, err := c.endpoint(ctx, op.EndpointID)
 	if errors.Is(err, core.ErrNotFound) {
 		return c.runtime.StopCompute(ctx, op.EndpointID)
 	}

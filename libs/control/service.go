@@ -40,6 +40,9 @@ type Config struct {
 	// Invalidator, if set, is told after commit which cached
 	// access-control answers a change made stale (architecture §5.1).
 	Invalidator core.CacheInvalidator
+	// RoleSecret generates role passwords; CreateRole and
+	// ResetRolePassword fail without it.
+	RoleSecret RoleSecretFunc
 }
 
 // DefaultIdempotencyTTL keeps idempotency records for a day.

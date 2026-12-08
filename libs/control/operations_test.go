@@ -3,6 +3,7 @@ package control_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/caredai/pigeon/libs/control"
@@ -98,5 +99,134 @@ func TestComputeOperationEdgeCases(t *testing.T) {
 	}
 	if cs, _ := e.rt.ListComputes(context.Background()); len(cs) != 0 {
 		t.Errorf("computes left: %+v", cs)
+	}
+}
+
+func TestApplyConfigOperation(t *testing.T) {
+	var configured []control.ComputeConfig
+	var fail error
+	e := newComputeEnv(t, func(c *control.ComputesConfig) {
+		c.Configure = func(_ context.Context, inst core.ComputeInstance, cc control.ComputeConfig) error {
+			if inst.ComputeID != cc.Endpoint.ComputeID {
+				t.Errorf("configure %s with the config of %s", inst.ComputeID, cc.Endpoint.ComputeID)
+			}
+			configured = append(configured, cc)
+			return fail
+		}
+	})
+	res := e.newProject(t)
+	id := res.Endpoint.ID
+	e.store.SetBranchAccess(res.Branch.ID, []string{"owner"}, []string{"app"})
+
+	// Not running: the next start pulls the current spec.
+	if err := runOp(t, e, core.ActionApplyConfig, id); !errors.Is(err, core.ErrOperationSkipped) {
+		t.Errorf("init: %v", err)
+	}
+	if err := runOp(t, e, core.ActionStartCompute, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := runOp(t, e, core.ActionApplyConfig, id); err != nil {
+		t.Fatal(err)
+	}
+	if len(configured) != 1 || len(configured[0].Roles) != 1 || configured[0].Databases[0].Name != "app" {
+		t.Errorf("configured: %+v", configured)
+	}
+	fail = errors.New("compute_ctl: 412")
+	if err := runOp(t, e, core.ActionApplyConfig, id); err == nil || errors.Is(err, core.ErrOperationSkipped) || core.IsOperationFailure(err) {
+		t.Errorf("configure error must be retried: %v", err)
+	}
+	// A compute that failed to apply it is marked failed for the reaper.
+	fail = fmt.Errorf("compute_ctl reports failed: %w", control.ErrComputeBroken)
+	if err := runOp(t, e, core.ActionApplyConfig, id); !errors.Is(err, core.ErrOperationSkipped) {
+		t.Errorf("broken compute: %v", err)
+	}
+	if got := e.endpoint(t, id); got.State != core.ComputeFailed {
+		t.Errorf("after a broken configure: %s", got.State)
+	}
+	e.setState(t, id, core.ComputeActive, e.endpoint(t, id).ComputeID)
+	fail = nil
+
+	// Starting or restarting: retry until active.
+	ep := e.endpoint(t, id)
+	e.setState(t, id, core.ComputeStarting, ep.ComputeID)
+	if err := runOp(t, e, core.ActionApplyConfig, id); err == nil || errors.Is(err, core.ErrOperationSkipped) || core.IsOperationFailure(err) {
+		t.Errorf("starting: %v", err)
+	}
+	// A compute that is not the endpoint's current one is left to the
+	// reaper.
+	e.setState(t, id, core.ComputeActive, "compute-other")
+	if err := runOp(t, e, core.ActionApplyConfig, id); !errors.Is(err, core.ErrOperationSkipped) {
+		t.Errorf("stale compute: %v", err)
+	}
+	if len(configured) != 3 {
+		t.Errorf("configured %d times", len(configured))
+	}
+	if err := runOp(t, e, core.ActionApplyConfig, ""); !core.IsOperationFailure(err) {
+		t.Errorf("no endpoint: %v", err)
+	}
+
+	// Without a configurer the Operation is skipped.
+	plain := newComputeEnv(t, nil)
+	res = plain.newProject(t)
+	if err := runOp(t, plain, core.ActionStartCompute, res.Endpoint.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := runOp(t, plain, core.ActionApplyConfig, res.Endpoint.ID); !errors.Is(err, core.ErrOperationSkipped) {
+		t.Errorf("no configurer: %v", err)
+	}
+}
+
+func TestRestartComputeOperation(t *testing.T) {
+	var terminated []string
+	e := newComputeEnv(t, func(c *control.ComputesConfig) {
+		c.Terminate = func(_ context.Context, inst core.ComputeInstance) error {
+			terminated = append(terminated, inst.ComputeID)
+			return nil
+		}
+	})
+	res := e.newProject(t)
+	id := res.Endpoint.ID
+
+	if err := runOp(t, e, core.ActionRestartCompute, id); !errors.Is(err, core.ErrOperationSkipped) {
+		t.Errorf("restart init: %v", err)
+	}
+	if err := runOp(t, e, core.ActionStartCompute, id); err != nil {
+		t.Fatal(err)
+	}
+	old := e.endpoint(t, id)
+	if err := runOp(t, e, core.ActionRestartCompute, id); err != nil {
+		t.Fatal(err)
+	}
+	cur := e.endpoint(t, id)
+	if cur.State != core.ComputeActive || cur.ComputeID == old.ComputeID || cur.ComputeID == "" {
+		t.Errorf("after restart: %+v", cur)
+	}
+	if len(terminated) != 1 || terminated[0] != old.ComputeID {
+		t.Errorf("terminated %v", terminated)
+	}
+	inst, err := e.rt.InspectCompute(context.Background(), id)
+	if err != nil || inst.ComputeID != cur.ComputeID || len(e.rt.Launches()) != 2 {
+		t.Errorf("runtime: %+v %v, %d launches", inst, err, len(e.rt.Launches()))
+	}
+
+	// A retry resumes a restarting endpoint.
+	e.setState(t, id, core.ComputeRestarting, "compute-next")
+	if err := runOp(t, e, core.ActionRestartCompute, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.endpoint(t, id); got.State != core.ComputeActive || got.ComputeID != "compute-next" {
+		t.Errorf("resumed restart: %+v", got)
+	}
+	if len(terminated) != 1 {
+		t.Errorf("a resumed restart terminated again: %v", terminated)
+	}
+
+	e.setState(t, id, core.ComputeStarting, "compute-next")
+	if err := runOp(t, e, core.ActionRestartCompute, id); err == nil || errors.Is(err, core.ErrOperationSkipped) || core.IsOperationFailure(err) {
+		t.Errorf("starting: %v", err)
+	}
+	e.setState(t, id, core.ComputeIdle, "")
+	if err := runOp(t, e, core.ActionRestartCompute, id); !errors.Is(err, core.ErrOperationSkipped) {
+		t.Errorf("idle: %v", err)
 	}
 }

@@ -25,6 +25,11 @@ var (
 	// ErrComputeNotReady: the compute did not become ready in time or
 	// failed while starting. Retrying may succeed.
 	ErrComputeNotReady = errors.New("compute not ready")
+	// ErrComputeBroken: a running compute cannot recover, for example
+	// compute_ctl reports failed after a /configure. A ComputeConfigurer
+	// wraps it; apply_config then marks the endpoint failed, so the reaper
+	// replaces the compute and the next one starts with the current spec.
+	ErrComputeBroken = errors.New("compute broken")
 )
 
 // ComputeProbe reports whether a running compute accepts connections, for
@@ -35,6 +40,11 @@ type ComputeProbe func(ctx context.Context, c core.ComputeInstance) (ready bool,
 // ComputeTerminator shuts down a running compute's Postgres cleanly, so
 // the last WAL reaches the safekeepers before the compute is deleted.
 type ComputeTerminator func(ctx context.Context, c core.ComputeInstance) error
+
+// ComputeConfigurer pushes a running compute's current configuration to
+// it and waits until it is applied, for example with compute_ctl's
+// /configure. It must not restart Postgres.
+type ComputeConfigurer func(ctx context.Context, c core.ComputeInstance, cc ComputeConfig) error
 
 // ComputesConfig configures Computes.
 type ComputesConfig struct {
@@ -55,6 +65,10 @@ type ComputesConfig struct {
 	// Terminate shuts Postgres down cleanly before suspend_compute stops
 	// the compute (compute_ctl /terminate); nil skips it.
 	Terminate ComputeTerminator
+	// Configure applies a changed configuration to a running compute for
+	// apply_config; nil skips the Operation, and the change reaches the
+	// compute when it next starts.
+	Configure ComputeConfigurer
 	// Log defaults to slog.Default().
 	Log *slog.Logger
 	// WakeTimeout bounds one wake-up, from the state change to a ready
@@ -165,6 +179,10 @@ type ComputeConfig struct {
 	Endpoint  core.Endpoint
 	Roles     []core.Role
 	Databases []core.Database
+	// DeletedRoles and DeletedDatabases are the branch's tombstones;
+	// every spec drops them again, which compute_ctl does idempotently.
+	DeletedRoles     []string
+	DeletedDatabases []string
 	// Settings are the CU-derived postgresql.conf settings and PgBouncer
 	// the pgbouncer.ini overrides (computeplan).
 	Settings  map[string]string
@@ -189,42 +207,49 @@ func (c *Computes) ComputeConfig(ctx context.Context, computeID string) (Compute
 		default:
 			return notFoundf("compute %s of endpoint %s is %s", computeID, ep.ID, ep.State)
 		}
-		p, err := tx.GetProject(ctx, ep.ProjectID)
-		if err != nil {
-			return err
-		}
-		if err := checkProject(&p); err != nil {
-			return fmt.Errorf("%w: %w", core.ErrNotFound, err)
-		}
-		b, err := tx.GetBranch(ctx, ep.BranchID)
-		if err != nil {
-			return err
-		}
-		roles, err := tx.ListRoles(ctx, b.ID)
-		if err != nil {
-			return err
-		}
-		dbs, err := tx.ListDatabases(ctx, b.ID)
-		if err != nil {
-			return err
-		}
-		suspend := int64(computeplan.SuspendDisabled)
-		policy, err := computeplan.ResolveSuspendTimeout(ep.SuspendTimeoutSeconds, ep.Bounds, c.cfg.ComputeLimits)
-		if err != nil {
-			return fmt.Errorf("control: endpoint %s: %w", ep.ID, err)
-		}
-		if policy.Enabled {
-			suspend = int64(policy.After / time.Second)
-		}
-		out = ComputeConfig{
-			Project: p, Branch: b, Endpoint: ep, Roles: roles, Databases: dbs,
-			Settings:              computeplan.PostgresSettings(ep.Bounds, c.cfg.ComputeLimits),
-			PgBouncer:             computeplan.PgBouncerSettings(ep.Bounds),
-			SuspendTimeoutSeconds: suspend,
-		}
-		return nil
+		out, err = c.loadConfig(ctx, tx, ep)
+		return err
 	})
 	return out, err
+}
+
+// loadConfig reads the configuration of ep's compute.
+func (c *Computes) loadConfig(ctx context.Context, tx core.Tx, ep core.Endpoint) (ComputeConfig, error) {
+	p, err := tx.GetProject(ctx, ep.ProjectID)
+	if err != nil {
+		return ComputeConfig{}, err
+	}
+	if err := checkProject(&p); err != nil {
+		return ComputeConfig{}, fmt.Errorf("%w: %w", core.ErrNotFound, err)
+	}
+	b, err := tx.GetBranch(ctx, ep.BranchID)
+	if err != nil {
+		return ComputeConfig{}, err
+	}
+	out := ComputeConfig{Project: p, Branch: b, Endpoint: ep}
+	if out.Roles, err = tx.ListRoles(ctx, b.ID); err != nil {
+		return ComputeConfig{}, err
+	}
+	if out.Databases, err = tx.ListDatabases(ctx, b.ID); err != nil {
+		return ComputeConfig{}, err
+	}
+	if out.DeletedRoles, err = tx.ListDeletedRoles(ctx, b.ID); err != nil {
+		return ComputeConfig{}, err
+	}
+	if out.DeletedDatabases, err = tx.ListDeletedDatabases(ctx, b.ID); err != nil {
+		return ComputeConfig{}, err
+	}
+	policy, err := computeplan.ResolveSuspendTimeout(ep.SuspendTimeoutSeconds, ep.Bounds, c.cfg.ComputeLimits)
+	if err != nil {
+		return ComputeConfig{}, fmt.Errorf("control: endpoint %s: %w", ep.ID, err)
+	}
+	out.SuspendTimeoutSeconds = int64(computeplan.SuspendDisabled)
+	if policy.Enabled {
+		out.SuspendTimeoutSeconds = int64(policy.After / time.Second)
+	}
+	out.Settings = computeplan.PostgresSettings(ep.Bounds, c.cfg.ComputeLimits)
+	out.PgBouncer = computeplan.PgBouncerSettings(ep.Bounds)
+	return out, nil
 }
 
 // Wake is the result of a wake-up.

@@ -31,6 +31,7 @@ import (
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/jobs"
 	"github.com/caredai/pigeon/libs/metering"
+	"github.com/caredai/pigeon/libs/neon/anonymize"
 	"github.com/caredai/pigeon/libs/neon/computespec"
 	"github.com/caredai/pigeon/libs/neon/schemaload"
 	"github.com/caredai/pigeon/libs/neon/storcon"
@@ -272,6 +273,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		SchemaDump:  ComputeCtlSchemaDump(signer, hc),
 		SchemaLoad:  schemaload.Loader{},
 		RoleSecret:  roleSecret,
+		Anonymizer:  anonymize.Engine{},
 
 		LogsExportHost: cfg.TenantTelemetry.LogsExportHost,
 	})

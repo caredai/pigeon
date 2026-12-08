@@ -1,0 +1,235 @@
+edition = "2023";
+
+package pigeon.branch.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+import "pigeon/branch/v1/branch.proto";
+import "pigeon/endpoint/v1/endpoint.proto";
+import "pigeon/operation/v1/operation.proto";
+
+// Anonymized branches (Neon's data anonymization): a copy-on-write child
+// of a branch's head whose personal data is overwritten in place by static
+// masking with the PostgreSQL Anonymizer (anon). The parent is never
+// modified. The branch's endpoints refuse connections until masking has
+// succeeded and while it runs. It has no Time Travel, cannot be reset or
+// restored, and is a parent or restore source only at its head once
+// anonymized.
+service AnonymizationService {
+  // Creates an anonymized branch (create_timeline, then
+  // initialize_anonymized_branch, which installs anon in every database)
+  // and, with start_anonymization, masks it (anonymize_branch) before the
+  // endpoint, if requested, starts.
+  rpc CreateAnonymizedBranch(CreateAnonymizedBranchRequest) returns (CreateAnonymizedBranchResponse) {
+    option (google.api.http) = {
+      post: "/v1/projects/{project_id}/anonymized_branches"
+      body: "*"
+    };
+  }
+  // Returns the masking state of an anonymized branch, with the reason of
+  // a failure.
+  rpc GetAnonymizationStatus(GetAnonymizationStatusRequest) returns (GetAnonymizationStatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/branches/{branch_id}/anonymization"};
+  }
+  // Returns the masking rules: as last set through the API until the next
+  // masking run applies them, afterwards as read back from the branch's
+  // databases (which includes rules set with SECURITY LABEL FOR anon in
+  // SQL).
+  rpc GetMaskingRules(GetMaskingRulesRequest) returns (GetMaskingRulesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/branches/{branch_id}/masking_rules"};
+  }
+  // Replaces all masking rules. The next masking run makes the anon labels
+  // of the branch's databases exactly these rules. FAILED_PRECONDITION
+  // while masking runs.
+  rpc UpdateMaskingRules(UpdateMaskingRulesRequest) returns (UpdateMaskingRulesResponse) {
+    option (google.api.http) = {
+      put: "/v1/projects/{project_id}/branches/{branch_id}/masking_rules"
+      body: "*"
+    };
+  }
+  // Masks the branch (anonymize_branch) from STATE_INITIALIZED,
+  // STATE_ANONYMIZED or STATE_ERROR: it stops the branch's computes, then
+  // masks every database in one transaction each.
+  rpc StartAnonymization(StartAnonymizationRequest) returns (StartAnonymizationResponse) {
+    option (google.api.http) = {
+      post: "/v1/projects/{project_id}/branches/{branch_id}/anonymize"
+      body: "*"
+    };
+  }
+}
+
+// MaskingRule masks one column, as the anon security label
+// "MASKED WITH FUNCTION <masking_function>" or
+// "MASKED WITH VALUE <masking_value>". anon checks the expression: only
+// functions of trusted schemas (anon) and the pg_catalog functions it
+// trusts are allowed, and schemas must be named. Columns of a foreign key
+// cannot be masked; mask the key they reference, and the references
+// follow (the foreign keys cascade updates during the run).
+message MaskingRule {
+  string database_name = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 63
+  }];
+  string schema_name = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 63
+  }];
+  string table_name = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 63
+  }];
+  string column_name = 4 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 63
+  }];
+  // For example anon.dummy_free_email().
+  string masking_function = 5 [(buf.validate.field).string.max_len = 4096];
+  // For example 'REDACTED' or NULL.
+  string masking_value = 6 [(buf.validate.field).string.max_len = 4096];
+
+  option (buf.validate.message).cel = {
+    id: "masking_rule.expression"
+    message: "set exactly one of masking_function and masking_value"
+    expression: "(this.masking_function == '') != (this.masking_value == '')"
+  };
+}
+
+// AnonymizationStatus is the masking state of an anonymized branch.
+message AnonymizationStatus {
+  string branch_id = 1;
+  string project_id = 2;
+  // The branch it was created from.
+  string source_branch_id = 3;
+  State state = 4;
+  // What the last step did, or why it failed.
+  string status_message = 5;
+  // Set in STATE_INITIALIZATION_ERROR and STATE_ERROR.
+  google.protobuf.Timestamp failed_time = 6;
+  // When masking last started and last succeeded.
+  google.protobuf.Timestamp start_time = 7;
+  google.protobuf.Timestamp anonymized_time = 8;
+  // The masking rules set through the API are not applied yet.
+  bool rules_pending = 9;
+  google.protobuf.Timestamp create_time = 10;
+  google.protobuf.Timestamp update_time = 11;
+
+  //   created ─▶ initialized ─▶ anonymizing ─▶ anonymized
+  //      │                         │  ▲             │
+  //      ▼                         ▼  └─────────────┘
+  //   initialization_error       error ─▶ anonymizing
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    // anon is being installed.
+    STATE_CREATED = 1;
+    // anon is installed; masking has not run.
+    STATE_INITIALIZED = 2;
+    // Installing anon failed; delete the branch.
+    STATE_INITIALIZATION_ERROR = 3;
+    STATE_ANONYMIZING = 4;
+    STATE_ANONYMIZED = 5;
+    // Masking failed; nothing was masked in the database that failed.
+    STATE_ERROR = 6;
+  }
+}
+
+message CreateAnonymizedBranchRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  // Default: a generated "br-…" name.
+  string name = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 256
+  }];
+  // Default: the project's default branch. An anonymized parent must be
+  // in STATE_ANONYMIZED.
+  string parent_id = 3 [(buf.validate.field).string.uuid = true];
+  bool protected = 4;
+  // Also create a read_write endpoint with these settings. It starts once
+  // masking has succeeded (with start_anonymization).
+  pigeon.endpoint.v1.ComputeSettings endpoint = 5;
+  // Without rules, the anon labels the branch inherits from its parent
+  // are the rules.
+  repeated MaskingRule masking_rules = 6 [(buf.validate.field).repeated.max_items = 1000];
+  // Mask right after initialization.
+  bool start_anonymization = 7;
+}
+
+message CreateAnonymizedBranchResponse {
+  Branch branch = 1;
+  repeated pigeon.endpoint.v1.Endpoint endpoints = 2;
+  repeated pigeon.operation.v1.Operation operations = 3;
+  AnonymizationStatus status = 4;
+  // New passwords of the roles the branch inherits from a protected
+  // parent, as in CreateBranchResponse.
+  repeated RolePassword role_passwords = 5;
+}
+
+message GetAnonymizationStatusRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message GetAnonymizationStatusResponse {
+  AnonymizationStatus status = 1;
+}
+
+message GetMaskingRulesRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message GetMaskingRulesResponse {
+  repeated MaskingRule masking_rules = 1;
+  // The rules are not applied yet.
+  bool rules_pending = 2;
+}
+
+message UpdateMaskingRulesRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  repeated MaskingRule masking_rules = 3 [(buf.validate.field).repeated.max_items = 1000];
+}
+
+message UpdateMaskingRulesResponse {
+  repeated MaskingRule masking_rules = 1;
+  AnonymizationStatus status = 2;
+}
+
+message StartAnonymizationRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message StartAnonymizationResponse {
+  AnonymizationStatus status = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}

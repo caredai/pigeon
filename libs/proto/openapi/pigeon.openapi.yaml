@@ -410,6 +410,66 @@ components:
           title: rules
       title: SetIPAllowlistResponse
       additionalProperties: false
+    pigeon.branch.v1.AnonymizationStatus:
+      type: object
+      properties:
+        branchId:
+          type: string
+          title: branch_id
+        projectId:
+          type: string
+          title: project_id
+        sourceBranchId:
+          type: string
+          title: source_branch_id
+          description: The branch it was created from.
+        state:
+          title: state
+          $ref: '#/components/schemas/pigeon.branch.v1.AnonymizationStatus.State'
+        statusMessage:
+          type: string
+          title: status_message
+          description: What the last step did, or why it failed.
+        failedTime:
+          title: failed_time
+          description: Set in STATE_INITIALIZATION_ERROR and STATE_ERROR.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        startTime:
+          title: start_time
+          description: When masking last started and last succeeded.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        anonymizedTime:
+          title: anonymized_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        rulesPending:
+          type: boolean
+          title: rules_pending
+          description: The masking rules set through the API are not applied yet.
+        createTime:
+          title: create_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updateTime:
+          title: update_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: AnonymizationStatus
+      additionalProperties: false
+      description: AnonymizationStatus is the masking state of an anonymized branch.
+    pigeon.branch.v1.AnonymizationStatus.State:
+      type: string
+      title: State
+      enum:
+        - STATE_UNSPECIFIED
+        - STATE_CREATED
+        - STATE_INITIALIZED
+        - STATE_INITIALIZATION_ERROR
+        - STATE_ANONYMIZING
+        - STATE_ANONYMIZED
+        - STATE_ERROR
+      description: |-
+        created ─▶ initialized ─▶ anonymizing ─▶ anonymized
+              │                         │  ▲             │
+              ▼                         ▼  └─────────────┘
+           initialization_error       error ─▶ anonymizing
     pigeon.branch.v1.Branch:
       type: object
       properties:
@@ -454,6 +514,81 @@ components:
       description: |-
         A Branch is a copy-on-write line of a project's data. Its storage is a
          Neon timeline that restores may swap; the branch ID stays stable.
+    pigeon.branch.v1.CreateAnonymizedBranchRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        name:
+          type: string
+          title: name
+          maxLength: 256
+          minLength: 1
+          description: 'Default: a generated "br-…" name.'
+        parentId:
+          type: string
+          title: parent_id
+          format: uuid
+          description: |-
+            Default: the project's default branch. An anonymized parent must be
+             in STATE_ANONYMIZED.
+        protected:
+          type: boolean
+          title: protected
+        endpoint:
+          title: endpoint
+          description: |-
+            Also create a read_write endpoint with these settings. It starts once
+             masking has succeeded (with start_anonymization).
+          $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeSettings'
+        maskingRules:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.branch.v1.MaskingRule'
+          title: masking_rules
+          maxItems: 1000
+          description: |-
+            Without rules, the anon labels the branch inherits from its parent
+             are the rules.
+        startAnonymization:
+          type: boolean
+          title: start_anonymization
+          description: Mask right after initialization.
+      title: CreateAnonymizedBranchRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.branch.v1.CreateAnonymizedBranchResponse:
+      type: object
+      properties:
+        branch:
+          title: branch
+          $ref: '#/components/schemas/pigeon.branch.v1.Branch'
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+          title: endpoints
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+        status:
+          title: status
+          $ref: '#/components/schemas/pigeon.branch.v1.AnonymizationStatus'
+        rolePasswords:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.branch.v1.RolePassword'
+          title: role_passwords
+          description: |-
+            New passwords of the roles the branch inherits from a protected
+             parent, as in CreateBranchResponse.
+      title: CreateAnonymizedBranchResponse
+      additionalProperties: false
     pigeon.branch.v1.CreateBranchRequest:
       type: object
       properties:
@@ -561,6 +696,30 @@ components:
           title: operations
       title: DeleteBranchResponse
       additionalProperties: false
+    pigeon.branch.v1.GetAnonymizationStatusRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+      title: GetAnonymizationStatusRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.branch.v1.GetAnonymizationStatusResponse:
+      type: object
+      properties:
+        status:
+          title: status
+          $ref: '#/components/schemas/pigeon.branch.v1.AnonymizationStatus'
+      title: GetAnonymizationStatusResponse
+      additionalProperties: false
     pigeon.branch.v1.GetBranchRequest:
       type: object
       properties:
@@ -590,6 +749,36 @@ components:
           title: endpoints
       title: GetBranchResponse
       additionalProperties: false
+    pigeon.branch.v1.GetMaskingRulesRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+      title: GetMaskingRulesRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.branch.v1.GetMaskingRulesResponse:
+      type: object
+      properties:
+        maskingRules:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.branch.v1.MaskingRule'
+          title: masking_rules
+        rulesPending:
+          type: boolean
+          title: rules_pending
+          description: The rules are not applied yet.
+      title: GetMaskingRulesResponse
+      additionalProperties: false
     pigeon.branch.v1.InitSource:
       type: string
       title: InitSource
@@ -606,6 +795,7 @@ components:
         - KIND_STANDARD
         - KIND_SCHEMA_ONLY
         - KIND_BACKUP
+        - KIND_ANONYMIZED
     pigeon.branch.v1.ListBranchesRequest:
       type: object
       properties:
@@ -627,6 +817,50 @@ components:
           title: branches
       title: ListBranchesResponse
       additionalProperties: false
+    pigeon.branch.v1.MaskingRule:
+      type: object
+      properties:
+        databaseName:
+          type: string
+          title: database_name
+          maxLength: 63
+          minLength: 1
+        schemaName:
+          type: string
+          title: schema_name
+          maxLength: 63
+          minLength: 1
+        tableName:
+          type: string
+          title: table_name
+          maxLength: 63
+          minLength: 1
+        columnName:
+          type: string
+          title: column_name
+          maxLength: 63
+          minLength: 1
+        maskingFunction:
+          type: string
+          title: masking_function
+          maxLength: 4096
+          description: For example anon.dummy_free_email().
+        maskingValue:
+          type: string
+          title: masking_value
+          maxLength: 4096
+          description: For example 'REDACTED' or NULL.
+      title: MaskingRule
+      additionalProperties: false
+      description: |
+        MaskingRule masks one column, as the anon security label
+         "MASKED WITH FUNCTION <masking_function>" or
+         "MASKED WITH VALUE <masking_value>". anon checks the expression: only
+         functions of trusted schemas (anon) and the pg_catalog functions it
+         trusts are allowed, and schemas must be named. Columns of a foreign key
+         cannot be masked; mask the key they reference, and the references
+         follow (the foreign keys cascade updates during the run).
+        masking_rule.expression // set exactly one of masking_function and masking_value
     pigeon.branch.v1.ResetBranchRequest:
       type: object
       properties:
@@ -750,6 +984,35 @@ components:
       title: RolePassword
       additionalProperties: false
       description: A role and its new plaintext password.
+    pigeon.branch.v1.StartAnonymizationRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+      title: StartAnonymizationRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.branch.v1.StartAnonymizationResponse:
+      type: object
+      properties:
+        status:
+          title: status
+          $ref: '#/components/schemas/pigeon.branch.v1.AnonymizationStatus'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: StartAnonymizationResponse
+      additionalProperties: false
     pigeon.branch.v1.UpdateBranchRequest:
       type: object
       properties:
@@ -793,6 +1056,41 @@ components:
             $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
           title: endpoints
       title: UpdateBranchResponse
+      additionalProperties: false
+    pigeon.branch.v1.UpdateMaskingRulesRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+        maskingRules:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.branch.v1.MaskingRule'
+          title: masking_rules
+          maxItems: 1000
+      title: UpdateMaskingRulesRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.branch.v1.UpdateMaskingRulesResponse:
+      type: object
+      properties:
+        maskingRules:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.branch.v1.MaskingRule'
+          title: masking_rules
+        status:
+          title: status
+          $ref: '#/components/schemas/pigeon.branch.v1.AnonymizationStatus'
+      title: UpdateMaskingRulesResponse
       additionalProperties: false
     pigeon.endpoint.v1.ComputeBounds:
       type: object
@@ -1148,6 +1446,8 @@ components:
         - ACTION_CREATE_SCHEMA_ONLY_BRANCH
         - ACTION_CREATE_SNAPSHOT
         - ACTION_DELETE_SNAPSHOT
+        - ACTION_INITIALIZE_ANONYMIZED_BRANCH
+        - ACTION_ANONYMIZE_BRANCH
     pigeon.operation.v1.GetOperationRequest:
       type: object
       properties:
@@ -2553,6 +2853,82 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/pigeon.project.v1.UpdateProjectResponse'
+  /v1/projects/{projectId}/anonymized_branches:
+    post:
+      tags:
+        - AnonymizationService
+      summary: CreateAnonymizedBranch
+      description: |-
+        Creates an anonymized branch (create_timeline, then
+         initialize_anonymized_branch, which installs anon in every database)
+         and, with start_anonymization, masks it (anonymize_branch) before the
+         endpoint, if requested, starts.
+      operationId: pigeon.branch.v1.AnonymizationService.CreateAnonymizedBranch
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  title: name
+                  maxLength: 256
+                  minLength: 1
+                  description: 'Default: a generated "br-…" name.'
+                parentId:
+                  type: string
+                  title: parent_id
+                  format: uuid
+                  description: |-
+                    Default: the project's default branch. An anonymized parent must be
+                     in STATE_ANONYMIZED.
+                protected:
+                  type: boolean
+                  title: protected
+                endpoint:
+                  title: endpoint
+                  description: |-
+                    Also create a read_write endpoint with these settings. It starts once
+                     masking has succeeded (with start_anonymization).
+                  $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeSettings'
+                maskingRules:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/pigeon.branch.v1.MaskingRule'
+                  title: masking_rules
+                  maxItems: 1000
+                  description: |-
+                    Without rules, the anon labels the branch inherits from its parent
+                     are the rules.
+                startAnonymization:
+                  type: boolean
+                  title: start_anonymization
+                  description: Mask right after initialization.
+              title: CreateAnonymizedBranchRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.CreateAnonymizedBranchResponse'
   /v1/projects/{projectId}/branches:
     get:
       tags:
@@ -2781,6 +3157,81 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/pigeon.branch.v1.UpdateBranchResponse'
+  /v1/projects/{projectId}/branches/{branchId}/anonymization:
+    get:
+      tags:
+        - AnonymizationService
+      summary: GetAnonymizationStatus
+      description: |-
+        Returns the masking state of an anonymized branch, with the reason of
+         a failure.
+      operationId: pigeon.branch.v1.AnonymizationService.GetAnonymizationStatus
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.GetAnonymizationStatusResponse'
+  /v1/projects/{projectId}/branches/{branchId}/anonymize:
+    post:
+      tags:
+        - AnonymizationService
+      summary: StartAnonymization
+      description: |-
+        Masks the branch (anonymize_branch) from STATE_INITIALIZED,
+         STATE_ANONYMIZED or STATE_ERROR: it stops the branch's computes, then
+         masks every database in one transaction each.
+      operationId: pigeon.branch.v1.AnonymizationService.StartAnonymization
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.StartAnonymizationResponse'
   /v1/projects/{projectId}/branches/{branchId}/backup_schedule:
     get:
       tags:
@@ -3002,6 +3453,97 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/pigeon.access.v1.DeleteDatabaseResponse'
+  /v1/projects/{projectId}/branches/{branchId}/masking_rules:
+    get:
+      tags:
+        - AnonymizationService
+      summary: GetMaskingRules
+      description: |-
+        Returns the masking rules: as last set through the API until the next
+         masking run applies them, afterwards as read back from the branch's
+         databases (which includes rules set with SECURITY LABEL FOR anon in
+         SQL).
+      operationId: pigeon.branch.v1.AnonymizationService.GetMaskingRules
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.GetMaskingRulesResponse'
+    put:
+      tags:
+        - AnonymizationService
+      summary: UpdateMaskingRules
+      description: |-
+        Replaces all masking rules. The next masking run makes the anon labels
+         of the branch's databases exactly these rules. FAILED_PRECONDITION
+         while masking runs.
+      operationId: pigeon.branch.v1.AnonymizationService.UpdateMaskingRules
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                maskingRules:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/pigeon.branch.v1.MaskingRule'
+                  title: masking_rules
+                  maxItems: 1000
+              title: UpdateMaskingRulesRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.UpdateMaskingRulesResponse'
   /v1/projects/{projectId}/branches/{branchId}/reset:
     post:
       tags:
@@ -4201,6 +4743,15 @@ tags:
        a running primary compute through an apply_config Operation.
   - name: EndpointService
   - name: BranchService
+  - name: AnonymizationService
+    description: |-
+      Anonymized branches (Neon's data anonymization): a copy-on-write child
+       of a branch's head whose personal data is overwritten in place by static
+       masking with the PostgreSQL Anonymizer (anon). The parent is never
+       modified. The branch's endpoints refuse connections until masking has
+       succeeded and while it runs. It has no Time Travel, cannot be reset or
+       restored, and is a parent or restore source only at its head once
+       anonymized.
   - name: ProjectService
   - name: TelemetryService
     description: |-

@@ -96,6 +96,7 @@ func New(cfg Config) (*Handler, error) {
 	add(projectv1connect.NewProjectServiceHandler(projectServer{h}, h.opts...))
 	add(projectv1connect.NewTelemetryServiceHandler(telemetryServer{h}, h.opts...))
 	add(branchv1connect.NewBranchServiceHandler(branchServer{h}, h.opts...))
+	add(branchv1connect.NewAnonymizationServiceHandler(anonymizationServer{h}, h.opts...))
 	add(endpointv1connect.NewEndpointServiceHandler(endpointServer{h}, h.opts...))
 	add(operationv1connect.NewOperationServiceHandler(operationServer{h}, h.opts...))
 	add(accessv1connect.NewAccessServiceHandler(accessServer{h}, h.opts...))

@@ -33,6 +33,9 @@ const (
 	Kind_KIND_STANDARD    Kind = 1
 	Kind_KIND_SCHEMA_ONLY Kind = 2
 	Kind_KIND_BACKUP      Kind = 3
+	// A child whose personal data is masked in place with the PostgreSQL
+	// Anonymizer (AnonymizationService.CreateAnonymizedBranch).
+	Kind_KIND_ANONYMIZED Kind = 4
 )
 
 // Enum value maps for Kind.
@@ -42,12 +45,14 @@ var (
 		1: "KIND_STANDARD",
 		2: "KIND_SCHEMA_ONLY",
 		3: "KIND_BACKUP",
+		4: "KIND_ANONYMIZED",
 	}
 	Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED": 0,
 		"KIND_STANDARD":    1,
 		"KIND_SCHEMA_ONLY": 2,
 		"KIND_BACKUP":      3,
+		"KIND_ANONYMIZED":  4,
 	}
 )
 
@@ -2560,12 +2565,13 @@ const file_pigeon_branch_v1_branch_proto_rawDesc = "" +
 	"\tendpoints\x18\x02 \x03(\v2\x1c.pigeon.endpoint.v1.EndpointR\tendpoints\x12>\n" +
 	"\n" +
 	"operations\x18\x03 \x03(\v2\x1e.pigeon.operation.v1.OperationR\n" +
-	"operations*V\n" +
+	"operations*k\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rKIND_STANDARD\x10\x01\x12\x14\n" +
 	"\x10KIND_SCHEMA_ONLY\x10\x02\x12\x0f\n" +
-	"\vKIND_BACKUP\x10\x03*c\n" +
+	"\vKIND_BACKUP\x10\x03\x12\x13\n" +
+	"\x0fKIND_ANONYMIZED\x10\x04*c\n" +
 	"\n" +
 	"InitSource\x12\x1b\n" +
 	"\x17INIT_SOURCE_UNSPECIFIED\x10\x00\x12\x1b\n" +

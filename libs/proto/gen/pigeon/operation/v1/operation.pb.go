@@ -90,24 +90,26 @@ func (x Status) Number() protoreflect.EnumNumber {
 type Action int32
 
 const (
-	Action_ACTION_UNSPECIFIED               Action = 0
-	Action_ACTION_CREATE_TIMELINE           Action = 1
-	Action_ACTION_DELETE_TIMELINE           Action = 2
-	Action_ACTION_START_COMPUTE             Action = 3
-	Action_ACTION_SUSPEND_COMPUTE           Action = 4
-	Action_ACTION_RESTART_COMPUTE           Action = 5
-	Action_ACTION_APPLY_CONFIG              Action = 6
-	Action_ACTION_RESTORE_BRANCH            Action = 7
-	Action_ACTION_DETACH_ANCESTOR           Action = 8
-	Action_ACTION_ARCHIVE_TIMELINE          Action = 9
-	Action_ACTION_UNARCHIVE_TIMELINE        Action = 10
-	Action_ACTION_TENANT_CONFIG             Action = 11
-	Action_ACTION_DELETE_TENANT             Action = 12
-	Action_ACTION_SUSPEND_PROJECT           Action = 13
-	Action_ACTION_IMPORT_PGDATA             Action = 14
-	Action_ACTION_CREATE_SCHEMA_ONLY_BRANCH Action = 15
-	Action_ACTION_CREATE_SNAPSHOT           Action = 16
-	Action_ACTION_DELETE_SNAPSHOT           Action = 17
+	Action_ACTION_UNSPECIFIED                  Action = 0
+	Action_ACTION_CREATE_TIMELINE              Action = 1
+	Action_ACTION_DELETE_TIMELINE              Action = 2
+	Action_ACTION_START_COMPUTE                Action = 3
+	Action_ACTION_SUSPEND_COMPUTE              Action = 4
+	Action_ACTION_RESTART_COMPUTE              Action = 5
+	Action_ACTION_APPLY_CONFIG                 Action = 6
+	Action_ACTION_RESTORE_BRANCH               Action = 7
+	Action_ACTION_DETACH_ANCESTOR              Action = 8
+	Action_ACTION_ARCHIVE_TIMELINE             Action = 9
+	Action_ACTION_UNARCHIVE_TIMELINE           Action = 10
+	Action_ACTION_TENANT_CONFIG                Action = 11
+	Action_ACTION_DELETE_TENANT                Action = 12
+	Action_ACTION_SUSPEND_PROJECT              Action = 13
+	Action_ACTION_IMPORT_PGDATA                Action = 14
+	Action_ACTION_CREATE_SCHEMA_ONLY_BRANCH    Action = 15
+	Action_ACTION_CREATE_SNAPSHOT              Action = 16
+	Action_ACTION_DELETE_SNAPSHOT              Action = 17
+	Action_ACTION_INITIALIZE_ANONYMIZED_BRANCH Action = 18
+	Action_ACTION_ANONYMIZE_BRANCH             Action = 19
 )
 
 // Enum value maps for Action.
@@ -131,26 +133,30 @@ var (
 		15: "ACTION_CREATE_SCHEMA_ONLY_BRANCH",
 		16: "ACTION_CREATE_SNAPSHOT",
 		17: "ACTION_DELETE_SNAPSHOT",
+		18: "ACTION_INITIALIZE_ANONYMIZED_BRANCH",
+		19: "ACTION_ANONYMIZE_BRANCH",
 	}
 	Action_value = map[string]int32{
-		"ACTION_UNSPECIFIED":               0,
-		"ACTION_CREATE_TIMELINE":           1,
-		"ACTION_DELETE_TIMELINE":           2,
-		"ACTION_START_COMPUTE":             3,
-		"ACTION_SUSPEND_COMPUTE":           4,
-		"ACTION_RESTART_COMPUTE":           5,
-		"ACTION_APPLY_CONFIG":              6,
-		"ACTION_RESTORE_BRANCH":            7,
-		"ACTION_DETACH_ANCESTOR":           8,
-		"ACTION_ARCHIVE_TIMELINE":          9,
-		"ACTION_UNARCHIVE_TIMELINE":        10,
-		"ACTION_TENANT_CONFIG":             11,
-		"ACTION_DELETE_TENANT":             12,
-		"ACTION_SUSPEND_PROJECT":           13,
-		"ACTION_IMPORT_PGDATA":             14,
-		"ACTION_CREATE_SCHEMA_ONLY_BRANCH": 15,
-		"ACTION_CREATE_SNAPSHOT":           16,
-		"ACTION_DELETE_SNAPSHOT":           17,
+		"ACTION_UNSPECIFIED":                  0,
+		"ACTION_CREATE_TIMELINE":              1,
+		"ACTION_DELETE_TIMELINE":              2,
+		"ACTION_START_COMPUTE":                3,
+		"ACTION_SUSPEND_COMPUTE":              4,
+		"ACTION_RESTART_COMPUTE":              5,
+		"ACTION_APPLY_CONFIG":                 6,
+		"ACTION_RESTORE_BRANCH":               7,
+		"ACTION_DETACH_ANCESTOR":              8,
+		"ACTION_ARCHIVE_TIMELINE":             9,
+		"ACTION_UNARCHIVE_TIMELINE":           10,
+		"ACTION_TENANT_CONFIG":                11,
+		"ACTION_DELETE_TENANT":                12,
+		"ACTION_SUSPEND_PROJECT":              13,
+		"ACTION_IMPORT_PGDATA":                14,
+		"ACTION_CREATE_SCHEMA_ONLY_BRANCH":    15,
+		"ACTION_CREATE_SNAPSHOT":              16,
+		"ACTION_DELETE_SNAPSHOT":              17,
+		"ACTION_INITIALIZE_ANONYMIZED_BRANCH": 18,
+		"ACTION_ANONYMIZE_BRANCH":             19,
 	}
 )
 
@@ -1008,7 +1014,7 @@ const file_pigeon_operation_v1_operation_proto_rawDesc = "" +
 	"\rSTATUS_FAILED\x10\x05\x12\x10\n" +
 	"\fSTATUS_ERROR\x10\x06\x12\x15\n" +
 	"\x11STATUS_CANCELLING\x10\a\x12\x14\n" +
-	"\x10STATUS_CANCELLED\x10\b*\xfe\x03\n" +
+	"\x10STATUS_CANCELLED\x10\b*\xc4\x04\n" +
 	"\x06Action\x12\x16\n" +
 	"\x12ACTION_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16ACTION_CREATE_TIMELINE\x10\x01\x12\x1a\n" +
@@ -1028,7 +1034,9 @@ const file_pigeon_operation_v1_operation_proto_rawDesc = "" +
 	"\x14ACTION_IMPORT_PGDATA\x10\x0e\x12$\n" +
 	" ACTION_CREATE_SCHEMA_ONLY_BRANCH\x10\x0f\x12\x1a\n" +
 	"\x16ACTION_CREATE_SNAPSHOT\x10\x10\x12\x1a\n" +
-	"\x16ACTION_DELETE_SNAPSHOT\x10\x112\xd5\x02\n" +
+	"\x16ACTION_DELETE_SNAPSHOT\x10\x11\x12'\n" +
+	"#ACTION_INITIALIZE_ANONYMIZED_BRANCH\x10\x12\x12\x1b\n" +
+	"\x17ACTION_ANONYMIZE_BRANCH\x10\x132\xd5\x02\n" +
 	"\x10OperationService\x12\xa3\x01\n" +
 	"\fGetOperation\x12(.pigeon.operation.v1.GetOperationRequest\x1a).pigeon.operation.v1.GetOperationResponse\">\x82\xd3\xe4\x93\x025\x123/v1/projects/{project_id}/operations/{operation_id}\x90\x02\x01\x12\x9a\x01\n" +
 	"\x0eListOperations\x12*.pigeon.operation.v1.ListOperationsRequest\x1a+.pigeon.operation.v1.ListOperationsResponse\"/\x82\xd3\xe4\x93\x02&\x12$/v1/projects/{project_id}/operations\x90\x02\x01B\xe1\x01\n" +

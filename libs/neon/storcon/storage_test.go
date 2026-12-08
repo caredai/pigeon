@@ -525,3 +525,37 @@ func TestStorageDetachAncestor(t *testing.T) {
 		})
 	}
 }
+
+func TestStorageSetTimelineArchived(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status  int
+		wantErr error
+		retry   bool
+	}{
+		"ok":                  {200, nil, false},
+		"unarchived children": {412, core.ErrStorageRejected, false},
+		"not found":           {404, core.ErrNotFound, false},
+		"500":                 {500, nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, rec := server(t, tc.status, `{}`)
+			err := NewStorage(c).SetTimelineArchived(context.Background(), tenant, timeline, true)
+			switch {
+			case tc.retry:
+				if err == nil || errors.Is(err, core.ErrStorageRejected) || errors.Is(err, core.ErrNotFound) {
+					t.Fatalf("want retryable, got %v", err)
+				}
+			case tc.wantErr != nil:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err %v, want %v", err, tc.wantErr)
+				}
+			case err != nil:
+				t.Fatal(err)
+			}
+			if rec.method != "PUT" || rec.path != timelinePath(tenant, timeline)+"/archival_config" ||
+				rec.body["state"] != "Archived" {
+				t.Fatalf("%+v", rec)
+			}
+		})
+	}
+}

@@ -60,6 +60,8 @@ type Querier interface {
 	InsertTenantShard(ctx context.Context, arg InsertTenantShardParams) error
 	InsertTimelineSafekeeper(ctx context.Context, arg InsertTimelineSafekeeperParams) error
 	IsRestoredTimeline(ctx context.Context, timelineID string) (bool, error)
+	// Branches the archiver may archive (core.Tx.ListArchivableBranches).
+	ListArchivableBranches(ctx context.Context, arg ListArchivableBranchesParams) ([]Branch, error)
 	// Orphaned timelines (architecture §4.1, "Orphaned timelines"): not
 	// deleted, of a live project, with no live branch on them and no live
 	// child timeline, and not the timeline an unfinished restore creates. Each
@@ -111,6 +113,8 @@ type Querier interface {
 	// Returns 0 rows if a live record holds the key.
 	PutIdempotencyKey(ctx context.Context, arg PutIdempotencyKeyParams) (int64, error)
 	RecoverProject(ctx context.Context, arg RecoverProjectParams) (int64, error)
+	SetCurrentBranchArchived(ctx context.Context, arg SetCurrentBranchArchivedParams) error
+	SetTimelineArchived(ctx context.Context, arg SetTimelineArchivedParams) (int64, error)
 	SoftDeleteBranch(ctx context.Context, arg SoftDeleteBranchParams) (int64, error)
 	SoftDeleteDatabase(ctx context.Context, arg SoftDeleteDatabaseParams) (int64, error)
 	SoftDeleteEndpoint(ctx context.Context, arg SoftDeleteEndpointParams) (int64, error)

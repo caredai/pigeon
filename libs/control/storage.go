@@ -40,11 +40,12 @@ func NewStorageOps(store core.Store, storage core.Storage, cfg StorageOpsConfig)
 // suspend_project is not among them: it belongs to the compute side.
 func (s *StorageOps) OperationHandlers() map[core.OperationAction]core.OperationHandler {
 	return map[core.OperationAction]core.OperationHandler{
-		core.ActionCreateTimeline: core.OperationHandlerFunc(s.handleCreateTimeline),
-		core.ActionDeleteTimeline: core.OperationHandlerFunc(s.handleDeleteTimeline),
-		core.ActionRestoreBranch:  core.OperationHandlerFunc(s.handleRestoreBranch),
-		core.ActionTenantConfig:   core.OperationHandlerFunc(s.handleTenantConfig),
-		core.ActionDeleteTenant:   core.OperationHandlerFunc(s.handleDeleteTenant),
+		core.ActionCreateTimeline:  core.OperationHandlerFunc(s.handleCreateTimeline),
+		core.ActionDeleteTimeline:  core.OperationHandlerFunc(s.handleDeleteTimeline),
+		core.ActionRestoreBranch:   core.OperationHandlerFunc(s.handleRestoreBranch),
+		core.ActionTenantConfig:    core.OperationHandlerFunc(s.handleTenantConfig),
+		core.ActionDeleteTenant:    core.OperationHandlerFunc(s.handleDeleteTenant),
+		core.ActionArchiveTimeline: core.OperationHandlerFunc(s.handleArchiveTimeline),
 	}
 }
 
@@ -105,6 +106,9 @@ func (s *StorageOps) handleCreateTimeline(ctx context.Context, op core.Operation
 		if err := s.storage.CreateTenant(ctx, p.TenantID, core.TenantConfig{HistoryRetention: p.HistoryRetention}); err != nil {
 			return permanent(fmt.Errorf("control: create tenant %s: %w", p.TenantID, err))
 		}
+	}
+	if err := s.unarchiveAncestors(ctx, p.TenantID, tl); err != nil {
+		return err
 	}
 	if err := s.leaseBranchPoint(ctx, p.TenantID, tl); err != nil {
 		return err

@@ -69,6 +69,13 @@ type Config struct {
 	// BranchExpiryInterval is how often the worker deletes branches whose
 	// expiry has passed (control.Sweeper.ExpireBranches); 0 disables it.
 	BranchExpiryInterval time.Duration
+	// BranchArchiveInterval is how often the worker archives unused
+	// branches (control.Sweeper.ArchiveBranches); 0 disables it.
+	BranchArchiveInterval time.Duration
+	// BranchArchiveAge and BranchArchiveIdle are how old a branch must be
+	// and how long it must have gone unused before that sweep archives it.
+	BranchArchiveAge  time.Duration
+	BranchArchiveIdle time.Duration
 	// TimelineReapInterval is how often the worker deletes orphaned
 	// timelines from storage (control.Sweeper.ReapTimelines); 0 disables
 	// it.
@@ -288,7 +295,7 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))
 	}
 	if c.Role.runsWorkers() {
-		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.BranchExpiryInterval, c.TimelineReapInterval, c.TimeTravelReapInterval, c.StuckOperationInterval} {
+		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.BranchExpiryInterval, c.BranchArchiveInterval, c.TimelineReapInterval, c.TimeTravelReapInterval, c.StuckOperationInterval} {
 			if d != 0 && d < jobs.MinPeriodicInterval {
 				errs = append(errs, fmt.Errorf("sweep interval %s must be 0 (off) or at least %s", d, jobs.MinPeriodicInterval))
 			}

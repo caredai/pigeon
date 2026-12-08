@@ -37,6 +37,12 @@ type SweeperConfig struct {
 	// before ReapTimeTravel stops it; default 30 s. Without Activity it
 	// is stopped StaleAfter after it was created.
 	TimeTravelIdle time.Duration
+	// ArchiveAge is how old a branch must be before ArchiveBranches
+	// archives it; default 14 days.
+	ArchiveAge time.Duration
+	// ArchiveIdle is how long neither a branch nor its endpoints may have
+	// changed before ArchiveBranches archives it; default 24 hours.
+	ArchiveIdle time.Duration
 	// Log defaults to slog.Default().
 	Log *slog.Logger
 	// Now defaults to the wall clock; tests override it.
@@ -45,8 +51,8 @@ type SweeperConfig struct {
 
 // Sweeper runs the lifecycle sweeps the worker schedules periodically:
 // scale-to-zero (SuspendIdle), the reaper (Reap), the project purge
-// (Purge), the branch expiry (ExpireBranches) and the orphan sweep
-// (ReapTimelines). They change state only through Operations scheduled
+// (Purge), the branch expiry (ExpireBranches), the orphan sweep
+// (ReapTimelines) and the archiver (ArchiveBranches). They change state only through Operations scheduled
 // with the conflict check, so they never race an Operation on the same
 // resource.
 type Sweeper struct {
@@ -69,6 +75,12 @@ func NewSweeper(svc *Service, runtime core.ComputeRuntime, cfg SweeperConfig) *S
 	}
 	if cfg.TimeTravelIdle <= 0 {
 		cfg.TimeTravelIdle = 30 * time.Second
+	}
+	if cfg.ArchiveAge <= 0 {
+		cfg.ArchiveAge = 14 * 24 * time.Hour
+	}
+	if cfg.ArchiveIdle <= 0 {
+		cfg.ArchiveIdle = 24 * time.Hour
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()

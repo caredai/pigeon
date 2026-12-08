@@ -445,6 +445,7 @@ func toTimeline(r db.Timeline) (core.Timeline, error) {
 		ID:        id,
 		ProjectID: r.ProjectID.String(),
 		State:     core.TimelineState(r.State),
+		Archived:  r.Archived,
 		CreatedAt: utc(r.CreatedAt),
 		DeletedAt: utcPtr(r.DeletedAt),
 	}
@@ -472,6 +473,16 @@ func (t *Tx) MarkTimelineReady(ctx context.Context, id pgident.TimelineID, ances
 func (t *Tx) MarkTimelineDeleted(ctx context.Context, id pgident.TimelineID, at time.Time) error {
 	_, err := t.q.MarkTimelineDeleted(ctx, db.MarkTimelineDeletedParams{TimelineID: id.String(), DeletedAt: &at})
 	return mapErr(err, "delete timeline %s", id)
+}
+
+// SetTimelineArchived implements core.Tx.
+func (t *Tx) SetTimelineArchived(ctx context.Context, id pgident.TimelineID, archived bool) error {
+	n, err := t.q.SetTimelineArchived(ctx, db.SetTimelineArchivedParams{Archived: archived, TimelineID: id.String()})
+	if err := affected(n, err, "timeline %s", id); err != nil {
+		return err
+	}
+	return mapErr(t.q.SetCurrentBranchArchived(ctx, db.SetCurrentBranchArchivedParams{Archived: archived, TimelineID: id.String()}),
+		"archive branch on timeline %s", id)
 }
 
 // IsRestoredTimeline implements core.Tx.
@@ -616,6 +627,31 @@ func (t *Tx) ListExpiredBranches(ctx context.Context, now time.Time, limit int) 
 	rows, err := t.q.ListExpiredBranches(ctx, db.ListExpiredBranchesParams{Now: &now, Batch: int32(min(limit, 1<<20))})
 	if err != nil {
 		return nil, mapErr(err, "list expired branches")
+	}
+	out := make([]core.Branch, 0, len(rows))
+	for _, r := range rows {
+		b, err := toBranch(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// ListArchivableBranches implements core.Tx.
+func (t *Tx) ListArchivableBranches(ctx context.Context, f core.ArchivableFilter) ([]core.Branch, error) {
+	arg := db.ListArchivableBranchesParams{CreatedBefore: f.CreatedBefore, IdleSince: f.IdleSince, Batch: int32(min(f.Limit, 1<<20))}
+	if f.BranchID != "" {
+		id, err := parseID("branch", f.BranchID)
+		if err != nil {
+			return nil, err
+		}
+		arg.BranchID = &id
+	}
+	rows, err := t.q.ListArchivableBranches(ctx, arg)
+	if err != nil {
+		return nil, mapErr(err, "list archivable branches")
 	}
 	out := make([]core.Branch, 0, len(rows))
 	for _, r := range rows {

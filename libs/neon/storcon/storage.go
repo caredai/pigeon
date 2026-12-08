@@ -268,6 +268,18 @@ func (s *Storage) DetachAncestor(ctx context.Context, tenant pgident.TenantID, t
 	return mapErr(err)
 }
 
+// SetTimelineArchived implements core.TimelineArchiver with PUT
+// .../archival_config. The pageserver answers 412 when a timeline to
+// archive has an unarchived child or one to unarchive an archived ancestor
+// (TimelineArchivalError, pageserver/src/http/routes.rs).
+func (s *Storage) SetTimelineArchived(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID, archived bool) error {
+	err := s.Client.SetArchived(ctx, tenant, timeline, archived)
+	if statusIs(err, http.StatusPreconditionFailed) {
+		return fmt.Errorf("%w: archival_config of timeline %s: %w", core.ErrStorageRejected, timeline, err)
+	}
+	return mapErr(err)
+}
+
 var _ core.HistoryReader = (*Storage)(nil)
 
 // ReadableLsns implements core.HistoryReader with the pageserver's

@@ -509,6 +509,82 @@ func (tx *Tx) MarkTimelineDeleted(_ context.Context, id pgident.TimelineID, at t
 	return nil
 }
 
+// SetTimelineArchived implements core.Tx.
+func (tx *Tx) SetTimelineArchived(_ context.Context, id pgident.TimelineID, archived bool) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	t, ok := tx.st.timelines[id.String()]
+	if !ok {
+		return notFound("timeline", id.String())
+	}
+	t.Archived = archived
+	tx.st.timelines[id.String()] = t
+	for bid, b := range tx.st.branches {
+		if b.CurrentTimelineID == id && !tx.st.branchDel[bid] {
+			b.Archived = archived
+			tx.st.branches[bid] = b
+		}
+	}
+	return nil
+}
+
+// ListArchivableBranches implements core.Tx.
+func (tx *Tx) ListArchivableBranches(_ context.Context, f core.ArchivableFilter) ([]core.Branch, error) {
+	var out []core.Branch
+	for id, b := range tx.st.branches {
+		p, ok := tx.st.projects[b.ProjectID]
+		tl := tx.st.timelines[b.CurrentTimelineID.String()]
+		if tx.st.branchDel[id] || !ok || p.DeletedAt != nil || b.Archived || b.Protected ||
+			tl.State != core.TimelineReady || tl.Archived ||
+			!b.CreatedAt.Before(f.CreatedBefore) || !b.UpdatedAt.Before(f.IdleSince) ||
+			(f.BranchID != "" && id != f.BranchID) || !tx.archivable(b, f.IdleSince) {
+			continue
+		}
+		out = append(out, b)
+	}
+	slices.SortFunc(out, func(a, b core.Branch) int {
+		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	if len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
+	return out, nil
+}
+
+// archivable checks what ListArchivableBranches needs beyond the branch
+// row: no unarchived live child timeline, idle endpoints, no Time Travel
+// compute.
+func (tx *Tx) archivable(b core.Branch, idleSince time.Time) bool {
+	for _, t := range tx.st.timelines {
+		if t.AncestorTimelineID == b.CurrentTimelineID && t.DeletedAt == nil && !t.Archived {
+			return false
+		}
+	}
+	for id, e := range tx.st.endpoints {
+		if e.BranchID != b.ID || tx.st.endpDel[id] {
+			continue
+		}
+		switch e.State {
+		case core.ComputeInit, core.ComputeIdle, core.ComputeFailed:
+		default:
+			return false
+		}
+		if !e.UpdatedAt.Before(idleSince) {
+			return false
+		}
+	}
+	for _, c := range tx.st.ttComputes {
+		if c.BranchID == b.ID {
+			return false
+		}
+	}
+	return true
+}
+
 // CreateTimeTravelCompute implements core.Tx.
 func (tx *Tx) CreateTimeTravelCompute(_ context.Context, c *core.TimeTravelCompute) error {
 	if err := tx.write(); err != nil {
@@ -783,6 +859,7 @@ func (tx *Tx) SwapBranchTimeline(_ context.Context, b *core.Branch, oldTimeline 
 		return notFound("timeline", b.CurrentTimelineID.String())
 	}
 	cur.CurrentTimelineID, cur.ParentID, cur.ExpiresAt, cur.UpdatedAt = b.CurrentTimelineID, b.ParentID, b.ExpiresAt, b.UpdatedAt
+	cur.Archived = tx.st.timelines[b.CurrentTimelineID.String()].Archived
 	tx.st.branches[b.ID] = cur
 	return nil
 }

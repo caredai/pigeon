@@ -20,6 +20,7 @@ type Storage struct {
 	timelines map[pgident.TenantID]map[pgident.TimelineID]core.TimelineSpec
 	branchLsn map[pgident.TimelineID]pgident.Lsn
 	leases    map[pgident.TimelineID]pgident.Lsn
+	archived  map[pgident.TimelineID]bool
 	// Head is the LSN a branch from the head starts at.
 	Head pgident.Lsn
 	// Err, if set, is called before each call with the method name; a
@@ -181,6 +182,9 @@ func (s *Storage) CreateTimeline(_ context.Context, tenant pgident.TenantID, t c
 		if _, ok := tls[t.AncestorTimelineID]; !ok {
 			return core.StorageTimeline{}, notFound("timeline", t.AncestorTimelineID.String())
 		}
+		if s.archived[t.AncestorTimelineID] {
+			return core.StorageTimeline{}, fmt.Errorf("%w: ancestor %s is archived", core.ErrStorageRejected, t.AncestorTimelineID)
+		}
 		lsn = t.AncestorLsn
 		if !lsn.IsValid() {
 			lsn = s.Head
@@ -245,6 +249,42 @@ func (s *Storage) DetachAncestor(_ context.Context, tenant pgident.TenantID, tim
 	t.AncestorTimelineID, t.AncestorLsn = pgident.TimelineID{}, 0
 	s.timelines[tenant][timeline] = t
 	return nil
+}
+
+// SetTimelineArchived implements core.TimelineArchiver with the
+// pageserver's rules: a timeline with an unarchived child cannot be
+// archived, nor one with an archived ancestor unarchived.
+func (s *Storage) SetTimelineArchived(_ context.Context, tenant pgident.TenantID, timeline pgident.TimelineID, archived bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.begin("SetTimelineArchived"); err != nil {
+		return err
+	}
+	t, ok := s.timelines[tenant][timeline]
+	if !ok {
+		return notFound("timeline", timeline.String())
+	}
+	if archived {
+		for id, c := range s.timelines[tenant] {
+			if c.AncestorTimelineID == timeline && !s.archived[id] {
+				return fmt.Errorf("%w: timeline %s has unarchived child %s", core.ErrStorageRejected, timeline, id)
+			}
+		}
+	} else if !t.AncestorTimelineID.IsZero() && s.archived[t.AncestorTimelineID] {
+		return fmt.Errorf("%w: ancestor of %s is archived", core.ErrStorageRejected, timeline)
+	}
+	if s.archived == nil {
+		s.archived = map[pgident.TimelineID]bool{}
+	}
+	s.archived[timeline] = archived
+	return nil
+}
+
+// Archived reports whether a timeline is archived.
+func (s *Storage) Archived(timeline pgident.TimelineID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.archived[timeline]
 }
 
 // Lease returns the LSN last leased on a timeline and whether there is one.

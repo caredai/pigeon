@@ -46,6 +46,16 @@ type Storage interface {
 	// storage cannot detach (for example one whose ancestor has an
 	// ancestor itself) wraps ErrStorageRejected.
 	DetachAncestor(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) error
+	TimelineArchiver
+}
+
+// TimelineArchiver archives and unarchives timelines in storage.
+type TimelineArchiver interface {
+	// SetTimelineArchived archives or unarchives a timeline; repeating
+	// either succeeds. Storage refuses, wrapping ErrStorageRejected, to
+	// archive a timeline with an unarchived child timeline, or to
+	// unarchive one whose ancestor is archived.
+	SetTimelineArchived(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID, archived bool) error
 }
 
 // TenantConfig is the tenant config Pigeon manages.

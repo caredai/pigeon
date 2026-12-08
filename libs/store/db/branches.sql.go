@@ -253,6 +253,73 @@ func (q *Queries) IsRestoredTimeline(ctx context.Context, timelineID string) (bo
 	return exists, err
 }
 
+const listArchivableBranches = `-- name: ListArchivableBranches :many
+SELECT b.id, b.project_id, b.name, b.kind, b.parent_id, b.current_timeline_id, b.is_default, b.protected, b.archived, b.expires_at, b.ttl_seconds, b.created_at, b.updated_at, b.deleted_at FROM branches b
+JOIN projects p ON p.id = b.project_id AND p.deleted_at IS NULL
+JOIN timelines t ON t.timeline_id = b.current_timeline_id AND t.state = 'ready' AND NOT t.archived
+WHERE b.deleted_at IS NULL AND NOT b.archived AND NOT b.protected
+  AND b.created_at < $1 AND b.updated_at < $2
+  AND ($3::uuid IS NULL OR b.id = $3::uuid)
+  AND NOT EXISTS (
+      SELECT 1 FROM timelines c
+      WHERE c.ancestor_timeline_id = b.current_timeline_id AND c.deleted_at IS NULL AND NOT c.archived)
+  AND NOT EXISTS (
+      SELECT 1 FROM endpoints e
+      WHERE e.branch_id = b.id AND e.deleted_at IS NULL
+        AND (e.state NOT IN ('init', 'idle', 'failed') OR e.updated_at >= $2))
+  AND NOT EXISTS (SELECT 1 FROM time_travel_computes tt WHERE tt.branch_id = b.id)
+ORDER BY b.created_at, b.id
+LIMIT $4
+`
+
+type ListArchivableBranchesParams struct {
+	CreatedBefore time.Time
+	IdleSince     time.Time
+	BranchID      *uuid.UUID
+	Batch         int32
+}
+
+// Branches the archiver may archive (core.Tx.ListArchivableBranches).
+func (q *Queries) ListArchivableBranches(ctx context.Context, arg ListArchivableBranchesParams) ([]Branch, error) {
+	rows, err := q.db.Query(ctx, listArchivableBranches,
+		arg.CreatedBefore,
+		arg.IdleSince,
+		arg.BranchID,
+		arg.Batch,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Branch{}
+	for rows.Next() {
+		var i Branch
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Name,
+			&i.Kind,
+			&i.ParentID,
+			&i.CurrentTimelineID,
+			&i.IsDefault,
+			&i.Protected,
+			&i.Archived,
+			&i.ExpiresAt,
+			&i.TtlSeconds,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBranchOrphanedTimelines = `-- name: ListBranchOrphanedTimelines :many
 SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.state, t.created_at, t.deleted_at FROM timelines t
 WHERE t.timeline_id IN (
@@ -539,6 +606,37 @@ func (q *Queries) MoveChildBranches(ctx context.Context, arg MoveChildBranchesPa
 	return result.RowsAffected(), nil
 }
 
+const setCurrentBranchArchived = `-- name: SetCurrentBranchArchived :exec
+UPDATE branches SET archived = $1 WHERE current_timeline_id = $2 AND deleted_at IS NULL
+`
+
+type SetCurrentBranchArchivedParams struct {
+	Archived   bool
+	TimelineID string
+}
+
+func (q *Queries) SetCurrentBranchArchived(ctx context.Context, arg SetCurrentBranchArchivedParams) error {
+	_, err := q.db.Exec(ctx, setCurrentBranchArchived, arg.Archived, arg.TimelineID)
+	return err
+}
+
+const setTimelineArchived = `-- name: SetTimelineArchived :execrows
+UPDATE timelines SET archived = $1 WHERE timeline_id = $2
+`
+
+type SetTimelineArchivedParams struct {
+	Archived   bool
+	TimelineID string
+}
+
+func (q *Queries) SetTimelineArchived(ctx context.Context, arg SetTimelineArchivedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setTimelineArchived, arg.Archived, arg.TimelineID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const softDeleteBranch = `-- name: SoftDeleteBranch :execrows
 UPDATE branches SET deleted_at = $1, updated_at = $1 WHERE id = $2 AND deleted_at IS NULL
 `
@@ -558,7 +656,8 @@ func (q *Queries) SoftDeleteBranch(ctx context.Context, arg SoftDeleteBranchPara
 
 const swapBranchTimeline = `-- name: SwapBranchTimeline :execrows
 UPDATE branches
-SET current_timeline_id = $1, parent_id = $2, expires_at = $3, updated_at = $4
+SET current_timeline_id = $1, parent_id = $2, expires_at = $3, updated_at = $4,
+    archived = (SELECT t.archived FROM timelines t WHERE t.timeline_id = $1)
 WHERE id = $5 AND current_timeline_id = $6 AND deleted_at IS NULL
 `
 

@@ -162,7 +162,10 @@ type Timeline struct {
 	// pageserver chose.
 	AncestorLsn pgident.Lsn
 	State       TimelineState
-	CreatedAt   time.Time
+	// Archived is set while storage holds the timeline archived
+	// (archival_config); the pageserver then offloads it.
+	Archived  bool
+	CreatedAt time.Time
 	// DeletedAt is set once delete_timeline (or delete_tenant) removed
 	// the timeline from storage.
 	DeletedAt *time.Time

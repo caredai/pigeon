@@ -101,6 +101,10 @@ type Tx interface {
 	MarkTimelineReady(ctx context.Context, id pgident.TimelineID, ancestorLsn pgident.Lsn) error
 	// MarkTimelineDeleted sets deleted_at on a timeline not deleted yet.
 	MarkTimelineDeleted(ctx context.Context, id pgident.TimelineID, at time.Time) error
+	// SetTimelineArchived records whether storage holds a timeline
+	// archived, on the timeline and on the live branch whose current
+	// timeline it is.
+	SetTimelineArchived(ctx context.Context, id pgident.TimelineID, archived bool) error
 	// DetachTimeline clears a timeline's ancestor after storage detached
 	// it.
 	DetachTimeline(ctx context.Context, id pgident.TimelineID) error
@@ -125,6 +129,14 @@ type Tx interface {
 	// default nor protected and have no live children, earliest expiry
 	// first.
 	ListExpiredBranches(ctx context.Context, now time.Time, limit int) ([]Branch, error)
+	// ListArchivableBranches returns the branches f selects that may be
+	// archived now, oldest first: live, of a live project, neither
+	// archived nor protected, on a ready timeline without unarchived
+	// live child timelines, with no Time Travel compute and every live
+	// endpoint idle (init, idle or failed), created before
+	// f.CreatedBefore, and neither the branch nor any of its endpoints
+	// updated since f.IdleSince.
+	ListArchivableBranches(ctx context.Context, f ArchivableFilter) ([]Branch, error)
 	// UpdateBranch writes the mutable fields of a live branch: Name,
 	// Protected, ExpiresAt, TTL and UpdatedAt.
 	UpdateBranch(ctx context.Context, b *Branch) error
@@ -292,4 +304,13 @@ type IdempotencyRecord struct {
 	Response    []byte
 	CreatedAt   time.Time
 	ExpiresAt   time.Time
+}
+
+// ArchivableFilter selects branches for ListArchivableBranches.
+type ArchivableFilter struct {
+	CreatedBefore time.Time
+	IdleSince     time.Time
+	// BranchID, if set, selects only that branch.
+	BranchID string
+	Limit    int
 }

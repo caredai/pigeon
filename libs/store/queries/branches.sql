@@ -16,6 +16,12 @@ WHERE timeline_id = @timeline_id;
 -- name: MarkTimelineDeleted :execrows
 UPDATE timelines SET deleted_at = @deleted_at WHERE timeline_id = @timeline_id AND deleted_at IS NULL;
 
+-- name: SetTimelineArchived :execrows
+UPDATE timelines SET archived = @archived WHERE timeline_id = @timeline_id;
+
+-- name: SetCurrentBranchArchived :exec
+UPDATE branches SET archived = @archived WHERE current_timeline_id = @timeline_id AND deleted_at IS NULL;
+
 -- name: DetachTimeline :execrows
 UPDATE timelines SET ancestor_timeline_id = NULL, ancestor_lsn = NULL WHERE timeline_id = @timeline_id;
 
@@ -48,7 +54,8 @@ SELECT EXISTS (SELECT 1 FROM branches WHERE parent_id = @id::uuid AND deleted_at
 -- cannot both win.
 -- name: SwapBranchTimeline :execrows
 UPDATE branches
-SET current_timeline_id = @new_timeline_id, parent_id = @parent_id, expires_at = @expires_at, updated_at = @updated_at
+SET current_timeline_id = @new_timeline_id, parent_id = @parent_id, expires_at = @expires_at, updated_at = @updated_at,
+    archived = (SELECT t.archived FROM timelines t WHERE t.timeline_id = @new_timeline_id)
 WHERE id = @id AND current_timeline_id = @old_timeline_id AND deleted_at IS NULL;
 
 -- name: MoveChildBranches :execrows
@@ -134,3 +141,22 @@ LIMIT @batch;
 UPDATE branches
 SET name = @name, protected = @protected, expires_at = @expires_at, ttl_seconds = @ttl_seconds, updated_at = @updated_at
 WHERE id = @id AND deleted_at IS NULL;
+
+-- Branches the archiver may archive (core.Tx.ListArchivableBranches).
+-- name: ListArchivableBranches :many
+SELECT b.* FROM branches b
+JOIN projects p ON p.id = b.project_id AND p.deleted_at IS NULL
+JOIN timelines t ON t.timeline_id = b.current_timeline_id AND t.state = 'ready' AND NOT t.archived
+WHERE b.deleted_at IS NULL AND NOT b.archived AND NOT b.protected
+  AND b.created_at < @created_before AND b.updated_at < @idle_since
+  AND (sqlc.narg(branch_id)::uuid IS NULL OR b.id = sqlc.narg(branch_id)::uuid)
+  AND NOT EXISTS (
+      SELECT 1 FROM timelines c
+      WHERE c.ancestor_timeline_id = b.current_timeline_id AND c.deleted_at IS NULL AND NOT c.archived)
+  AND NOT EXISTS (
+      SELECT 1 FROM endpoints e
+      WHERE e.branch_id = b.id AND e.deleted_at IS NULL
+        AND (e.state NOT IN ('init', 'idle', 'failed') OR e.updated_at >= @idle_since))
+  AND NOT EXISTS (SELECT 1 FROM time_travel_computes tt WHERE tt.branch_id = b.id)
+ORDER BY b.created_at, b.id
+LIMIT @batch;

@@ -48,6 +48,22 @@ func historyReader(cfg Config, signer *crypto.Signer) core.HistoryReader {
 	if cfg.Storage.ControllerURL == "" {
 		return nil
 	}
+	return requestStorage(cfg, signer)
+}
+
+// timelineArchiver is the storage_controller client a wake-up unarchives
+// an archived branch with, or nil without a controller URL, where waking
+// an archived branch fails.
+func timelineArchiver(cfg Config, signer *crypto.Signer) core.TimelineArchiver {
+	if cfg.Storage.ControllerURL == "" {
+		return nil
+	}
+	return requestStorage(cfg, signer)
+}
+
+// requestStorage is a storage_controller client for calls made while a
+// request waits, bounded by storconHistoryTimeout.
+func requestStorage(cfg Config, signer *crypto.Signer) *storcon.Storage {
 	return storcon.NewStorage(&storcon.Client{
 		BaseURL: cfg.Storage.ControllerURL,
 		HTTP:    &http.Client{Timeout: storconHistoryTimeout},

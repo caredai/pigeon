@@ -81,6 +81,9 @@ type ComputesConfig struct {
 	// History checks and resolves the LSN or timestamp of a Time Travel
 	// connection; nil refuses Time Travel (WakeTimeTravel).
 	History core.HistoryReader
+	// Archiver unarchives an archived branch before a compute starts on
+	// it; nil fails such a start.
+	Archiver core.TimelineArchiver
 }
 
 // Computes serves the synchronous data-plane paths: the proxy's
@@ -396,6 +399,11 @@ func (c *Computes) wake(ctx context.Context, endpointID string) (Wake, error) {
 			// Someone else started it, or a wake-up died between the
 			// state change and the runtime call; StartCompute is
 			// idempotent for the same ComputeID.
+			if b.Archived {
+				if err := c.unarchiveBranch(ctx, &p, &b); err != nil {
+					return Wake{}, err
+				}
+			}
 			return c.startAndWait(ctx, ep, false)
 
 		case core.ComputeRestarting:
@@ -417,6 +425,12 @@ func (c *Computes) wake(ctx context.Context, endpointID string) (Wake, error) {
 				lastErr = fmt.Errorf("%w: endpoint %s changed during wake-up", ErrComputeBusy, ep.ID)
 				continue
 			}
+			if b.Archived {
+				if err := c.unarchiveBranch(ctx, &p, &b); err != nil {
+					_, _ = c.transition(ctx, next, core.ComputeFailed, next.ComputeID)
+					return Wake{}, err
+				}
+			}
 			return c.startAndWait(ctx, next, true)
 
 		case core.ComputeSuspending:
@@ -431,13 +445,20 @@ func (c *Computes) wake(ctx context.Context, endpointID string) (Wake, error) {
 
 // claim moves an idle endpoint to starting with a fresh compute ID, after
 // admission control, in one transaction under the project lock. It
-// reports false if the endpoint changed since ep was read.
+// reports false if the endpoint changed since ep was read. It re-reads b
+// under the lock, so b.Archived is not older than an archive_timeline
+// Operation that held the lock before.
 func (c *Computes) claim(ctx context.Context, ep core.Endpoint, p *core.Project, b *core.Branch) (core.Endpoint, bool, error) {
 	var ok bool
 	err := c.store.InTx(ctx, func(tx core.Tx) error {
 		if _, err := tx.LockProject(ctx, p.ID); err != nil {
 			return err
 		}
+		cur, err := tx.GetBranch(ctx, b.ID)
+		if err != nil {
+			return err
+		}
+		*b = cur
 		if !b.Default && p.Limits.MaxActiveComputes > 0 {
 			n, err := tx.CountActiveComputes(ctx, p.ID)
 			if err != nil {
@@ -451,7 +472,6 @@ func (c *Computes) claim(ctx context.Context, ep core.Endpoint, p *core.Project,
 		if _, err := ep.Transition(core.ComputeStarting, newComputeID(), now()); err != nil {
 			return err
 		}
-		var err error
 		ok, err = tx.TransitionEndpoint(ctx, &ep, from)
 		return err
 	})

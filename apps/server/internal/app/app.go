@@ -227,6 +227,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		Log:         log,
 		WakeTimeout: cfg.WakeTimeout,
 		History:     historyReader(cfg, signer),
+		Archiver:    timelineArchiver(cfg, signer),
 	})
 
 	var (
@@ -270,6 +271,8 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			StaleAfter:     cfg.ComputeStaleAfter,
 			TimelineGrace:  cfg.TimelineGrace,
 			TimeTravelIdle: cfg.TimeTravelIdle,
+			ArchiveAge:     cfg.BranchArchiveAge,
+			ArchiveIdle:    cfg.BranchArchiveIdle,
 			Log:            log,
 		})
 	}
@@ -404,6 +407,7 @@ func periodicTasks(cfg Config, sweeper func() *control.Sweeper, client func() *j
 	add("compute_reaper", cfg.ReaperInterval, func(ctx context.Context) (int, error) { return sweeper().Reap(ctx) })
 	add("project_purge", cfg.PurgeInterval, func(ctx context.Context) (int, error) { return sweeper().Purge(ctx) })
 	add("branch_expiry", cfg.BranchExpiryInterval, func(ctx context.Context) (int, error) { return sweeper().ExpireBranches(ctx) })
+	add("branch_archiver", cfg.BranchArchiveInterval, func(ctx context.Context) (int, error) { return sweeper().ArchiveBranches(ctx) })
 	add("timeline_reaper", cfg.TimelineReapInterval, func(ctx context.Context) (int, error) { return sweeper().ReapTimelines(ctx) })
 	add("time_travel_reaper", cfg.TimeTravelReapInterval, func(ctx context.Context) (int, error) { return sweeper().ReapTimeTravel(ctx) })
 	add("stuck_operations", cfg.StuckOperationInterval, func(ctx context.Context) (int, error) {

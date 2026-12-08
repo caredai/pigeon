@@ -1357,3 +1357,114 @@ func TestCoreStoreTimeTravelComputes(t *testing.T) {
 		t.Errorf("after endpoint delete: %v", err)
 	}
 }
+
+func TestCoreStoreArchivableBranches(t *testing.T) {
+	s := newCoreStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	p := core.Project{
+		ID: uuid.Must(uuid.NewV7()).String(), Name: "arch", RegionID: "local", TenantID: pgident.NewTenantID(),
+		PgVersion: 19, CreatedAt: now, UpdatedAt: now,
+	}
+	root := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, CreatedAt: now}
+	var tls []*core.Timeline
+	branch := func(name string, protected bool) core.Branch {
+		tl := &root
+		if name != "main" {
+			tl = &core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, AncestorTimelineID: root.ID, AncestorLsn: 0x1000000, CreatedAt: now}
+		}
+		tls = append(tls, tl)
+		return core.Branch{
+			ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: name, Kind: core.BranchStandard,
+			CurrentTimelineID: tl.ID, Default: name == "main", Protected: protected, CreatedAt: now, UpdatedAt: now,
+		}
+	}
+	main, a, prot, busy := branch("main", false), branch("a", false), branch("prot", true), branch("busy", false)
+	for _, b := range []*core.Branch{&a, &prot, &busy} {
+		b.ParentID = main.ID
+	}
+	ep := core.Endpoint{
+		ID: "ep-busy", ProjectID: p.ID, BranchID: busy.ID, Type: core.EndpointReadWrite,
+		Bounds: computeplan.Bounds{Min: 0.25, Max: 1}, State: core.ComputeInit, CreatedAt: now, UpdatedAt: now,
+	}
+	err := s.InTx(ctx, func(tx core.Tx) error {
+		if err := tx.CreateProject(ctx, &p); err != nil {
+			return err
+		}
+		for i, b := range []*core.Branch{&main, &a, &prot, &busy} {
+			if err := tx.CreateTimeline(ctx, tls[i]); err != nil {
+				return err
+			}
+			if err := tx.MarkTimelineReady(ctx, tls[i].ID, tls[i].AncestorLsn); err != nil {
+				return err
+			}
+			if err := tx.CreateBranch(ctx, b); err != nil {
+				return err
+			}
+		}
+		if err := tx.CreateEndpoint(ctx, &ep); err != nil {
+			return err
+		}
+		from := ep.Generation
+		if _, err := ep.Transition(core.ComputeStarting, "compute-busy", now); err != nil {
+			return err
+		}
+		_, err := tx.TransitionEndpoint(ctx, &ep, from)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := core.ArchivableFilter{CreatedBefore: now.Add(time.Hour), IdleSince: now.Add(time.Hour), Limit: 10}
+	list := func(f core.ArchivableFilter) []string {
+		t.Helper()
+		var ids []string
+		err := s.ReadTx(ctx, func(tx core.Tx) error {
+			bs, err := tx.ListArchivableBranches(ctx, f)
+			for _, b := range bs {
+				ids = append(ids, b.Name)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	// main has unarchived children, prot is protected, busy runs a compute.
+	if got := list(f); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("archivable %v", got)
+	}
+	if got := list(core.ArchivableFilter{CreatedBefore: now, IdleSince: now.Add(time.Hour), Limit: 10}); len(got) != 0 {
+		t.Fatalf("too young: %v", got)
+	}
+	if got := list(core.ArchivableFilter{CreatedBefore: now.Add(time.Hour), IdleSince: now.Add(time.Hour), BranchID: busy.ID, Limit: 10}); len(got) != 0 {
+		t.Fatalf("busy: %v", got)
+	}
+
+	err = s.InTx(ctx, func(tx core.Tx) error { return tx.SetTimelineArchived(ctx, a.CurrentTimelineID, true) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.ReadTx(ctx, func(tx core.Tx) error {
+		b, err := tx.GetBranch(ctx, a.ID)
+		if err != nil {
+			return err
+		}
+		tl, err := tx.GetTimeline(ctx, a.CurrentTimelineID)
+		if !b.Archived || !tl.Archived {
+			t.Errorf("archived: branch %v timeline %v", b.Archived, tl.Archived)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := list(f); len(got) != 0 {
+		t.Fatalf("after archiving a: %v", got)
+	}
+	err = s.InTx(ctx, func(tx core.Tx) error { return tx.SetTimelineArchived(ctx, pgident.NewTimelineID(), true) })
+	if !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("unknown timeline: %v", err)
+	}
+}

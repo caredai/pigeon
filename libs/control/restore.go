@@ -337,6 +337,9 @@ func (s *StorageOps) handleRestoreBranch(ctx context.Context, op core.Operation)
 	}
 
 	if tl.State != core.TimelineReady {
+		if err := s.unarchiveAncestors(ctx, p.TenantID, tl); err != nil {
+			return err
+		}
 		if err := s.leaseBranchPoint(ctx, p.TenantID, tl); err != nil {
 			return err
 		}

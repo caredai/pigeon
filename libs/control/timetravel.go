@@ -60,6 +60,13 @@ func (c *Computes) WakeTimeTravel(ctx context.Context, endpointID string, target
 	if err := checkProject(&p); err != nil {
 		return Wake{}, err
 	}
+	if b.Archived {
+		// Storage answers history questions only about unarchived
+		// timelines.
+		if err := c.unarchiveBranch(ctx, &p, &b); err != nil {
+			return Wake{}, err
+		}
+	}
 	timeline := b.CurrentTimelineID
 	lsn, err := c.resolveTarget(ctx, p.TenantID, timeline, target)
 	if err != nil {

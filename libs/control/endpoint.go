@@ -253,7 +253,7 @@ func isReplicaFloor(name string) bool {
 // which the job skips if the compute is not running.
 func (s *Service) DeleteEndpoint(ctx context.Context, idem Idempotency, projectID, endpointID string) (EndpointResult, error) {
 	in := struct{ ProjectID, EndpointID string }{projectID, endpointID}
-	return mutate(s, ctx, idem, "DeleteEndpoint", in, func(tx core.Tx, at time.Time) (EndpointResult, error) {
+	out, err := mutate(s, ctx, idem, "DeleteEndpoint", in, func(tx core.Tx, at time.Time) (EndpointResult, error) {
 		if _, err := lockLiveProject(ctx, tx, projectID); err != nil {
 			return EndpointResult{}, err
 		}
@@ -271,4 +271,8 @@ func (s *Service) DeleteEndpoint(ctx context.Context, idem Idempotency, projectI
 		e.UpdatedAt = at
 		return EndpointResult{Endpoint: e, Operations: created}, nil
 	})
+	if err == nil {
+		s.invalidate(ctx, core.EndpointChanged(endpointID))
+	}
+	return out, err
 }

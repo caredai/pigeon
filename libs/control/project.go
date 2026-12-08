@@ -193,7 +193,7 @@ func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in Update
 			return ProjectResult{}, err
 		}
 	}
-	return mutate(s, ctx, idem, "UpdateProject", in, func(tx core.Tx, at time.Time) (ProjectResult, error) {
+	out, err := mutate(s, ctx, idem, "UpdateProject", in, func(tx core.Tx, at time.Time) (ProjectResult, error) {
 		p, err := lockLiveProject(ctx, tx, in.ProjectID)
 		if err != nil {
 			return ProjectResult{}, err
@@ -234,6 +234,10 @@ func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in Update
 		}
 		return ProjectResult{Project: p, Operations: created}, nil
 	})
+	if err == nil {
+		s.invalidate(ctx, core.ProjectChanged(in.ProjectID))
+	}
+	return out, err
 }
 
 // DeleteProject soft-deletes a project and schedules suspend_project to
@@ -241,7 +245,7 @@ func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in Update
 // a periodic job. It fails with ErrLocked while any Operation of the
 // project is unfinished.
 func (s *Service) DeleteProject(ctx context.Context, idem Idempotency, projectID string) (ProjectResult, error) {
-	return mutate(s, ctx, idem, "DeleteProject", projectID, func(tx core.Tx, at time.Time) (ProjectResult, error) {
+	out, err := mutate(s, ctx, idem, "DeleteProject", projectID, func(tx core.Tx, at time.Time) (ProjectResult, error) {
 		p, err := lockLiveProject(ctx, tx, projectID)
 		if err != nil {
 			return ProjectResult{}, err
@@ -256,6 +260,10 @@ func (s *Service) DeleteProject(ctx context.Context, idem Idempotency, projectID
 		p.DeletedAt, p.UpdatedAt = &at, at
 		return ProjectResult{Project: p, Operations: created}, nil
 	})
+	if err == nil {
+		s.invalidate(ctx, core.ProjectChanged(projectID))
+	}
+	return out, err
 }
 
 // lockLiveProject locks a project for the rest of tx and returns it, or

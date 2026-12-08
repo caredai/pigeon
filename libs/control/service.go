@@ -10,6 +10,7 @@
 package control
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base32"
 	"fmt"
@@ -36,10 +37,22 @@ type Config struct {
 	// IdempotencyTTL is how long a stored response is replayed; default
 	// DefaultIdempotencyTTL.
 	IdempotencyTTL time.Duration
+	// Invalidator, if set, is told after commit which cached
+	// access-control answers a change made stale (architecture §5.1).
+	Invalidator core.CacheInvalidator
 }
 
 // DefaultIdempotencyTTL keeps idempotency records for a day.
 const DefaultIdempotencyTTL = 24 * time.Hour
+
+// invalidate passes invs to the Invalidator. Callers run it after the
+// mutation committed; a replayed idempotent request repeats it, which is
+// harmless.
+func (s *Service) invalidate(ctx context.Context, invs ...core.Invalidation) {
+	if s.cfg.Invalidator != nil {
+		s.cfg.Invalidator.Invalidate(ctx, invs...)
+	}
+}
 
 // Default page sizes for list methods.
 const (

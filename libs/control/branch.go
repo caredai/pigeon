@@ -214,7 +214,7 @@ func (s *Service) UpdateBranch(ctx context.Context, idem Idempotency, in UpdateB
 			return BranchResult{}, err
 		}
 	}
-	return mutate(s, ctx, idem, "UpdateBranch", in, func(tx core.Tx, at time.Time) (BranchResult, error) {
+	out, err := mutate(s, ctx, idem, "UpdateBranch", in, func(tx core.Tx, at time.Time) (BranchResult, error) {
 		if _, err := lockLiveProject(ctx, tx, in.ProjectID); err != nil {
 			return BranchResult{}, err
 		}
@@ -250,6 +250,10 @@ func (s *Service) UpdateBranch(ctx context.Context, idem Idempotency, in UpdateB
 		}
 		return BranchResult{Branch: b, Endpoints: eps}, nil
 	})
+	if err == nil && in.Protected != nil {
+		s.invalidate(ctx, core.ProjectChanged(in.ProjectID))
+	}
+	return out, err
 }
 
 // DeleteBranch soft-deletes a branch and its endpoints. It schedules
@@ -257,7 +261,7 @@ func (s *Service) UpdateBranch(ctx context.Context, idem Idempotency, in UpdateB
 // not running) and then delete_timeline.
 func (s *Service) DeleteBranch(ctx context.Context, idem Idempotency, projectID, branchID string) (BranchResult, error) {
 	in := struct{ ProjectID, BranchID string }{projectID, branchID}
-	return mutate(s, ctx, idem, "DeleteBranch", in, func(tx core.Tx, at time.Time) (BranchResult, error) {
+	out, err := mutate(s, ctx, idem, "DeleteBranch", in, func(tx core.Tx, at time.Time) (BranchResult, error) {
 		if _, err := lockLiveProject(ctx, tx, projectID); err != nil {
 			return BranchResult{}, err
 		}
@@ -296,4 +300,8 @@ func (s *Service) DeleteBranch(ctx context.Context, idem Idempotency, projectID,
 		b.UpdatedAt = at
 		return BranchResult{Branch: b, Endpoints: eps, Operations: created}, nil
 	})
+	if err == nil {
+		s.invalidate(ctx, core.ProjectChanged(projectID))
+	}
+	return out, err
 }

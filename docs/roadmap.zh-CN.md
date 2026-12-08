@@ -60,7 +60,7 @@
   - `storage_controller` 回调（`notify-attach`、`notify-safekeepers`，冲突时返回 `423`）。
     - 2026-12-08 状态：在 `--topology storcon` 下提供 `notify-attach`（架构 §5.1 第 2 项）。放置信息按分片存入 `tenant_shards`，pageserver 地址从 storcon 的节点注册表查得；Compute spec 从中取得 pageserver，发生迁移时在同一事务中为该 Tenant 的每个运行中 Compute（包括只读副本）调度 `apply_config`。重复请求不产生任何操作，回调在提交后返回 `200`，不因冲突返回 `423`。Bearer token 是静态共享密钥（`PIGEON_STORCON_HOOK_TOKEN`）。`--topology static` 仍是单 pageserver compose 环境的默认值，该环境尚未端到端运行由 storcon 驱动的放置。`notify-safekeepers` 与 `import_complete` 仍未实现。
   - Scale-to-Zero 周期任务（轮询 `/status.last_active`、`/terminate?mode=fast`、generation/`compute_id` 防竞态）。
-  - 2026-12-08 状态：项目删除已端到端打通。`DeleteProject` 立即挂起 Compute；7 天窗口过后，周期任务 `project_purge` 依次调度 `suspend_project` 与 `delete_tenant`，后者删除租户（重试时 storcon 返回 `404` 视为完成）并保留墓碑（架构 §4.1）。周期任务 `stuck_operations` 把 30 分钟未变化且 River 任务已消失或已结束的 Operation 置为失败，使其释放锁（架构 §4.3）。`RecoverProject` 在 7 天内且清理之前撤销项目删除，不恢复其 Compute；`RestartEndpoint` 按请求调度 `restart_compute`；`UpdateEndpoint` 在需重启的参数变化时已自动调度它（架构 §4.1、§4.2、§4.4）。
+  - 2026-12-08 状态：项目删除已端到端打通。`DeleteProject` 立即挂起 Compute；7 天窗口过后，周期任务 `project_purge` 依次调度 `suspend_project` 与 `delete_tenant`，后者删除租户（重试时 storcon 返回 `404` 视为完成）并保留墓碑（架构 §4.1）。周期任务 `stuck_operations` 把 30 分钟未变化且 River 任务已消失或已结束的 Operation 置为失败，使其释放锁（架构 §4.3）。`RecoverProject` 在 7 天内且清理之前撤销项目删除，不恢复其 Compute；`RestartEndpoint` 按请求调度 `restart_compute`；`UpdateEndpoint` 在需重启的参数变化时已自动调度它（架构 §4.1、§4.2、§4.4）。周期任务 `branch_expiry` 经 `DeleteBranch` 路径删除过期分支，并跳过已删除的项目（架构 §4.1）。
 - `apps/server`：单二进制（`all`/`api`/`worker`）、Connect-Go + Vanguard REST、API Key 鉴权与 OpenTelemetry 装配。
 
 **退出标准**：compose 环境下端到端测试通过；分支创建 p95 < 1 s（不含 Compute 启动）；唤醒并发压测无重复启动；挂起/唤醒竞态用 `testing/synctest` 覆盖。
@@ -87,7 +87,7 @@
   - **Instant Restore & Reset from Parent**（存储层无 restore API：经 `get_lsn_by_timestamp?with_lease=true` 解析目标 LSN → 新建 Timeline → 切换 `current_timeline_id` → 重启 Compute；需成为独立根时调用 `detach_ancestor`；保持原 Branch ID / Endpoint / 连接串不变；`preserve_under_name` 规则；子分支迁移到备份分支；根分支身份变化；恢复时清理复制槽）。
   - **Time Travel 临时只读端点**：0.5 CU 临时分支与只读 Compute，30 秒无活动自动销毁，不出现在分支列表、不产生租户遥测但计入 CU 用量；作为恢复前确认目标时间点的前置能力（从 Phase 3 提前）。Proxy 已将 `neon_lsn`/`neon_timestamp` 透传为 `wake_compute` 的 `options`，Pigeon 据此启动 `Static(lsn)` 模式 Compute 并返回其地址，`WRONG_LSN_OR_TIMESTAMP` 用于超出历史窗口的请求。
   - **受保护分支**：禁止删除/重置/过期，豁免归档，可选在子分支重新生成密码；IP 白名单可选“仅作用于受保护分支”。
-  - **Branch Expiration（TTL）** 定时清理，最长 30 天，Reset 后按 `ttl_interval_seconds` 重算。
+  - **Branch Expiration（TTL）** 定时清理，最长 30 天，Reset 后按 `ttl_interval_seconds` 重算。2026-12-08 状态：过期扫描已完成（`branch_expiry`，架构 §4.1）；重算等待 Reset 实现。
   - **Branch Archiving** 自动归档（14 天/24 小时与未归档数量上限、受保护分支与有运行 Compute 的分支豁免、首次访问自动触发祖先链 Unarchive）。
   - **Schema-only 分支**（存储层无原生支持：编排 `pg_dump --schema-only` → Bootstrap 模式建独立根 Timeline → 导入 Schema；单分支存储上限）。
 - **只读副本与逻辑复制护栏**：

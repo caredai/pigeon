@@ -49,6 +49,8 @@ CREATE TABLE timelines (
 
 CREATE INDEX timelines_project_idx ON timelines (project_id);
 CREATE INDEX timelines_ancestor_idx ON timelines (ancestor_timeline_id) WHERE ancestor_timeline_id IS NOT NULL;
+-- The orphan sweep scans the timelines not deleted yet by age.
+CREATE INDEX timelines_live_idx ON timelines (created_at) WHERE deleted_at IS NULL;
 
 CREATE TABLE branches (
     id                  uuid        PRIMARY KEY,
@@ -74,6 +76,8 @@ CREATE UNIQUE INDEX branches_name_idx ON branches (project_id, name) WHERE delet
 CREATE UNIQUE INDEX branches_default_idx ON branches (project_id) WHERE is_default AND deleted_at IS NULL;
 CREATE INDEX branches_parent_idx ON branches (parent_id) WHERE parent_id IS NOT NULL;
 CREATE INDEX branches_expiry_idx ON branches (expires_at) WHERE expires_at IS NOT NULL AND deleted_at IS NULL;
+-- Which branches a timeline is current on (the orphan sweep).
+CREATE INDEX branches_timeline_idx ON branches (current_timeline_id);
 
 CREATE TABLE endpoints (
     id                      text             PRIMARY KEY CHECK (id ~ '^ep-[a-z0-9-]+$' AND length(id) <= 56),
@@ -185,7 +189,8 @@ CREATE INDEX operations_stale_idx ON operations (updated_at)
 -- and the one it replaces. The Operation swaps the branch onto
 -- new_timeline_id once storage has created it. With a backup branch, that
 -- branch keeps old_timeline_id; without one, the branch's delete_timeline
--- Operation deletes old_timeline_id after the swap.
+-- Operation deletes old_timeline_id after the swap, and the orphan sweep
+-- finds the timelines of failed restores through this table.
 CREATE TABLE branch_restores (
     operation_id       uuid        PRIMARY KEY REFERENCES operations (id) ON DELETE CASCADE,
     project_id         uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
@@ -200,6 +205,7 @@ CREATE TABLE branch_restores (
 );
 
 CREATE INDEX branch_restores_branch_idx ON branch_restores (branch_id);
+CREATE INDEX branch_restores_old_timeline_idx ON branch_restores (old_timeline_id);
 
 -- Compute start/suspend/CU events, kept so metering can replay history.
 CREATE TABLE compute_events (

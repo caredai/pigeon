@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/caredai/pigeon/libs/computeplan"
@@ -25,9 +26,13 @@ type SweeperConfig struct {
 	// suspending before the reaper looks at it; default 5 min. It must
 	// exceed the wake timeout, so a wake-up in flight is left alone.
 	StaleAfter time.Duration
-	// BatchSize caps the endpoints one sweep reads per state set; default
-	// 10000.
+	// BatchSize caps the endpoints one sweep reads per state set, and the
+	// projects, branches or timelines the other sweeps read; default 10000.
 	BatchSize int
+	// TimelineGrace is how old an orphaned timeline must be before the
+	// orphan sweep deletes it; default 1 hour. It keeps the sweep away
+	// from timelines whose Operations were scheduled moments ago.
+	TimelineGrace time.Duration
 	// Log defaults to slog.Default().
 	Log *slog.Logger
 	// Now defaults to the wall clock; tests override it.
@@ -36,8 +41,10 @@ type SweeperConfig struct {
 
 // Sweeper runs the lifecycle sweeps the worker schedules periodically:
 // scale-to-zero (SuspendIdle), the reaper (Reap), the project purge
-// (Purge) and the branch expiry (ExpireBranches). They change state only through Operations scheduled with the
-// conflict check, so they never race an Operation on the same resource.
+// (Purge), the branch expiry (ExpireBranches) and the orphan sweep
+// (ReapTimelines). They change state only through Operations scheduled
+// with the conflict check, so they never race an Operation on the same
+// resource.
 type Sweeper struct {
 	svc     *Service
 	runtime core.ComputeRuntime
@@ -52,6 +59,9 @@ func NewSweeper(svc *Service, runtime core.ComputeRuntime, cfg SweeperConfig) *S
 	}
 	if cfg.BatchSize <= 0 {
 		cfg.BatchSize = 10000
+	}
+	if cfg.TimelineGrace <= 0 {
+		cfg.TimelineGrace = time.Hour
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
@@ -268,6 +278,93 @@ func (s *Service) expireBranch(ctx context.Context, projectID, branchID string, 
 	}
 	if ok {
 		s.invalidate(ctx, core.ProjectChanged(projectID))
+	}
+	return ok, nil
+}
+
+// ReapTimelines is the orphan sweep: it schedules delete_timeline for the
+// owner branch of every orphaned timeline (core.OrphanedTimeline) older
+// than TimelineGrace, which then deletes every orphan of that branch. It
+// catches what the Operations that should have deleted them left behind: a
+// restore that failed after storage created its timeline, a
+// delete_timeline that ran out of attempts, and a replaced timeline whose
+// child timeline was deleted later. Deleting is idempotent, a timeline
+// storage never created included. A branch with an unfinished Operation
+// that conflicts (on the branch, or a restore reading from it) is left for
+// the next sweep, and so is a project that is deleted: the purge deletes
+// its tenant. It returns how many Operations it scheduled.
+//
+// It reconciles only the timelines the metadata store knows: it does not
+// list storage for timelines without a row (architecture §4.1).
+func (s *Sweeper) ReapTimelines(ctx context.Context) (int, error) {
+	cutoff := s.cfg.Now().Add(-s.cfg.TimelineGrace)
+	var orphans []core.OrphanedTimeline
+	err := s.svc.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		orphans, err = tx.ListOrphanedTimelines(ctx, cutoff, s.cfg.BatchSize)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	seen := map[string]bool{}
+	for _, o := range orphans {
+		if seen[o.BranchID] {
+			continue
+		}
+		seen[o.BranchID] = true
+		ok, err := s.svc.scheduleTimelineDeletion(ctx, o.ProjectID, o.BranchID, cutoff)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if ok {
+			n++
+			s.cfg.Log.Warn("deleting orphaned timelines", "project_id", o.ProjectID, "branch_id", o.BranchID,
+				"timeline_id", o.ID.String(), "state", o.State, "created_at", o.CreatedAt)
+		}
+	}
+	return n, errors.Join(errs...)
+}
+
+// scheduleTimelineDeletion schedules delete_timeline for a branch of a
+// live project, deleted or not, if under the project lock it still owns an
+// orphaned timeline created before cutoff. It reports false, without
+// error, when there is nothing to do: the project is gone or deleted, the
+// branch is gone, or a conflicting Operation is unfinished.
+func (s *Service) scheduleTimelineDeletion(ctx context.Context, projectID, branchID string, cutoff time.Time) (bool, error) {
+	ok := false
+	err := s.store.InTx(ctx, func(tx core.Tx) error {
+		if _, err := lockLiveProject(ctx, tx, projectID); err != nil {
+			return err
+		}
+		b, _, err := tx.GetBranchWithDeleted(ctx, branchID)
+		if err != nil {
+			return err
+		}
+		if b.ProjectID != projectID {
+			return notFoundf("branch %s", branchID)
+		}
+		tls, err := tx.ListBranchOrphanedTimelines(ctx, branchID)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(tls, func(tl core.Timeline) bool { return tl.CreatedAt.Before(cutoff) }) {
+			return nil
+		}
+		if _, err := s.schedule(ctx, tx, projectID, newOp(now(), projectID, branchID, "", core.ActionDeleteTimeline)); err != nil {
+			return err
+		}
+		ok = true
+		return nil
+	})
+	switch {
+	case errors.Is(err, ErrLocked), errors.Is(err, core.ErrNotFound):
+		return false, nil
+	case err != nil:
+		return false, err
 	}
 	return ok, nil
 }

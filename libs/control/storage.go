@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/pgident"
 )
 
 // StorageOpsConfig configures StorageOps.
@@ -105,6 +106,9 @@ func (s *StorageOps) handleCreateTimeline(ctx context.Context, op core.Operation
 			return permanent(fmt.Errorf("control: create tenant %s: %w", p.TenantID, err))
 		}
 	}
+	if err := s.leaseBranchPoint(ctx, p.TenantID, tl); err != nil {
+		return err
+	}
 	got, err := s.storage.CreateTimeline(ctx, p.TenantID, spec)
 	if err != nil {
 		return permanent(fmt.Errorf("control: create timeline %s: %w", tl.ID, err))
@@ -120,16 +124,51 @@ func (s *StorageOps) handleCreateTimeline(ctx context.Context, op core.Operation
 	return nil
 }
 
-// handleDeleteTimeline deletes a deleted branch's timeline from storage.
-// On a live branch it deletes the timelines that restores of the branch
-// replaced without a backup branch (Tx.ListReplacedTimelines); a restore
-// schedules it after its restart_compute Operations, so no compute of the
-// branch still reads them. While the pageserver is still deleting, or a
-// child timeline still exists, storage refuses and the job retries.
+// leaseBranchPoint leases the LSN a timeline branches from on its ancestor,
+// on every shard, right before the timeline is created (Storage.LeaseLsn).
+// The lease a point-in-time lookup takes covers shard zero for a minute
+// only (Storage.LsnByTimestamp), while the Operation may wait in the queue
+// longer: this one is taken when it is needed, extends a lease that still
+// exists, and lasts the ten minutes the create needs. A branch from the
+// ancestor's head needs no lease.
+//
+// A refusal (the LSN is below the GC cutoff, or the ancestor is gone) is
+// left to the create to judge: the timeline may already exist from an
+// earlier attempt that crashed before recording it, which the idempotent
+// create returns, and otherwise storage refuses the branch point itself
+// (tenant.rs branch_timeline_impl, "invalid branch start lsn"). Any other
+// error is retried.
+func (s *StorageOps) leaseBranchPoint(ctx context.Context, tenant pgident.TenantID, tl core.Timeline) error {
+	if tl.AncestorTimelineID.IsZero() || !tl.AncestorLsn.IsValid() {
+		return nil
+	}
+	err := s.storage.LeaseLsn(ctx, tenant, tl.AncestorTimelineID, tl.AncestorLsn)
+	if errors.Is(err, core.ErrStorageRejected) || errors.Is(err, core.ErrNotFound) {
+		s.cfg.Log.Warn("branch point not leased", "timeline_id", tl.ID.String(),
+			"ancestor_timeline_id", tl.AncestorTimelineID.String(), "ancestor_lsn", tl.AncestorLsn.String(), "err", err)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("control: lease %s on timeline %s: %w", tl.AncestorLsn, tl.AncestorTimelineID, err)
+	}
+	return nil
+}
+
+// handleDeleteTimeline deletes the timelines of a branch nothing uses any
+// more. It runs after the branch was deleted, after a restore of the branch
+// (behind its restart_compute Operations, so no compute of the branch still
+// reads the replaced timeline), and from the orphan sweep
+// (Sweeper.ReapTimelines). It deletes, in storage and then in the metadata
+// store, every orphaned timeline the branch owns (core.OrphanedTimeline),
+// children before their ancestors, and then a deleted branch's current
+// timeline. While the pageserver is still deleting, or a child timeline
+// still exists, storage refuses and the job retries. A live branch that
+// owns no orphan skips the Operation, for example after a failed restore
+// whose timeline was never created.
 func (s *StorageOps) handleDeleteTimeline(ctx context.Context, op core.Operation) error {
 	var (
 		p       core.Project
-		tl      core.Timeline
+		b       core.Branch
 		deleted bool
 	)
 	err := s.store.ReadTx(ctx, func(tx core.Tx) error {
@@ -137,11 +176,7 @@ func (s *StorageOps) handleDeleteTimeline(ctx context.Context, op core.Operation
 		if p, err = tx.GetProject(ctx, op.ProjectID); err != nil {
 			return err
 		}
-		var b core.Branch
-		if b, deleted, err = tx.GetBranchWithDeleted(ctx, op.BranchID); err != nil {
-			return err
-		}
-		tl, err = tx.GetTimeline(ctx, b.CurrentTimelineID)
+		b, deleted, err = tx.GetBranchWithDeleted(ctx, op.BranchID)
 		return err
 	})
 	switch {
@@ -149,49 +184,67 @@ func (s *StorageOps) handleDeleteTimeline(ctx context.Context, op core.Operation
 		return core.FailOperation(fmt.Errorf("control: delete_timeline %s: %w", op.ID, err))
 	case err != nil:
 		return err
-	case !deleted:
-		return s.deleteReplacedTimelines(ctx, p, op.BranchID)
-	case tl.DeletedAt != nil:
-		return nil
 	}
-	if err := s.storage.DeleteTimeline(ctx, p.TenantID, tl.ID); err != nil {
-		return fmt.Errorf("control: delete timeline %s: %w", tl.ID, err)
-	}
-	return s.store.InTx(ctx, func(tx core.Tx) error {
-		return tx.MarkTimelineDeleted(ctx, tl.ID, now())
-	})
-}
-
-// deleteReplacedTimelines deletes the timelines restores of a live branch
-// left behind. Nothing to delete, for example after a failed restore that
-// never swapped the branch, skips the Operation.
-func (s *StorageOps) deleteReplacedTimelines(ctx context.Context, p core.Project, branchID string) error {
-	if p.IsDeleted() {
-		return skipped("project %s is deleted", p.ID)
-	}
-	var tls []core.Timeline
-	err := s.store.ReadTx(ctx, func(tx core.Tx) error {
-		var err error
-		tls, err = tx.ListReplacedTimelines(ctx, branchID)
-		return err
-	})
+	n, err := s.deleteOrphans(ctx, p, b.ID)
 	if err != nil {
 		return err
 	}
-	if len(tls) == 0 {
-		return skipped("branch %s is live and has no replaced timeline", branchID)
-	}
-	for _, tl := range tls {
-		if err := s.storage.DeleteTimeline(ctx, p.TenantID, tl.ID); err != nil {
-			return fmt.Errorf("control: delete timeline %s: %w", tl.ID, err)
+	if !deleted {
+		if n == 0 {
+			return skipped("branch %s is live and owns no orphaned timeline", b.ID)
 		}
-		if err := s.store.InTx(ctx, func(tx core.Tx) error {
-			return tx.MarkTimelineDeleted(ctx, tl.ID, now())
-		}); err != nil {
+		return nil
+	}
+	// The current timeline of a deleted branch is among the orphans unless
+	// a child timeline still exists or the project is deleted; delete it
+	// anyway, so storage reports the child.
+	var tl core.Timeline
+	if err := s.store.ReadTx(ctx, func(tx core.Tx) error {
+		tl, err = tx.GetTimeline(ctx, b.CurrentTimelineID)
+		return err
+	}); err != nil {
+		return err
+	}
+	if tl.DeletedAt != nil {
+		return nil
+	}
+	return s.deleteTimeline(ctx, p, b.ID, tl.ID)
+}
+
+// deleteOrphans deletes the orphaned timelines a branch owns, round by
+// round: deleting a timeline can make its ancestor an orphan. It returns
+// how many it deleted.
+func (s *StorageOps) deleteOrphans(ctx context.Context, p core.Project, branchID string) (int, error) {
+	n := 0
+	for {
+		var tls []core.Timeline
+		err := s.store.ReadTx(ctx, func(tx core.Tx) error {
+			var err error
+			tls, err = tx.ListBranchOrphanedTimelines(ctx, branchID)
 			return err
+		})
+		if err != nil || len(tls) == 0 {
+			return n, err
 		}
-		s.cfg.Log.Info("replaced timeline deleted", "project_id", p.ID, "branch_id", branchID, "timeline_id", tl.ID.String())
+		for _, tl := range tls {
+			if err := s.deleteTimeline(ctx, p, branchID, tl.ID); err != nil {
+				return n, err
+			}
+			n++
+		}
 	}
+}
+
+func (s *StorageOps) deleteTimeline(ctx context.Context, p core.Project, branchID string, id pgident.TimelineID) error {
+	if err := s.storage.DeleteTimeline(ctx, p.TenantID, id); err != nil {
+		return fmt.Errorf("control: delete timeline %s: %w", id, err)
+	}
+	if err := s.store.InTx(ctx, func(tx core.Tx) error {
+		return tx.MarkTimelineDeleted(ctx, id, now())
+	}); err != nil {
+		return err
+	}
+	s.cfg.Log.Info("timeline deleted", "project_id", p.ID, "branch_id", branchID, "timeline_id", id.String())
 	return nil
 }
 

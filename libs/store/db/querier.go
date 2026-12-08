@@ -50,6 +50,14 @@ type Querier interface {
 	InsertComputeEvent(ctx context.Context, arg InsertComputeEventParams) error
 	InsertIPAllowRule(ctx context.Context, arg InsertIPAllowRuleParams) error
 	InsertTenantShard(ctx context.Context, arg InsertTenantShardParams) error
+	// Orphaned timelines (architecture §4.1, "Orphaned timelines"): not
+	// deleted, of a live project, with no live branch on them and no live
+	// child timeline, and not the timeline an unfinished restore creates. Each
+	// has an owner branch whose delete_timeline deletes it: a deleted branch
+	// it was current on, or a branch a restore replaced it on or created it
+	// for. The two queries share this predicate; keep them in step. This one
+	// returns the orphans a branch's delete_timeline deletes.
+	ListBranchOrphanedTimelines(ctx context.Context, branchID uuid.UUID) ([]Timeline, error)
 	ListBranches(ctx context.Context, projectID uuid.UUID) ([]Branch, error)
 	ListDatabases(ctx context.Context, branchID uuid.UUID) ([]Database, error)
 	ListDeletedDatabases(ctx context.Context, branchID uuid.UUID) ([]string, error)
@@ -65,14 +73,13 @@ type Querier interface {
 	ListIPAllowRules(ctx context.Context, projectID uuid.UUID) ([]IpAllowRule, error)
 	// Newest first. Pass the last id of the previous page, or the max UUID.
 	ListOperations(ctx context.Context, arg ListOperationsParams) ([]Operation, error)
+	// The orphan sweep: orphans created before @before, oldest first, each
+	// with one owner branch (the smallest ID if it has several).
+	ListOrphanedTimelines(ctx context.Context, arg ListOrphanedTimelinesParams) ([]ListOrphanedTimelinesRow, error)
 	// Keyset pagination: pass the last id of the previous page, or the nil
 	// UUID for the first page.
 	ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error)
 	ListProjectsToPurge(ctx context.Context, arg ListProjectsToPurgeParams) ([]Project, error)
-	// The timelines restores of a branch replaced without a backup branch and
-	// that no branch points at any more (a failed restore never swapped), not
-	// deleted yet: the branch's delete_timeline deletes them.
-	ListReplacedTimelines(ctx context.Context, branchID uuid.UUID) ([]Timeline, error)
 	ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, error)
 	ListStaleOperations(ctx context.Context, arg ListStaleOperationsParams) ([]Operation, error)
 	ListUnfinishedOperations(ctx context.Context, projectID uuid.UUID) ([]Operation, error)

@@ -61,15 +61,52 @@ VALUES (@operation_id, @project_id, @branch_id, @source_branch_id, @old_timeline
 -- name: GetBranchRestore :one
 SELECT * FROM branch_restores WHERE operation_id = @operation_id;
 
--- The timelines restores of a branch replaced without a backup branch and
--- that no branch points at any more (a failed restore never swapped), not
--- deleted yet: the branch's delete_timeline deletes them.
--- name: ListReplacedTimelines :many
+-- Orphaned timelines (architecture §4.1, "Orphaned timelines"): not
+-- deleted, of a live project, with no live branch on them and no live
+-- child timeline, and not the timeline an unfinished restore creates. Each
+-- has an owner branch whose delete_timeline deletes it: a deleted branch
+-- it was current on, or a branch a restore replaced it on or created it
+-- for. The two queries share this predicate; keep them in step. This one
+-- returns the orphans a branch's delete_timeline deletes.
+-- name: ListBranchOrphanedTimelines :many
 SELECT t.* FROM timelines t
-JOIN branch_restores r ON r.old_timeline_id = t.timeline_id
-WHERE r.branch_id = @branch_id AND r.backup_branch_id IS NULL AND t.deleted_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM branches b WHERE b.current_timeline_id = t.timeline_id)
+WHERE t.timeline_id IN (
+        SELECT b.current_timeline_id FROM branches b WHERE b.id = @branch_id AND b.deleted_at IS NOT NULL
+        UNION ALL
+        SELECT r.old_timeline_id FROM branch_restores r WHERE r.branch_id = @branch_id
+        UNION ALL
+        SELECT r.new_timeline_id FROM branch_restores r WHERE r.branch_id = @branch_id)
+  AND t.deleted_at IS NULL
+  AND EXISTS (SELECT 1 FROM projects p WHERE p.id = t.project_id AND p.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM branches b WHERE b.current_timeline_id = t.timeline_id AND b.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM timelines c WHERE c.ancestor_timeline_id = t.timeline_id AND c.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM branch_restores r JOIN operations o ON o.id = r.operation_id
+                  WHERE r.new_timeline_id = t.timeline_id
+                    AND o.status IN ('scheduling', 'running', 'error', 'cancelling'))
 ORDER BY t.created_at, t.timeline_id;
+
+-- The orphan sweep: orphans created before @before, oldest first, each
+-- with one owner branch (the smallest ID if it has several).
+-- name: ListOrphanedTimelines :many
+SELECT sqlc.embed(t), o.branch_id FROM timelines t
+CROSS JOIN LATERAL (
+    SELECT owner.branch_id FROM (
+        SELECT b.id AS branch_id FROM branches b WHERE b.current_timeline_id = t.timeline_id AND b.deleted_at IS NOT NULL
+        UNION ALL
+        SELECT r.branch_id FROM branch_restores r WHERE r.old_timeline_id = t.timeline_id
+        UNION ALL
+        SELECT r.branch_id FROM branch_restores r WHERE r.new_timeline_id = t.timeline_id) owner
+    ORDER BY owner.branch_id
+    LIMIT 1) o
+WHERE t.deleted_at IS NULL AND t.created_at < @before
+  AND EXISTS (SELECT 1 FROM projects p WHERE p.id = t.project_id AND p.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM branches b WHERE b.current_timeline_id = t.timeline_id AND b.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM timelines c WHERE c.ancestor_timeline_id = t.timeline_id AND c.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM branch_restores r JOIN operations op ON op.id = r.operation_id
+                  WHERE r.new_timeline_id = t.timeline_id
+                    AND op.status IN ('scheduling', 'running', 'error', 'cancelling'))
+ORDER BY t.created_at, t.timeline_id
+LIMIT @batch;
 
 -- name: SoftDeleteBranch :execrows
 UPDATE branches SET deleted_at = @deleted_at, updated_at = @deleted_at WHERE id = @id AND deleted_at IS NULL;

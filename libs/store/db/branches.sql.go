@@ -230,6 +230,60 @@ func (q *Queries) HasChildBranches(ctx context.Context, id uuid.UUID) (bool, err
 	return exists, err
 }
 
+const listBranchOrphanedTimelines = `-- name: ListBranchOrphanedTimelines :many
+SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.state, t.created_at, t.deleted_at FROM timelines t
+WHERE t.timeline_id IN (
+        SELECT b.current_timeline_id FROM branches b WHERE b.id = $1 AND b.deleted_at IS NOT NULL
+        UNION ALL
+        SELECT r.old_timeline_id FROM branch_restores r WHERE r.branch_id = $1
+        UNION ALL
+        SELECT r.new_timeline_id FROM branch_restores r WHERE r.branch_id = $1)
+  AND t.deleted_at IS NULL
+  AND EXISTS (SELECT 1 FROM projects p WHERE p.id = t.project_id AND p.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM branches b WHERE b.current_timeline_id = t.timeline_id AND b.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM timelines c WHERE c.ancestor_timeline_id = t.timeline_id AND c.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM branch_restores r JOIN operations o ON o.id = r.operation_id
+                  WHERE r.new_timeline_id = t.timeline_id
+                    AND o.status IN ('scheduling', 'running', 'error', 'cancelling'))
+ORDER BY t.created_at, t.timeline_id
+`
+
+// Orphaned timelines (architecture §4.1, "Orphaned timelines"): not
+// deleted, of a live project, with no live branch on them and no live
+// child timeline, and not the timeline an unfinished restore creates. Each
+// has an owner branch whose delete_timeline deletes it: a deleted branch
+// it was current on, or a branch a restore replaced it on or created it
+// for. The two queries share this predicate; keep them in step. This one
+// returns the orphans a branch's delete_timeline deletes.
+func (q *Queries) ListBranchOrphanedTimelines(ctx context.Context, branchID uuid.UUID) ([]Timeline, error) {
+	rows, err := q.db.Query(ctx, listBranchOrphanedTimelines, branchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Timeline{}
+	for rows.Next() {
+		var i Timeline
+		if err := rows.Scan(
+			&i.TimelineID,
+			&i.ProjectID,
+			&i.AncestorTimelineID,
+			&i.AncestorLsn,
+			&i.Archived,
+			&i.State,
+			&i.CreatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBranches = `-- name: ListBranches :many
 SELECT id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, archived, expires_at, ttl_seconds, created_at, updated_at, deleted_at FROM branches WHERE project_id = $1 AND deleted_at IS NULL ORDER BY id
 `
@@ -323,35 +377,59 @@ func (q *Queries) ListExpiredBranches(ctx context.Context, arg ListExpiredBranch
 	return items, nil
 }
 
-const listReplacedTimelines = `-- name: ListReplacedTimelines :many
-SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.state, t.created_at, t.deleted_at FROM timelines t
-JOIN branch_restores r ON r.old_timeline_id = t.timeline_id
-WHERE r.branch_id = $1 AND r.backup_branch_id IS NULL AND t.deleted_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM branches b WHERE b.current_timeline_id = t.timeline_id)
+const listOrphanedTimelines = `-- name: ListOrphanedTimelines :many
+SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.state, t.created_at, t.deleted_at, o.branch_id FROM timelines t
+CROSS JOIN LATERAL (
+    SELECT owner.branch_id FROM (
+        SELECT b.id AS branch_id FROM branches b WHERE b.current_timeline_id = t.timeline_id AND b.deleted_at IS NOT NULL
+        UNION ALL
+        SELECT r.branch_id FROM branch_restores r WHERE r.old_timeline_id = t.timeline_id
+        UNION ALL
+        SELECT r.branch_id FROM branch_restores r WHERE r.new_timeline_id = t.timeline_id) owner
+    ORDER BY owner.branch_id
+    LIMIT 1) o
+WHERE t.deleted_at IS NULL AND t.created_at < $1
+  AND EXISTS (SELECT 1 FROM projects p WHERE p.id = t.project_id AND p.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM branches b WHERE b.current_timeline_id = t.timeline_id AND b.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM timelines c WHERE c.ancestor_timeline_id = t.timeline_id AND c.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM branch_restores r JOIN operations op ON op.id = r.operation_id
+                  WHERE r.new_timeline_id = t.timeline_id
+                    AND op.status IN ('scheduling', 'running', 'error', 'cancelling'))
 ORDER BY t.created_at, t.timeline_id
+LIMIT $2
 `
 
-// The timelines restores of a branch replaced without a backup branch and
-// that no branch points at any more (a failed restore never swapped), not
-// deleted yet: the branch's delete_timeline deletes them.
-func (q *Queries) ListReplacedTimelines(ctx context.Context, branchID uuid.UUID) ([]Timeline, error) {
-	rows, err := q.db.Query(ctx, listReplacedTimelines, branchID)
+type ListOrphanedTimelinesParams struct {
+	Before time.Time
+	Batch  int32
+}
+
+type ListOrphanedTimelinesRow struct {
+	Timeline Timeline
+	BranchID uuid.UUID
+}
+
+// The orphan sweep: orphans created before @before, oldest first, each
+// with one owner branch (the smallest ID if it has several).
+func (q *Queries) ListOrphanedTimelines(ctx context.Context, arg ListOrphanedTimelinesParams) ([]ListOrphanedTimelinesRow, error) {
+	rows, err := q.db.Query(ctx, listOrphanedTimelines, arg.Before, arg.Batch)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Timeline{}
+	items := []ListOrphanedTimelinesRow{}
 	for rows.Next() {
-		var i Timeline
+		var i ListOrphanedTimelinesRow
 		if err := rows.Scan(
-			&i.TimelineID,
-			&i.ProjectID,
-			&i.AncestorTimelineID,
-			&i.AncestorLsn,
-			&i.Archived,
-			&i.State,
-			&i.CreatedAt,
-			&i.DeletedAt,
+			&i.Timeline.TimelineID,
+			&i.Timeline.ProjectID,
+			&i.Timeline.AncestorTimelineID,
+			&i.Timeline.AncestorLsn,
+			&i.Timeline.Archived,
+			&i.Timeline.State,
+			&i.Timeline.CreatedAt,
+			&i.Timeline.DeletedAt,
+			&i.BranchID,
 		); err != nil {
 			return nil, err
 		}

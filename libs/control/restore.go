@@ -315,6 +315,9 @@ func (s *StorageOps) handleRestoreBranch(ctx context.Context, op core.Operation)
 	}
 
 	if tl.State != core.TimelineReady {
+		if err := s.leaseBranchPoint(ctx, p.TenantID, tl); err != nil {
+			return err
+		}
 		got, err := s.storage.CreateTimeline(ctx, p.TenantID, core.TimelineSpec{
 			ID: tl.ID, AncestorTimelineID: tl.AncestorTimelineID, AncestorLsn: tl.AncestorLsn,
 		})

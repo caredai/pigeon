@@ -3,6 +3,7 @@ package control_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -264,6 +265,65 @@ func TestRestoreBranchOwnHistory(t *testing.T) {
 	if tl.AncestorTimelineID != old || tl.AncestorLsn != 0x800000 || tl.State != core.TimelineReady {
 		t.Fatalf("new timeline %+v", tl)
 	}
+	// The branch point was leased on every shard right before the create.
+	if lsn, ok := e.st.Lease(old); !ok || lsn != 0x800000 {
+		t.Fatalf("lease %s %v", lsn, ok)
+	}
+}
+
+func TestRestoreBranchLease(t *testing.T) {
+	e := newRestoreEnv(t)
+	ctx := context.Background()
+	pid, main := e.res.Project.ID, e.res.Branch
+	dev := e.branch(t, "dev", "", 0)
+	res, err := e.svc.RestoreBranch(ctx, noIdem, control.RestoreBranchInput{
+		ProjectID: pid, BranchID: dev.Branch.ID, SourceBranchID: main.ID, SourceLsn: 0x800000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := res.Operations[0]
+	var r core.BranchRestore
+	if err := e.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		r, err = tx.GetBranchRestore(ctx, op.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A lease storage cannot take now is retried, before anything is created.
+	e.st.Err = func(m string) error {
+		if m == "LeaseLsn" {
+			return errors.New("shard 1 does not answer")
+		}
+		return nil
+	}
+	if err := runStorageOp(t, e.ops, op); err == nil || core.IsOperationFailure(err) {
+		t.Fatalf("lease unavailable: %v", err)
+	}
+	if _, ok := e.st.Timeline(e.res.Project.TenantID, r.NewTimelineID); ok {
+		t.Fatal("timeline created without a lease")
+	}
+	if tl, _ := e.store.Timeline(r.NewTimelineID); tl.DeletedAt != nil {
+		t.Fatal("timeline marked deleted on a retryable error")
+	}
+
+	// A refused lease leaves the decision to the create, which may find
+	// the timeline an earlier attempt created; here storage still has the
+	// history, and the restore goes through.
+	e.st.Err = func(m string) error {
+		if m == "LeaseLsn" {
+			return fmt.Errorf("%w: below the planned gc cutoff", core.ErrStorageRejected)
+		}
+		return nil
+	}
+	if err := runStorageOp(t, e.ops, op); err != nil {
+		t.Fatalf("lease refused: %v", err)
+	}
+	if got := e.get(t, dev.Branch.ID); got.CurrentTimelineID != r.NewTimelineID {
+		t.Fatalf("branch not restored: %+v", got)
+	}
 }
 
 func TestRestoreBranchRejected(t *testing.T) {
@@ -398,4 +458,132 @@ func TestRestoreBranchToTimestamp(t *testing.T) {
 		}
 		e.store.FinishOperations()
 	}
+}
+
+// fail marks an unfinished Operation failed, as the job runner does when
+// its attempts run out.
+func (e *restoreEnv) fail(t *testing.T, op core.Operation) {
+	t.Helper()
+	err := e.store.InTx(context.Background(), func(tx core.Tx) error {
+		cur, err := tx.GetOperation(context.Background(), op.ProjectID, op.ID)
+		if err != nil {
+			return err
+		}
+		next := cur
+		if err := next.Transition(core.OperationFailed, time.Now()); err != nil {
+			return err
+		}
+		_, err = tx.UpdateOperationStatus(context.Background(), &next, cur.Status)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReapTimelines(t *testing.T) {
+	e := newRestoreEnv(t)
+	ctx := context.Background()
+	pid, main, tenant := e.res.Project.ID, e.res.Branch, e.res.Project.TenantID
+	dev := e.branch(t, "dev", "", 0)
+	other := e.branch(t, "other", "", 0)
+	clock := time.Now()
+	sw := control.NewSweeper(e.svc, e.rt, control.SweeperConfig{Now: func() time.Time { return clock }})
+	reap := func(step string, want int) {
+		t.Helper()
+		if n, err := sw.ReapTimelines(ctx); err != nil || n != want {
+			t.Fatalf("%s: scheduled %d %v, want %d", step, n, err, want)
+		}
+	}
+	scheduled := func() core.Operation {
+		t.Helper()
+		ops := e.store.Operations(pid)
+		op := ops[len(ops)-1]
+		if op.Action != core.ActionDeleteTimeline || op.Status.IsTerminal() {
+			t.Fatalf("last operation %+v", op)
+		}
+		return op
+	}
+
+	// A restore whose job created the timeline in storage and then ran out
+	// of attempts before it swapped the branch.
+	res, err := e.svc.RestoreBranch(ctx, noIdem, control.RestoreBranchInput{
+		ProjectID: pid, BranchID: dev.Branch.ID, SourceBranchID: main.ID, SourceLsn: 0x800000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r core.BranchRestore
+	if err := e.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		r, err = tx.GetBranchRestore(ctx, res.Operations[0].ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reap("restore unfinished", 0)
+	if _, err := e.st.CreateTimeline(ctx, tenant, core.TimelineSpec{ID: r.NewTimelineID, AncestorTimelineID: main.CurrentTimelineID, AncestorLsn: 0x800000}); err != nil {
+		t.Fatal(err)
+	}
+	e.fail(t, res.Operations[0])
+	// Its follow-ups were skipped; the restore's delete_timeline would
+	// have found the orphan, but the job runner skips it after a failed
+	// restore.
+	e.store.FinishOperations()
+
+	reap("within the grace period", 0)
+	clock = clock.Add(2 * time.Hour)
+	reap("failed restore", 1)
+	del := scheduled()
+	if del.BranchID != dev.Branch.ID {
+		t.Fatalf("scheduled on %s, want dev", del.BranchID)
+	}
+	reap("while delete_timeline is unfinished", 0)
+	if err := runStorageOp(t, e.ops, del); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.st.Timeline(tenant, r.NewTimelineID); ok {
+		t.Fatal("orphan still in storage")
+	}
+	if tl, _ := e.store.Timeline(r.NewTimelineID); tl.DeletedAt == nil {
+		t.Fatal("orphan not marked deleted")
+	}
+	if got := e.get(t, dev.Branch.ID); got.CurrentTimelineID != dev.Branch.CurrentTimelineID {
+		t.Fatalf("dev moved: %+v", got)
+	}
+	if _, ok := e.st.Timeline(tenant, dev.Branch.CurrentTimelineID); !ok {
+		t.Fatal("dev's timeline deleted")
+	}
+	e.store.FinishOperations()
+	reap("after the deletion", 0)
+
+	// A deleted branch whose delete_timeline ran out of attempts.
+	dr, err := e.svc.DeleteBranch(ctx, noIdem, pid, other.Branch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.st.Err = func(m string) error {
+		if m == "DeleteTimeline" {
+			return errors.New("storage down")
+		}
+		return nil
+	}
+	first := opFor(dr.Operations, core.ActionDeleteTimeline)
+	if err := runStorageOp(t, e.ops, first); err == nil || core.IsOperationFailure(err) {
+		t.Fatalf("delete while storage is down: %v", err)
+	}
+	e.st.Err = nil
+	e.fail(t, first)
+	e.store.FinishOperations()
+	reap("exhausted delete_timeline", 1)
+	if del := scheduled(); del.BranchID != other.Branch.ID {
+		t.Fatalf("scheduled on %s, want other", del.BranchID)
+	} else if err := runStorageOp(t, e.ops, del); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.st.Timeline(tenant, other.Branch.CurrentTimelineID); ok {
+		t.Fatal("deleted branch's timeline still in storage")
+	}
+	e.store.FinishOperations()
+	reap("all clean", 0)
 }

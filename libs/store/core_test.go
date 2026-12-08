@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
@@ -1118,10 +1119,43 @@ func TestCoreStoreBranchRestore(t *testing.T) {
 		if _, err := tx.GetBranchRestore(ctx, uuid.Must(uuid.NewV7()).String()); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("unknown restore: %v", err)
 		}
-		// Before the swap the old timeline is still current.
-		if tls, err := tx.ListReplacedTimelines(ctx, dev.ID); err != nil || len(tls) != 0 {
-			t.Errorf("replaced before the swap: %v %v", tls, err)
+		// orphans checks both orphan queries: the timelines dev owns, and
+		// the sweep's list with its owners.
+		later := now.Add(time.Hour)
+		orphans := func(step string, before time.Time, devOwns []pgident.TimelineID, sweep map[pgident.TimelineID]string) {
+			t.Helper()
+			tls, err := tx.ListBranchOrphanedTimelines(ctx, dev.ID)
+			var ids []pgident.TimelineID
+			for _, tl := range tls {
+				ids = append(ids, tl.ID)
+			}
+			if err != nil || !slices.Equal(ids, devOwns) {
+				t.Errorf("%s: dev owns %v %v, want %v", step, ids, err, devOwns)
+			}
+			all, err := tx.ListOrphanedTimelines(ctx, before, 10)
+			got := map[pgident.TimelineID]string{}
+			for _, o := range all {
+				got[o.ID] = o.BranchID
+			}
+			if err != nil || !maps.Equal(got, sweep) {
+				t.Errorf("%s: sweep %v %v, want %v", step, got, err, sweep)
+			}
 		}
+		// The old timeline is still current; the new one belongs to an
+		// unfinished restore.
+		orphans("unfinished restore", later, nil, map[pgident.TimelineID]string{})
+		// A failed restore leaves its timeline behind, owned by the
+		// branch; the grace period hides it while it is young.
+		failed := op
+		if err := failed.Transition(core.OperationFailed, now); err != nil {
+			return err
+		}
+		if _, err := tx.UpdateOperationStatus(ctx, &failed, core.OperationScheduling); err != nil {
+			return err
+		}
+		orphans("failed restore", later, []pgident.TimelineID{newTL.ID}, map[pgident.TimelineID]string{newTL.ID: dev.ID})
+		orphans("grace period", newTL.CreatedAt, []pgident.TimelineID{newTL.ID}, map[pgident.TimelineID]string{})
+
 		swapped := dev
 		swapped.CurrentTimelineID, swapped.UpdatedAt = newTL.ID, now.Add(time.Minute)
 		if err := tx.SwapBranchTimeline(ctx, &swapped, newTL.ID); !errors.Is(err, core.ErrNotFound) {
@@ -1139,16 +1173,36 @@ func TestCoreStoreBranchRestore(t *testing.T) {
 		if b, err := tx.GetBranch(ctx, child.ID); err != nil || b.ParentID != main.ID {
 			t.Errorf("moved child: %+v %v", b, err)
 		}
-		tls, err := tx.ListReplacedTimelines(ctx, dev.ID)
-		if err != nil || len(tls) != 1 || tls[0].ID != oldTL.ID || tls[0].AncestorLsn != 0x100 || tls[0].AncestorTimelineID != root.ID {
-			t.Errorf("replaced: %+v %v", tls, err)
+		// The replaced timeline still has a child timeline.
+		orphans("swapped", later, nil, map[pgident.TimelineID]string{})
+		// Deleting the child branch orphans its timeline, owned by it;
+		// once that is gone, the replaced timeline is dev's orphan.
+		if err := tx.SoftDeleteBranch(ctx, child.ID, now); err != nil {
+			return err
+		}
+		orphans("child deleted", later, nil, map[pgident.TimelineID]string{childTL.ID: child.ID})
+		if err := tx.MarkTimelineDeleted(ctx, childTL.ID, now); err != nil {
+			return err
+		}
+		orphans("child timeline deleted", later, []pgident.TimelineID{oldTL.ID}, map[pgident.TimelineID]string{oldTL.ID: dev.ID})
+		tls, err := tx.ListBranchOrphanedTimelines(ctx, dev.ID)
+		if err != nil || len(tls) != 1 || tls[0].AncestorLsn != 0x100 || tls[0].AncestorTimelineID != root.ID {
+			t.Errorf("orphan: %+v %v", tls, err)
 		}
 		if err := tx.MarkTimelineDeleted(ctx, oldTL.ID, now); err != nil {
 			return err
 		}
-		if tls, err := tx.ListReplacedTimelines(ctx, dev.ID); err != nil || len(tls) != 0 {
-			t.Errorf("replaced after deletion: %v %v", tls, err)
+		orphans("replaced timeline deleted", later, nil, map[pgident.TimelineID]string{})
+		// A deleted branch's current timeline is its orphan, unless the
+		// project is deleted too: the purge deletes the tenant.
+		if err := tx.SoftDeleteBranch(ctx, dev.ID, now); err != nil {
+			return err
 		}
+		orphans("dev deleted", later, []pgident.TimelineID{newTL.ID}, map[pgident.TimelineID]string{newTL.ID: dev.ID})
+		if err := tx.SoftDeleteProject(ctx, p.ID, now); err != nil {
+			return err
+		}
+		orphans("project deleted", later, nil, map[pgident.TimelineID]string{})
 		return nil
 	})
 	if err != nil {

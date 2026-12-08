@@ -711,25 +711,74 @@ func (tx *Tx) GetBranchRestore(_ context.Context, operationID string) (core.Bran
 	return r, nil
 }
 
-// ListReplacedTimelines implements core.Tx.
-func (tx *Tx) ListReplacedTimelines(_ context.Context, branchID string) ([]core.Timeline, error) {
-	var out []core.Timeline
-	for _, r := range tx.st.restores {
-		tl, ok := tx.st.timelines[r.OldTimelineID.String()]
-		if r.BranchID != branchID || r.BackupBranchID != "" || !ok || tl.DeletedAt != nil {
+// orphaned reports whether a timeline is orphaned (core.OrphanedTimeline)
+// and returns its owner branches, smallest first.
+func (tx *Tx) orphaned(tl core.Timeline) ([]string, bool) {
+	p, ok := tx.st.projects[tl.ProjectID]
+	if tl.DeletedAt != nil || !ok || p.DeletedAt != nil {
+		return nil, false
+	}
+	var owners []string
+	for id, b := range tx.st.branches {
+		if b.CurrentTimelineID != tl.ID {
 			continue
 		}
-		current := false
-		for _, b := range tx.st.branches {
-			current = current || b.CurrentTimelineID == tl.ID
+		if !tx.st.branchDel[id] {
+			return nil, false
 		}
-		if !current {
+		owners = append(owners, id)
+	}
+	for _, c := range tx.st.timelines {
+		if c.AncestorTimelineID == tl.ID && c.DeletedAt == nil {
+			return nil, false
+		}
+	}
+	for _, r := range tx.st.restores {
+		switch tl.ID {
+		case r.NewTimelineID:
+			if !tx.st.operations[r.OperationID].Status.IsTerminal() {
+				return nil, false
+			}
+			owners = append(owners, r.BranchID)
+		case r.OldTimelineID:
+			owners = append(owners, r.BranchID)
+		}
+	}
+	slices.Sort(owners)
+	return slices.Compact(owners), len(owners) > 0
+}
+
+func sortTimelines[T any](s []T, tl func(T) core.Timeline) {
+	slices.SortFunc(s, func(a, b T) int {
+		x, y := tl(a), tl(b)
+		return cmp.Or(x.CreatedAt.Compare(y.CreatedAt), cmp.Compare(x.ID.String(), y.ID.String()))
+	})
+}
+
+// ListBranchOrphanedTimelines implements core.Tx.
+func (tx *Tx) ListBranchOrphanedTimelines(_ context.Context, branchID string) ([]core.Timeline, error) {
+	var out []core.Timeline
+	for _, tl := range tx.st.timelines {
+		if owners, ok := tx.orphaned(tl); ok && slices.Contains(owners, branchID) {
 			out = append(out, tl)
 		}
 	}
-	slices.SortFunc(out, func(a, b core.Timeline) int {
-		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID.String(), b.ID.String()))
-	})
+	sortTimelines(out, func(t core.Timeline) core.Timeline { return t })
+	return out, nil
+}
+
+// ListOrphanedTimelines implements core.Tx.
+func (tx *Tx) ListOrphanedTimelines(_ context.Context, before time.Time, limit int) ([]core.OrphanedTimeline, error) {
+	var out []core.OrphanedTimeline
+	for _, tl := range tx.st.timelines {
+		if owners, ok := tx.orphaned(tl); ok && tl.CreatedAt.Before(before) {
+			out = append(out, core.OrphanedTimeline{Timeline: tl, BranchID: owners[0]})
+		}
+	}
+	sortTimelines(out, func(o core.OrphanedTimeline) core.Timeline { return o.Timeline })
+	if len(out) > limit {
+		out = out[:limit]
+	}
 	return out, nil
 }
 

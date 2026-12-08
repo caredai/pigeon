@@ -95,6 +95,10 @@ func TestStorageCreateTimelines(t *testing.T) {
 	if got, _ := e.store.Timeline(br2.Branch.CurrentTimelineID); got.State != core.TimelineCreating {
 		t.Fatalf("rejected child %+v", got)
 	}
+	// The branch point was leased first; the branch from the head was not.
+	if lsn, ok := st.Lease(res.Branch.CurrentTimelineID); !ok || lsn != 0x2000001 {
+		t.Fatalf("lease %s %v", lsn, ok)
+	}
 
 	// Transient storage errors are retried, not failed.
 	e.store.FinishOperations()

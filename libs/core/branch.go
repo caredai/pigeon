@@ -168,6 +168,18 @@ type Timeline struct {
 	DeletedAt *time.Time
 }
 
+// OrphanedTimeline is a timeline nothing uses any more that may still
+// exist in storage: not deleted, of a live project, no live branch is on
+// it, no timeline that is not deleted branches from it, and no unfinished
+// restore is creating it. BranchID is a branch that owns it, whose
+// delete_timeline Operation deletes it: a deleted branch it was current
+// on, or a branch a restore replaced it on or created it for (architecture
+// §4.1).
+type OrphanedTimeline struct {
+	Timeline
+	BranchID string
+}
+
 // TimelineState says whether a timeline exists in storage.
 type TimelineState string
 

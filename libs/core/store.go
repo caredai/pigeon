@@ -128,10 +128,12 @@ type Tx interface {
 	CreateBranchRestore(ctx context.Context, r *BranchRestore) error
 	// GetBranchRestore returns the restore of a restore_branch Operation.
 	GetBranchRestore(ctx context.Context, operationID string) (BranchRestore, error)
-	// ListReplacedTimelines returns the timelines that restores of a branch
-	// replaced without a backup branch, that no branch points at and that
-	// are not deleted yet.
-	ListReplacedTimelines(ctx context.Context, branchID string) ([]Timeline, error)
+	// ListBranchOrphanedTimelines returns the orphaned timelines (see
+	// OrphanedTimeline) a branch owns, oldest first.
+	ListBranchOrphanedTimelines(ctx context.Context, branchID string) ([]Timeline, error)
+	// ListOrphanedTimelines returns up to limit orphaned timelines created
+	// before before, oldest first, each with one owner branch.
+	ListOrphanedTimelines(ctx context.Context, before time.Time, limit int) ([]OrphanedTimeline, error)
 	// SoftDeleteBranch sets deleted_at on a live branch.
 	SoftDeleteBranch(ctx context.Context, id string, at time.Time) error
 	// CopyBranchAccess copies the parent's roles and databases, deleted

@@ -701,15 +701,15 @@ func (t *Tx) GetBranchRestore(ctx context.Context, operationID string) (core.Bra
 	return out, nil
 }
 
-// ListReplacedTimelines implements core.Tx.
-func (t *Tx) ListReplacedTimelines(ctx context.Context, branchID string) ([]core.Timeline, error) {
+// ListBranchOrphanedTimelines implements core.Tx.
+func (t *Tx) ListBranchOrphanedTimelines(ctx context.Context, branchID string) ([]core.Timeline, error) {
 	id, err := parseID("branch", branchID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := t.q.ListReplacedTimelines(ctx, id)
+	rows, err := t.q.ListBranchOrphanedTimelines(ctx, id)
 	if err != nil {
-		return nil, mapErr(err, "replaced timelines of branch %s", branchID)
+		return nil, mapErr(err, "orphaned timelines of branch %s", branchID)
 	}
 	out := make([]core.Timeline, 0, len(rows))
 	for _, r := range rows {
@@ -718,6 +718,23 @@ func (t *Tx) ListReplacedTimelines(ctx context.Context, branchID string) ([]core
 			return nil, err
 		}
 		out = append(out, tl)
+	}
+	return out, nil
+}
+
+// ListOrphanedTimelines implements core.Tx.
+func (t *Tx) ListOrphanedTimelines(ctx context.Context, before time.Time, limit int) ([]core.OrphanedTimeline, error) {
+	rows, err := t.q.ListOrphanedTimelines(ctx, db.ListOrphanedTimelinesParams{Before: before, Batch: int32(min(limit, 1<<20))})
+	if err != nil {
+		return nil, mapErr(err, "orphaned timelines")
+	}
+	out := make([]core.OrphanedTimeline, 0, len(rows))
+	for _, r := range rows {
+		tl, err := toTimeline(r.Timeline)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, core.OrphanedTimeline{Timeline: tl, BranchID: r.BranchID.String()})
 	}
 	return out, nil
 }

@@ -90,6 +90,7 @@ Checked on 2026-12-07 against three places: the repos of the `neondatabase` GitH
 Conclusions:
 
 - **Phase 3 is not blocked by extensions.** Both `pg_session_jwt` (Neon's own repo) and `anon` (dalibo upstream) already support PG 19, so each needs only a version bump in our neon fork's `compute-node.Dockerfile`. Neon's cloud still lists them as missing on PG 19 only because it has not shipped those versions yet.
+- **Not in the v19 image** (decided 2026-12-08). Pigeon supports only PG 19, so it has no existing installs to keep working. Extensions that Neon has deprecated or blocks for new installs are therefore not built for v19: `plv8` (with `plcoffee` and `plls`), `pgrag` (`rag`, which is also the only user of the vendored `onnxruntime`), `pg_mooncake` and `pg_ivm`. `pg_search` is unavailable on Neon. `pg_duckdb` has a build stage in the Dockerfile but is not in Neon's extension catalog. None of these gets a v19 branch in the Dockerfile; they all stay out of the capability set (summary of Neon's catalog: [extensions-catalog §1.5](neon/postgres/06-extensions-and-ai/extensions-catalog.md)).
 - **pgrx toolchains**: on PG 19 these Rust extensions use pgrx 0.19.2–0.19.5, and the open PRs (#59, #667, #111) are moving to 0.20.1. Keep one pgrx build stage per extension, as the neon Dockerfile already does, rather than one global pgrx version.
 - **Repos to fork into our org**:
   - Required: `supabase/pg_graphql` and `supabase/pg_jsonschema`. Fork from these upstreams, not from the stale `neondatabase/*` copies.

@@ -541,8 +541,8 @@ func cacheFor(cfg Config, pool *pgxpool.Pool, p *process, log *slog.Logger) (*ca
 }
 
 // periodicTasks are the worker's periodic sweeps: the compute sweeps
-// (architecture §4.4), the project purge, the branch expiry and the orphan
-// sweep (§4.1), and the stuck-operation sweep (§4.3). sweeper and client
+// (architecture §4.4), the project purge, the branch expiry, the backup
+// scheduler and the orphan sweep (§4.1), and the stuck-operation sweep (§4.3). sweeper and client
 // return the Sweeper and the jobs client, which are built after the task
 // list.
 func periodicTasks(cfg Config, sweeper func() *control.Sweeper, client func() *jobs.Client, log *slog.Logger) []jobs.PeriodicTask {
@@ -564,6 +564,7 @@ func periodicTasks(cfg Config, sweeper func() *control.Sweeper, client func() *j
 	add("project_purge", cfg.PurgeInterval, func(ctx context.Context) (int, error) { return sweeper().Purge(ctx) })
 	add("branch_expiry", cfg.BranchExpiryInterval, func(ctx context.Context) (int, error) { return sweeper().ExpireBranches(ctx) })
 	add("branch_archiver", cfg.BranchArchiveInterval, func(ctx context.Context) (int, error) { return sweeper().ArchiveBranches(ctx) })
+	add("snapshot_scheduler", cfg.SnapshotInterval, func(ctx context.Context) (int, error) { return sweeper().Snapshots(ctx) })
 	add("timeline_reaper", cfg.TimelineReapInterval, func(ctx context.Context) (int, error) { return sweeper().ReapTimelines(ctx) })
 	add("time_travel_reaper", cfg.TimeTravelReapInterval, func(ctx context.Context) (int, error) { return sweeper().ReapTimeTravel(ctx) })
 	add("maintenance", cfg.MaintenanceInterval, func(ctx context.Context) (int, error) { return sweeper().Maintain(ctx) })

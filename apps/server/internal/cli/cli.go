@@ -127,6 +127,7 @@ Webhooks signing secret).`,
 	f.DurationVar(&cfg.PurgeInterval, "purge-interval", time.Hour, "how often the worker deletes the tenants of projects deleted more than 7 days ago (0: never)")
 	f.DurationVar(&cfg.BranchExpiryInterval, "branch-expiry-interval", time.Minute, "how often the worker deletes branches whose expiry has passed (0: never)")
 	f.DurationVar(&cfg.BranchArchiveInterval, "branch-archive-interval", time.Hour, "how often the worker archives unused branches (0: never)")
+	f.DurationVar(&cfg.SnapshotInterval, "snapshot-interval", 5*time.Minute, "how often the worker takes due scheduled backups and deletes expired snapshots (0: never)")
 	f.DurationVar(&cfg.BranchArchiveAge, "branch-archive-age", 14*24*time.Hour, "how old a branch must be before the worker archives it")
 	f.DurationVar(&cfg.BranchArchiveIdle, "branch-archive-idle", 24*time.Hour, "how long a branch must go unused before the worker archives it")
 	f.DurationVar(&cfg.TimelineReapInterval, "timeline-reap-interval", time.Hour, "how often the worker deletes orphaned timelines from storage (0: never)")

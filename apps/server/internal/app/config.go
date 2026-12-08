@@ -82,6 +82,10 @@ type Config struct {
 	// and how long it must have gone unused before that sweep archives it.
 	BranchArchiveAge  time.Duration
 	BranchArchiveIdle time.Duration
+	// SnapshotInterval is how often the worker takes due scheduled
+	// backups and deletes expired snapshots (control.Sweeper.Snapshots);
+	// 0 disables both.
+	SnapshotInterval time.Duration
 	// TimelineReapInterval is how often the worker deletes orphaned
 	// timelines from storage (control.Sweeper.ReapTimelines); 0 disables
 	// it.
@@ -350,7 +354,7 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))
 	}
 	if c.Role.runsWorkers() {
-		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.BranchExpiryInterval, c.BranchArchiveInterval, c.TimelineReapInterval, c.TimeTravelReapInterval, c.StuckOperationInterval, c.MaintenanceInterval} {
+		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.BranchExpiryInterval, c.BranchArchiveInterval, c.SnapshotInterval, c.TimelineReapInterval, c.TimeTravelReapInterval, c.StuckOperationInterval, c.MaintenanceInterval} {
 			if d != 0 && d < jobs.MinPeriodicInterval {
 				errs = append(errs, fmt.Errorf("sweep interval %s must be 0 (off) or at least %s", d, jobs.MinPeriodicInterval))
 			}

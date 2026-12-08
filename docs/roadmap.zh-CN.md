@@ -58,6 +58,7 @@
   - Proxy `cplane-v1` 回调：`get_endpoint_access_control`（SCRAM 校验值、IP 白名单、冻结以错误体表达）、同步 `wake_compute` + singleflight（`-pooler` → `6432`）、`endpoints/{id}/jwks`；Valkey 发布 Proxy 失效消息，并复用于跨副本缓存失效。
   - `compute_ctl` Spec 拉取接口 `/compute/api/v2/computes/{compute_id}/spec` 与 `/configure` 推送。
   - `storage_controller` 回调（`notify-attach`、`notify-safekeepers`，冲突时返回 `423`）。
+    - 2026-12-08 状态：在 `--topology storcon` 下提供 `notify-attach`（架构 §5.1 第 2 项）。放置信息按分片存入 `tenant_shards`，pageserver 地址从 storcon 的节点注册表查得；Compute spec 从中取得 pageserver，发生迁移时在同一事务中为该 Tenant 的每个运行中 Compute（包括只读副本）调度 `apply_config`。重复请求不产生任何操作，回调在提交后返回 `200`，不因冲突返回 `423`。Bearer token 是静态共享密钥（`PIGEON_STORCON_HOOK_TOKEN`）。`--topology static` 仍是单 pageserver compose 环境的默认值，该环境尚未端到端运行由 storcon 驱动的放置。`notify-safekeepers` 与 `import_complete` 仍未实现。
   - Scale-to-Zero 周期任务（轮询 `/status.last_active`、`/terminate?mode=fast`、generation/`compute_id` 防竞态）。
   - 2026-12-08 状态：项目删除已端到端打通。`DeleteProject` 立即挂起 Compute；7 天窗口过后，周期任务 `project_purge` 依次调度 `suspend_project` 与 `delete_tenant`，后者删除租户（重试时 storcon 返回 `404` 视为完成）并保留墓碑（架构 §4.1）。周期任务 `stuck_operations` 把 30 分钟未变化且 River 任务已消失或已结束的 Operation 置为失败，使其释放锁（架构 §4.3）。
 - `apps/server`：单二进制（`all`/`api`/`worker`）、Connect-Go + Vanguard REST、API Key 鉴权与 OpenTelemetry 装配。

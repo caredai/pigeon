@@ -251,6 +251,6 @@
      - PG 19 输出变化：`restore_from_wal*.sh` 改为读取补零的 LSN 和 122 字节的 checkpoint 记录（`8e652dd19`）；multixact 回卷测试适配 64 位 `MultiXactOffset`，它不再在 2^32 处回卷（`a45406930`）。
      - `test_lfc_prefetch` 在 v19 上标为 xfail，因为索引扫描预取（`a6f2a366616`）推迟到 N9（`f5623dd69`）。
      - `emergency_relocate` 的失败来自未带 `testing` feature 的局部重建；完整重建后通过。
-     - 被淘汰的 FSM 和 VM 页可能被读回旧版本（`107476f25`）。neon 扩展在淘汰这些页时会写 WAL，但多页路径用镜像记录的*起始* LSN 标记页面和 last-written LSN，而且没有 flush，所以之后的读取可能拿到镜像之前的版本。在 v19 上，一个第 1 层 FSM 页丢失了 VACUUM 写入的更新；`fsm_search` 随后清掉根节点条目，被删除的索引页永远不会被重用，`test_nbtree_pagesplit_cycleid` 因此每次都失败。是否出现取决于缓冲区淘汰顺序，而淘汰顺序会随 OID 分配变化。现在该路径改用记录的结束 LSN 并 flush，和单页路径一致。这个缺陷从 Neon 移植 PG 17 时就存在，v17 也受影响。
+     - 被淘汰的 FSM 和 VM 页可能被读回旧版本（`107476f25`）。neon 扩展在淘汰这些页时会写 WAL，但多页路径用镜像记录的*起始* LSN 标记页面和 last-written LSN，而且没有 flush，所以之后的读取可能拿到镜像之前的版本。在 v19 上，一个第 1 层 FSM 页丢失了 VACUUM 写入的更新；`fsm_search` 随后清掉根节点条目，被删除的索引页永远不会被重用，`test_nbtree_pagesplit_cycleid` 因此每次都失败。是否出现取决于缓冲区淘汰顺序，而淘汰顺序会随 OID 分配变化。现在该路径改用记录的结束 LSN 并 flush，和单页路径一致。这个缺陷从 Neon 移植 PG 17 时就存在，v17 也受影响。2026-12-08 在本修复之上关闭 `ea90ba87f` 的兜底，`test_pg_regress` 12 次（4 种参数 × 3 轮）全部通过且没有 VM 警告，说明这也是该警告的根因。`ea90ba87f` 作为安全网保留：清除 VM 位总是安全的。
 3. **X4**：在 `pg_graphql` 和 `pg_jsonschema` 中建 `pg19` 分支，应用 PR #667 和 #111。
 4. **Q1**：在第一次推送前，禁用 `neon` 中需要自托管 runner 或 Neon secrets 的 workflow，避免任务一直排队。~~建好本地回归容器~~ 已于 2026-12-07 完成：使用 Neon 的 `build-tools` 镜像，构建产物放在 Docker volume 中，命令写在 AGENTS.md。M3 时再评估自建服务器。

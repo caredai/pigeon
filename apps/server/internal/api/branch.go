@@ -98,3 +98,40 @@ func (s branchServer) DeleteBranch(ctx context.Context, req *branchv1.DeleteBran
 	out.SetOperations(operationsToProto(res.Operations))
 	return out, nil
 }
+
+func (s branchServer) RestoreBranch(ctx context.Context, req *branchv1.RestoreBranchRequest) (*branchv1.RestoreBranchResponse, error) {
+	in := control.RestoreBranchInput{
+		ProjectID:         req.GetProjectId(),
+		BranchID:          req.GetBranchId(),
+		SourceBranchID:    req.GetSourceBranchId(),
+		PreserveUnderName: req.GetPreserveUnderName(),
+	}
+	if req.HasSourceLsn() {
+		lsn, err := pgident.ParseLsn(req.GetSourceLsn())
+		if err != nil {
+			return nil, fmt.Errorf("%w: source_lsn: %w", core.ErrInvalidArgument, err)
+		}
+		in.SourceLsn = lsn
+	}
+	res, err := s.svc.RestoreBranch(ctx, idempotency(ctx), in)
+	if err != nil {
+		return nil, err
+	}
+	out := &branchv1.RestoreBranchResponse{}
+	out.SetBranch(branchToProto(&res.Branch))
+	out.SetEndpoints(endpointsToProto(res.Endpoints))
+	out.SetOperations(operationsToProto(res.Operations))
+	return out, nil
+}
+
+func (s branchServer) ResetBranch(ctx context.Context, req *branchv1.ResetBranchRequest) (*branchv1.ResetBranchResponse, error) {
+	res, err := s.svc.ResetBranch(ctx, idempotency(ctx), req.GetProjectId(), req.GetBranchId(), req.GetPreserveUnderName())
+	if err != nil {
+		return nil, err
+	}
+	out := &branchv1.ResetBranchResponse{}
+	out.SetBranch(branchToProto(&res.Branch))
+	out.SetEndpoints(endpointsToProto(res.Endpoints))
+	out.SetOperations(operationsToProto(res.Operations))
+	return out, nil
+}

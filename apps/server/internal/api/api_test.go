@@ -417,6 +417,42 @@ func TestBranchesEndpointsAndOperations(t *testing.T) {
 		t.Errorf("list branches: %v %v", bl, err)
 	}
 
+	// Reset from Parent: restore_branch, a restart per endpoint, and the
+	// old timeline's deletion.
+	rb := &branchv1.ResetBranchRequest{}
+	rb.SetProjectId(pid)
+	rb.SetBranchId(dev.GetId())
+	rst2, err := c.branches.ResetBranch(ctx, rb)
+	if err != nil || len(rst2.GetOperations()) != 4 || len(rst2.GetEndpoints()) != 2 ||
+		rst2.GetOperations()[0].GetAction() != operationv1.Action_ACTION_RESTORE_BRANCH ||
+		rst2.GetOperations()[3].GetAction() != operationv1.Action_ACTION_DELETE_TIMELINE {
+		t.Fatalf("reset branch: %v %v", rst2, err)
+	}
+	_, err = c.branches.ResetBranch(ctx, rb)
+	wantCode(t, "reset while resetting", err, connect.CodeAborted)
+	c.store.FinishOperations()
+	rb.SetBranchId(mainID)
+	_, err = c.branches.ResetBranch(ctx, rb)
+	wantCode(t, "reset root", err, connect.CodeInvalidArgument)
+
+	rs := &branchv1.RestoreBranchRequest{}
+	rs.SetProjectId(pid)
+	rs.SetBranchId(dev.GetId())
+	rs.SetSourceBranchId(dev.GetId())
+	rs.SetSourceLsn("0/169AD58")
+	_, err = c.branches.RestoreBranch(ctx, rs)
+	wantCode(t, "own history without a backup", err, connect.CodeInvalidArgument)
+	rs.SetSourceLsn("169AD58")
+	_, err = c.branches.RestoreBranch(ctx, rs)
+	wantCode(t, "malformed LSN", err, connect.CodeInvalidArgument)
+	rs.SetSourceLsn("0/169AD58")
+	rs.SetPreserveUnderName("dev_old")
+	rsr, err := c.branches.RestoreBranch(ctx, rs)
+	if err != nil || len(rsr.GetOperations()) != 3 {
+		t.Fatalf("restore branch: %v %v", rsr, err)
+	}
+	c.store.FinishOperations()
+
 	de := &endpointv1.DeleteEndpointRequest{}
 	de.SetProjectId(pid)
 	de.SetEndpointId(ro.GetEndpoint().GetId())

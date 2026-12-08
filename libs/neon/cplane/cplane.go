@@ -17,9 +17,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
+
+	"github.com/caredai/pigeon/libs/pgident"
 )
 
 // AccessControlRequest is the query of get_endpoint_access_control.
@@ -297,50 +298,8 @@ func grpcCode(httpStatus int) string {
 	return "INTERNAL"
 }
 
-// IPPattern is one allowed_ips entry, parsed the way the proxy parses it
-// (proxy/src/auth/credentials.rs, parse_ip_pattern).
-type IPPattern struct {
-	Prefix     netip.Prefix // set for a CIDR
-	Start, End netip.Addr   // set for a range or a single address
-}
+// IPPattern is one allowed_ips entry; see pgident.IPPattern.
+type IPPattern = pgident.IPPattern
 
-// ParseIPPattern accepts "a.b.c.d", "a.b.c.d-e.f.g.h" or a CIDR (v4 or v6).
-func ParseIPPattern(s string) (IPPattern, error) {
-	if strings.Contains(s, "/") {
-		p, err := netip.ParsePrefix(s)
-		if err != nil {
-			return IPPattern{}, err
-		}
-		return IPPattern{Prefix: p}, nil
-	}
-	if a, b, ok := strings.Cut(s, "-"); ok {
-		start, err := netip.ParseAddr(a)
-		if err != nil {
-			return IPPattern{}, err
-		}
-		end, err := netip.ParseAddr(b)
-		if err != nil {
-			return IPPattern{}, err
-		}
-		if start.Is4() != end.Is4() || end.Less(start) {
-			return IPPattern{}, fmt.Errorf("cplane: invalid range %q", s)
-		}
-		return IPPattern{Start: start, End: end}, nil
-	}
-	a, err := netip.ParseAddr(s)
-	if err != nil {
-		return IPPattern{}, err
-	}
-	if a.Zone() != "" {
-		return IPPattern{}, fmt.Errorf("cplane: zoned address %q", s)
-	}
-	return IPPattern{Start: a, End: a}, nil
-}
-
-// Contains reports whether ip matches p.
-func (p IPPattern) Contains(ip netip.Addr) bool {
-	if p.Prefix.IsValid() {
-		return p.Prefix.Contains(ip)
-	}
-	return p.Start.IsValid() && !ip.Less(p.Start) && !p.End.Less(ip)
-}
+// ParseIPPattern parses an allowed_ips entry the way the proxy does.
+func ParseIPPattern(s string) (IPPattern, error) { return pgident.ParseIPPattern(s) }

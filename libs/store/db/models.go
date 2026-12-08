@@ -5,7 +5,6 @@
 package db
 
 import (
-	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
@@ -76,7 +75,7 @@ type IdempotencyKey struct {
 
 type IpAllowRule struct {
 	ProjectID             uuid.UUID
-	Cidr                  netip.Prefix
+	Pattern               string
 	ProtectedBranchesOnly bool
 	CreatedAt             time.Time
 }

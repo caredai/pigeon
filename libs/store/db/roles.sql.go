@@ -129,7 +129,7 @@ func (q *Queries) ListDatabases(ctx context.Context, branchID uuid.UUID) ([]Data
 }
 
 const listIPAllowRules = `-- name: ListIPAllowRules :many
-SELECT project_id, cidr, protected_branches_only, created_at FROM ip_allow_rules WHERE project_id = $1 ORDER BY cidr
+SELECT project_id, pattern, protected_branches_only, created_at FROM ip_allow_rules WHERE project_id = $1 ORDER BY pattern
 `
 
 func (q *Queries) ListIPAllowRules(ctx context.Context, projectID uuid.UUID) ([]IpAllowRule, error) {
@@ -143,7 +143,7 @@ func (q *Queries) ListIPAllowRules(ctx context.Context, projectID uuid.UUID) ([]
 		var i IpAllowRule
 		if err := rows.Scan(
 			&i.ProjectID,
-			&i.Cidr,
+			&i.Pattern,
 			&i.ProtectedBranchesOnly,
 			&i.CreatedAt,
 		); err != nil {

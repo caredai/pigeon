@@ -28,4 +28,4 @@ INSERT INTO databases (branch_id, name, owner_name, created_at)
 SELECT @child_id::uuid, d.name, d.owner_name, @now::timestamptz FROM databases d WHERE d.branch_id = @parent_id::uuid;
 
 -- name: ListIPAllowRules :many
-SELECT * FROM ip_allow_rules WHERE project_id = @project_id ORDER BY cidr;
+SELECT * FROM ip_allow_rules WHERE project_id = @project_id ORDER BY pattern;

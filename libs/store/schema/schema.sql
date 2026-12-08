@@ -112,12 +112,15 @@ CREATE TABLE databases (
     FOREIGN KEY (branch_id, owner_name) REFERENCES roles (branch_id, name) ON DELETE RESTRICT
 );
 
+-- pattern is a Neon proxy allowed_ips entry: a single address, an a-b
+-- range, or a CIDR. cidr cannot hold ranges; the application validates the
+-- text with pgident.ParseIPPattern before it writes it.
 CREATE TABLE ip_allow_rules (
     project_id               uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
-    cidr                     cidr        NOT NULL,
+    pattern                  text        NOT NULL CHECK (length(pattern) BETWEEN 1 AND 100),
     protected_branches_only  boolean     NOT NULL DEFAULT false,
     created_at               timestamptz NOT NULL,
-    PRIMARY KEY (project_id, cidr)
+    PRIMARY KEY (project_id, pattern)
 );
 
 -- Request deduplication for Idempotency-Key. Written in the same

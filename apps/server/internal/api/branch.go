@@ -1,0 +1,100 @@
+package api
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/pgident"
+	branchv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1"
+)
+
+type branchServer struct{ *Handler }
+
+func (s branchServer) CreateBranch(ctx context.Context, req *branchv1.CreateBranchRequest) (*branchv1.CreateBranchResponse, error) {
+	in := control.CreateBranchInput{
+		ProjectID: req.GetProjectId(),
+		Name:      req.GetName(),
+		ParentID:  req.GetParentId(),
+		Protected: req.GetProtected(),
+		ExpiresIn: req.GetExpiresIn().AsDuration(),
+	}
+	if req.HasParentLsn() {
+		lsn, err := pgident.ParseLsn(req.GetParentLsn())
+		if err != nil {
+			return nil, fmt.Errorf("%w: parent_lsn: %w", core.ErrInvalidArgument, err)
+		}
+		in.ParentLsn = lsn
+	}
+	if req.HasEndpoint() {
+		cs := settingsFromProto(req.GetEndpoint())
+		in.Endpoint = &cs
+	}
+	res, err := s.svc.CreateBranch(ctx, idempotency(ctx), in)
+	if err != nil {
+		return nil, err
+	}
+	out := &branchv1.CreateBranchResponse{}
+	out.SetBranch(branchToProto(&res.Branch))
+	out.SetEndpoints(endpointsToProto(res.Endpoints))
+	out.SetOperations(operationsToProto(res.Operations))
+	return out, nil
+}
+
+func (s branchServer) GetBranch(ctx context.Context, req *branchv1.GetBranchRequest) (*branchv1.GetBranchResponse, error) {
+	res, err := s.svc.GetBranch(ctx, req.GetProjectId(), req.GetBranchId())
+	if err != nil {
+		return nil, err
+	}
+	out := &branchv1.GetBranchResponse{}
+	out.SetBranch(branchToProto(&res.Branch))
+	out.SetEndpoints(endpointsToProto(res.Endpoints))
+	return out, nil
+}
+
+func (s branchServer) ListBranches(ctx context.Context, req *branchv1.ListBranchesRequest) (*branchv1.ListBranchesResponse, error) {
+	bs, err := s.svc.ListBranches(ctx, req.GetProjectId())
+	if err != nil {
+		return nil, err
+	}
+	out := &branchv1.ListBranchesResponse{}
+	out.SetBranches(branchesToProto(bs))
+	return out, nil
+}
+
+func (s branchServer) UpdateBranch(ctx context.Context, req *branchv1.UpdateBranchRequest) (*branchv1.UpdateBranchResponse, error) {
+	in := control.UpdateBranchInput{ProjectID: req.GetProjectId(), BranchID: req.GetBranchId()}
+	if req.HasName() {
+		v := req.GetName()
+		in.Name = &v
+	}
+	if req.HasProtected() {
+		v := req.GetProtected()
+		in.Protected = &v
+	}
+	if req.HasExpiresIn() {
+		v := req.GetExpiresIn().AsDuration()
+		in.ExpiresIn = &v
+	}
+	res, err := s.svc.UpdateBranch(ctx, idempotency(ctx), in)
+	if err != nil {
+		return nil, err
+	}
+	out := &branchv1.UpdateBranchResponse{}
+	out.SetBranch(branchToProto(&res.Branch))
+	out.SetEndpoints(endpointsToProto(res.Endpoints))
+	return out, nil
+}
+
+func (s branchServer) DeleteBranch(ctx context.Context, req *branchv1.DeleteBranchRequest) (*branchv1.DeleteBranchResponse, error) {
+	res, err := s.svc.DeleteBranch(ctx, idempotency(ctx), req.GetProjectId(), req.GetBranchId())
+	if err != nil {
+		return nil, err
+	}
+	out := &branchv1.DeleteBranchResponse{}
+	out.SetBranch(branchToProto(&res.Branch))
+	out.SetEndpoints(endpointsToProto(res.Endpoints))
+	out.SetOperations(operationsToProto(res.Operations))
+	return out, nil
+}

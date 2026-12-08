@@ -1,0 +1,104 @@
+package api
+
+import (
+	"context"
+
+	"github.com/caredai/pigeon/libs/control"
+	projectv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1"
+)
+
+type projectServer struct{ *Handler }
+
+func (s projectServer) CreateProject(ctx context.Context, req *projectv1.CreateProjectRequest) (*projectv1.CreateProjectResponse, error) {
+	res, err := s.svc.CreateProject(ctx, idempotency(ctx), control.CreateProjectInput{
+		Name:             req.GetName(),
+		PgVersion:        int(req.GetPgVersion()),
+		HistoryRetention: duration(req.GetHistoryRetentionSeconds()),
+		Limits:           limitsFromProto(req.GetLimits()),
+		Defaults:         defaultsFromProto(req.GetDefaults()),
+		BranchName:       req.GetBranchName(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := &projectv1.CreateProjectResponse{}
+	out.SetProject(projectToProto(&res.Project))
+	out.SetBranch(branchToProto(&res.Branch))
+	out.SetEndpoint(endpointToProto(&res.Endpoint))
+	out.SetOperations(operationsToProto(res.Operations))
+	return out, nil
+}
+
+func (s projectServer) GetProject(ctx context.Context, req *projectv1.GetProjectRequest) (*projectv1.GetProjectResponse, error) {
+	p, err := s.svc.GetProject(ctx, req.GetProjectId())
+	if err != nil {
+		return nil, err
+	}
+	out := &projectv1.GetProjectResponse{}
+	out.SetProject(projectToProto(&p))
+	return out, nil
+}
+
+func (s projectServer) ListProjects(ctx context.Context, req *projectv1.ListProjectsRequest) (*projectv1.ListProjectsResponse, error) {
+	after, err := parsePageToken(req.GetPageToken())
+	if err != nil {
+		return nil, err
+	}
+	ps, err := s.svc.ListProjects(ctx, control.ListProjectsParams{
+		AfterID: after, PageSize: int(req.GetPageSize()), ShowDeleted: req.GetShowDeleted(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := &projectv1.ListProjectsResponse{}
+	list := make([]*projectv1.Project, len(ps))
+	for i := range ps {
+		list[i] = projectToProto(&ps[i])
+	}
+	out.SetProjects(list)
+	if len(ps) > 0 {
+		if tok := nextPageToken(len(ps), int(req.GetPageSize()), ps[len(ps)-1].ID); tok != "" {
+			out.SetNextPageToken(tok)
+		}
+	}
+	return out, nil
+}
+
+func (s projectServer) UpdateProject(ctx context.Context, req *projectv1.UpdateProjectRequest) (*projectv1.UpdateProjectResponse, error) {
+	in := control.UpdateProjectInput{ProjectID: req.GetProjectId()}
+	if req.HasName() {
+		v := req.GetName()
+		in.Name = &v
+	}
+	if req.HasHistoryRetentionSeconds() {
+		v := duration(req.GetHistoryRetentionSeconds())
+		in.HistoryRetention = &v
+	}
+	if req.HasDefaults() {
+		v := defaultsFromProto(req.GetDefaults())
+		in.Defaults = &v
+	}
+	if req.HasLimits() {
+		v := limitsFromProto(req.GetLimits())
+		in.Limits = &v
+	}
+	res, err := s.svc.UpdateProject(ctx, idempotency(ctx), in)
+	if err != nil {
+		return nil, err
+	}
+	out := &projectv1.UpdateProjectResponse{}
+	out.SetProject(projectToProto(&res.Project))
+	out.SetOperations(operationsToProto(res.Operations))
+	return out, nil
+}
+
+func (s projectServer) DeleteProject(ctx context.Context, req *projectv1.DeleteProjectRequest) (*projectv1.DeleteProjectResponse, error) {
+	res, err := s.svc.DeleteProject(ctx, idempotency(ctx), req.GetProjectId())
+	if err != nil {
+		return nil, err
+	}
+	out := &projectv1.DeleteProjectResponse{}
+	out.SetProject(projectToProto(&res.Project))
+	out.SetOperations(operationsToProto(res.Operations))
+	return out, nil
+}

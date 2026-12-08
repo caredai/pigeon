@@ -1,10 +1,10 @@
 package api
 
 import (
-	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -26,19 +26,29 @@ type restStatus struct {
 // would. A nil body sends none; key, if set, is the Idempotency-Key.
 func (c *clients) rest(t *testing.T, method, path, token, key string, body proto.Message) (int, []byte) {
 	t.Helper()
-	var r io.Reader
+	var raw string
 	if body != nil {
 		b, err := protojson.Marshal(body)
 		if err != nil {
 			t.Fatal(err)
 		}
-		r = bytes.NewReader(b)
+		raw = string(b)
+	}
+	return c.raw(t, method, path, token, key, raw)
+}
+
+// raw is rest with the JSON body as written; "" sends none.
+func (c *clients) raw(t *testing.T, method, path, token, key, body string) (int, []byte) {
+	t.Helper()
+	var r io.Reader
+	if body != "" {
+		r = strings.NewReader(body)
 	}
 	req, err := http.NewRequest(method, c.url+path, r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body != nil {
+	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if token != "" {

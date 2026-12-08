@@ -333,3 +333,4 @@ Pigeon 通过 6 条接口与 Neon 数据面交互，无需改动 Neon 核心业�
 - **高可靠元数据库**：托管 PG 或 CloudNativePG（CNPG）高可用集群，承载 `storage_controller` 元数据（保存防脑裂 Generation 号）以及 `pigeon` 元数据、Operation 与 River 队列表。
 - **对象存储**：同区域对齐的 S3 兼容存储桶（如配置区域 Hint 的 Cloudflare R2、同网络区域免内网流量费的 Hetzner Object Storage，或 AWS S3）。
 - **出站 NAT IP**：Region 的出站 NAT 地址需固定并对外公布（Neon 作为逻辑复制订阅端时，外部发布端需放行这些 IP）。
+- **Pigeon 发布与配置**（2026-12-07 状态）：元数据 schema 在发布前用 `atlas migrate apply`（`libs/store/migrations`）迁移；`pigeon serve` 只检查 Atlas 修订表，缺少本二进制携带的迁移时拒绝启动（`--skip-migration-check` 可跳过）。随后 `pigeon migrate` 升级 River 的表；`worker` 与 `all` 进程启动时也会执行这一步。`serve` 的每个 flag 都可用 `PIGEON_<FLAG>` 环境变量设置（flag 优先）；密钥只从环境变量读取：`PIGEON_SIGNING_KEY`（或 `--signing-key-file`，所有进程使用同一把 Ed25519 密钥）与 `PIGEON_PROXY_TOKEN`。两种角色都需要计算运行时，因为唤醒会同步启动计算；只有 `api`/`all` 提供 hook，需要 proxy token 与存储拓扑（`--pageserver-url`、`--safekeepers`），只有 `worker`/`all` 执行 Operation。基于 koanf 的 `pigeon.toml` 尚未实现。

@@ -92,17 +92,96 @@ func (s *Signer) Sign(claims any) (string, error) {
 	return signing + "." + b64url.EncodeToString(sig), nil
 }
 
-// StorageClaims are libs/utils/src/auth.rs Claims for a storage-wide scope
-// such as "pageserverapi" or "admin".
+// StorageClaims are ../neon libs/utils/src/auth.rs Claims (checked against
+// neon b4ca0cb8a on 2026-12-08). Neon reads tenant_id with #[serde(default)],
+// so an absent tenant_id is None, and validates exp only when it is present
+// (required_spec_claims is empty). endpoint_id is not modelled: it belongs to
+// the "tenantendpoint" scope, which Pigeon does not issue.
 type StorageClaims struct {
+	// TenantID is the tenant's 32-hex-digit ID; only the "tenant" scope
+	// carries one.
+	TenantID  string `json:"tenant_id,omitempty"`
 	Scope     string `json:"scope"`
 	ExpiresAt int64  `json:"exp,omitempty"`
+}
+
+// Storage scopes are the serde names of libs/utils/src/auth.rs Scope. Who
+// accepts which:
+//   - pageserver (pageserver/src/auth.rs check_permission): "tenant" for its
+//     own tenant, "pageserverapi" for everything; nothing else.
+//   - safekeeper (safekeeper/src/auth.rs check_permission): "tenant" for its
+//     own tenant, "safekeeperdata" for everything; nothing else.
+//   - storage_controller (storage_controller/src/auth.rs, http.rs
+//     check_permissions): the route's scope exactly, or "admin".
+const (
+	ScopeTenant         = "tenant"
+	ScopePageserverAPI  = "pageserverapi"
+	ScopeSafekeeperData = "safekeeperdata"
+	ScopeGenerationsAPI = "generations_api"
+	ScopeAdmin          = "admin"
+	ScopeInfra          = "infra"
+	ScopeScrubber       = "scrubber"
+	ScopeControllerPeer = "controller_peer"
+)
+
+// StorageScopes lists the scopes NewStorageClaims accepts.
+var StorageScopes = []string{
+	ScopeTenant, ScopePageserverAPI, ScopeSafekeeperData, ScopeGenerationsAPI,
+	ScopeAdmin, ScopeInfra, ScopeScrubber, ScopeControllerPeer,
+}
+
+// NewStorageClaims checks scope and tenantID and returns the claims of a
+// storage token. The "tenant" scope requires a tenant ID (the pageserver
+// unwraps it), and no other scope takes one. A ttl of 0 omits exp, so the
+// token never expires; Neon itself issues such tokens to computes.
+func NewStorageClaims(scope, tenantID string, now time.Time, ttl time.Duration) (StorageClaims, error) {
+	if !slices.Contains(StorageScopes, scope) {
+		return StorageClaims{}, fmt.Errorf("crypto: unknown storage scope %q (want one of %s)", scope, strings.Join(StorageScopes, ", "))
+	}
+	switch {
+	case scope == ScopeTenant && tenantID == "":
+		return StorageClaims{}, errors.New(`crypto: scope "tenant" needs a tenant ID`)
+	case scope != ScopeTenant && tenantID != "":
+		return StorageClaims{}, fmt.Errorf("crypto: scope %q takes no tenant ID", scope)
+	case tenantID != "" && !isTenantID(tenantID):
+		return StorageClaims{}, fmt.Errorf("crypto: tenant ID %q is not 32 lowercase hex digits", tenantID)
+	case ttl < 0:
+		return StorageClaims{}, errors.New("crypto: negative token lifetime")
+	}
+	c := StorageClaims{TenantID: tenantID, Scope: scope}
+	if ttl > 0 {
+		c.ExpiresAt = now.Add(ttl).Unix()
+	}
+	return c, nil
+}
+
+func isTenantID(s string) bool {
+	if len(s) != 32 {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // StorageToken signs a token for storage_controller with the given scope
 // that expires after ttl.
 func (s *Signer) StorageToken(scope string, now time.Time, ttl time.Duration) (string, error) {
 	return s.Sign(StorageClaims{Scope: scope, ExpiresAt: now.Add(ttl).Unix()})
+}
+
+// TenantToken signs a "tenant" scope token for tenantID, the token a compute
+// presents to the pageservers and safekeepers (ComputeSpec
+// storage_auth_token). A ttl of 0 omits exp.
+func (s *Signer) TenantToken(tenantID string, now time.Time, ttl time.Duration) (string, error) {
+	c, err := NewStorageClaims(ScopeTenant, tenantID, now, ttl)
+	if err != nil {
+		return "", err
+	}
+	return s.Sign(c)
 }
 
 // ComputeAudience is compute_api::requests::COMPUTE_AUDIENCE.

@@ -96,6 +96,76 @@ func TestSignAndVerify(t *testing.T) {
 	}
 }
 
+func TestStorageClaims(t *testing.T) {
+	s, err := GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwks := JWKS{Keys: []JWK{s.JWK()}}
+	now := time.Unix(1_800_000_000, 0)
+	const tenant = "0123456789abcdef0123456789abcdef"
+
+	// The payloads Neon's Claims deserializes: tenant_id only with the
+	// tenant scope, exp only with a lifetime.
+	for _, tc := range []struct {
+		scope, tenant string
+		ttl           time.Duration
+		want          string
+	}{
+		{ScopeTenant, tenant, 0, `{"tenant_id":"` + tenant + `","scope":"tenant"}`},
+		{ScopeTenant, tenant, time.Hour, `{"tenant_id":"` + tenant + `","scope":"tenant","exp":1800003600}`},
+		{ScopePageserverAPI, "", 0, `{"scope":"pageserverapi"}`},
+		{ScopeGenerationsAPI, "", 0, `{"scope":"generations_api"}`},
+		{ScopeControllerPeer, "", time.Minute, `{"scope":"controller_peer","exp":1800000060}`},
+	} {
+		c, err := NewStorageClaims(tc.scope, tc.tenant, now, tc.ttl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tok, err := s.Sign(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := b64url.DecodeString(strings.Split(tok, ".")[1])
+		if string(payload) != tc.want {
+			t.Errorf("%s: %s, want %s", tc.scope, payload, tc.want)
+		}
+	}
+
+	// StorageToken, which storage_controller calls use, is unchanged.
+	st, _ := s.StorageToken(ScopeAdmin, now, time.Minute)
+	payload, _ := b64url.DecodeString(strings.Split(st, ".")[1])
+	if string(payload) != `{"scope":"admin","exp":1800000060}` {
+		t.Fatal(string(payload))
+	}
+
+	tt, err := s.TenantToken(tenant, now, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c StorageClaims
+	if err := Verify(tt, jwks, &c); err != nil || c != (StorageClaims{TenantID: tenant, Scope: ScopeTenant}) {
+		t.Fatalf("%+v %v", c, err)
+	}
+
+	for _, bad := range []struct {
+		scope, tenant string
+		ttl           time.Duration
+	}{
+		{"tenantendpoint", "", 0},
+		{"Admin", "", 0},
+		{ScopeTenant, "", 0},
+		{ScopeAdmin, tenant, 0},
+		{ScopeTenant, "0123", 0},
+		{ScopeTenant, strings.ToUpper(tenant), 0},
+		{ScopeAdmin, "", -time.Second},
+	} {
+		if _, err := NewStorageClaims(bad.scope, bad.tenant, now, bad.ttl); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}
+
 func TestSignerPEM(t *testing.T) {
 	// openssl genpkey -algorithm ed25519
 	const keyPEM = `-----BEGIN PRIVATE KEY-----

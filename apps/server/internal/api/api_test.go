@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -642,4 +643,40 @@ func TestToConnectError(t *testing.T) {
 	if !errors.As(err, &ce) || ce.Code() != connect.CodeInternal || ce.Message() != "internal error" {
 		t.Errorf("internal: %v", err)
 	}
+}
+
+func TestCreateSchemaOnlyBranch(t *testing.T) {
+	c := newClients(t, testToken)
+	ctx := context.Background()
+	res, err := c.projects.CreateProject(ctx, createProjectRequest("demo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.store.FinishOperations()
+
+	cb := &branchv1.CreateBranchRequest{}
+	cb.SetProjectId(res.GetProject().GetId())
+	cb.SetInitSource(branchv1.InitSource_INIT_SOURCE_SCHEMA_ONLY)
+	cb.SetParentLsn("0/169AD58")
+	_, err = c.branches.CreateBranch(ctx, cb)
+	wantCode(t, "schema-only at an LSN", err, connect.CodeInvalidArgument)
+	cb.ClearParentLsn()
+	cb.SetEndpoint(&endpointv1.ComputeSettings{})
+	br, err := c.branches.CreateBranch(ctx, cb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := br.GetBranch()
+	var actions []operationv1.Action
+	for _, op := range br.GetOperations() {
+		actions = append(actions, op.GetAction())
+	}
+	if b.GetKind() != branchv1.Kind_KIND_SCHEMA_ONLY || b.GetParentId() != "" || !slices.Equal(actions, []operationv1.Action{
+		operationv1.Action_ACTION_CREATE_TIMELINE, operationv1.Action_ACTION_CREATE_SCHEMA_ONLY_BRANCH, operationv1.Action_ACTION_START_COMPUTE,
+	}) {
+		t.Errorf("schema-only branch: %v", br)
+	}
+	cb.SetInitSource(branchv1.InitSource(7))
+	_, err = c.branches.CreateBranch(ctx, cb)
+	wantCode(t, "unknown init source", err, connect.CodeInvalidArgument)
 }

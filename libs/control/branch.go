@@ -18,7 +18,13 @@ type CreateBranchInput struct {
 	// ParentLsn is the branch point; zero means the parent's head, which
 	// the create_timeline job resolves and records.
 	ParentLsn pgident.Lsn
-	Protected bool
+	// SchemaOnly creates a schema-only branch instead (Neon's
+	// init_source "schema-only"): a root branch on a new, empty timeline
+	// that receives the schema of ParentID (the source) as of its head,
+	// with the source's roles and databases but no data. ParentLsn must
+	// be zero.
+	SchemaOnly bool
+	Protected  bool
 	// ExpiresIn makes the branch expire; zero means never.
 	ExpiresIn time.Duration
 	// Endpoint, if set, also creates a read_write endpoint on the branch.
@@ -39,7 +45,10 @@ type BranchResult struct {
 
 // CreateBranch creates a copy-on-write child of a branch with the parent's
 // roles and databases. It schedules create_timeline and, with an endpoint,
-// start_compute. When the parent is protected and the project has
+// start_compute. A schema-only branch (in.SchemaOnly) is a root branch
+// instead: create_timeline bootstraps its timeline, and
+// create_schema_only_branch (handleCreateSchemaBranch) then copies the
+// source's schema into it before the endpoint starts. When the parent is protected and the project has
 // ProtectedChildPasswords, every role the child inherits gets a new
 // password; compute_ctl sets it when the child's compute starts.
 func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateBranchInput) (BranchResult, error) {
@@ -47,6 +56,9 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 		if err := validateName("branch", in.Name, core.MaxBranchNameLen); err != nil {
 			return BranchResult{}, err
 		}
+	}
+	if in.SchemaOnly && in.ParentLsn != 0 {
+		return BranchResult{}, invalidf("a schema-only branch copies the head of its source and takes no parent_lsn")
 	}
 	return mutate(s, ctx, idem, "CreateBranch", in, func(tx core.Tx, at time.Time) (BranchResult, error) {
 		p, err := lockLiveProject(ctx, tx, in.ProjectID)
@@ -60,10 +72,12 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 		if err != nil {
 			return BranchResult{}, err
 		}
-		if err := parent.CanBeParent(); err != nil {
-			return BranchResult{}, err
+		if !in.SchemaOnly {
+			if err := parent.CanBeParent(); err != nil {
+				return BranchResult{}, err
+			}
 		}
-		if err := checkBranchCounts(ctx, tx, &p); err != nil {
+		if err := checkBranchCounts(ctx, tx, &p, in.SchemaOnly); err != nil {
 			return BranchResult{}, err
 		}
 
@@ -89,10 +103,22 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 			CreatedAt:         at,
 			UpdatedAt:         at,
 		}
+		if in.SchemaOnly {
+			// A new root timeline (bootstrapped by create_timeline); the
+			// source is only recorded in the schema copy.
+			tl.AncestorTimelineID, tl.AncestorLsn = pgident.TimelineID{}, 0
+			b.Kind, b.ParentID = core.BranchSchemaOnly, ""
+		}
 		if err := b.SetExpiry(in.ExpiresIn, at, false); err != nil {
 			return BranchResult{}, err
 		}
-		ops := []pendingOp{newOp(at, p.ID, b.ID, "", core.ActionCreateTimeline).withParent(parent.ID)}
+		first := newOp(at, p.ID, b.ID, "", core.ActionCreateTimeline).withParent(b.ParentID)
+		ops := []pendingOp{first}
+		last := first
+		if in.SchemaOnly {
+			last = newOp(at, p.ID, b.ID, "", core.ActionCreateSchemaBranch).withParent(parent.ID).after(first)
+			ops = append(ops, last)
+		}
 		var eps []core.Endpoint
 		if in.Endpoint != nil {
 			ep, err := s.planEndpoint(&p, &b, core.EndpointReadWrite, *in.Endpoint, at)
@@ -100,7 +126,11 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 				return BranchResult{}, err
 			}
 			eps = append(eps, ep)
-			ops = append(ops, newOp(at, p.ID, b.ID, ep.ID, core.ActionStartCompute))
+			start := newOp(at, p.ID, b.ID, ep.ID, core.ActionStartCompute)
+			if in.SchemaOnly {
+				start = start.after(last)
+			}
+			ops = append(ops, start)
 		}
 		if err := tx.CreateTimeline(ctx, &tl); err != nil {
 			return BranchResult{}, err
@@ -125,6 +155,15 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 		created, err := s.schedule(ctx, tx, p.ID, ops...)
 		if err != nil {
 			return BranchResult{}, err
+		}
+		// After schedule: the copy references its Operation.
+		if in.SchemaOnly {
+			cp := core.SchemaCopy{
+				BranchID: b.ID, OperationID: last.op.ID, ProjectID: p.ID, SourceBranchID: parent.ID, CreatedAt: at,
+			}
+			if err := tx.CreateSchemaCopy(ctx, &cp); err != nil {
+				return BranchResult{}, err
+			}
 		}
 		return BranchResult{Branch: b, Endpoints: eps, Operations: created, RolePasswords: passwords}, nil
 	})
@@ -168,11 +207,11 @@ func (s *Service) parentBranch(ctx context.Context, tx core.Tx, p *core.Project,
 	return core.Branch{}, notFoundf("project %s has no default branch", p.ID)
 }
 
-// checkBranchCounts checks that one more unarchived child branch fits the
-// project's limits.
-func checkBranchCounts(ctx context.Context, tx core.Tx, p *core.Project) error {
+// checkBranchCounts checks that one more unarchived branch, a root one if
+// root is set, fits the project's limits.
+func checkBranchCounts(ctx context.Context, tx core.Tx, p *core.Project, root bool) error {
 	l := p.Limits
-	if l.MaxBranches == 0 && l.MaxUnarchivedBranches == 0 {
+	if l.MaxBranches == 0 && l.MaxUnarchivedBranches == 0 && (!root || l.MaxRootBranches == 0) {
 		return nil
 	}
 	c, err := tx.CountBranches(ctx, p.ID)
@@ -184,6 +223,9 @@ func checkBranchCounts(ctx context.Context, tx core.Tx, p *core.Project) error {
 	}
 	if l.MaxUnarchivedBranches > 0 && c.Unarchived >= l.MaxUnarchivedBranches {
 		return limitf("project %s already has %d unarchived branches", p.ID, c.Unarchived)
+	}
+	if root && l.MaxRootBranches > 0 && c.Roots >= l.MaxRootBranches {
+		return limitf("project %s already has %d root branches", p.ID, c.Roots)
 	}
 	return nil
 }

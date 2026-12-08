@@ -12,11 +12,12 @@ import (
 // runner (libs/jobs). Actions without a handler fail when they run.
 func (c *Computes) OperationHandlers() map[core.OperationAction]core.OperationHandler {
 	return map[core.OperationAction]core.OperationHandler{
-		core.ActionStartCompute:   core.OperationHandlerFunc(c.handleStartCompute),
-		core.ActionSuspendCompute: core.OperationHandlerFunc(c.handleSuspendCompute),
-		core.ActionSuspendProject: core.OperationHandlerFunc(c.handleSuspendProject),
-		core.ActionApplyConfig:    core.OperationHandlerFunc(c.handleApplyConfig),
-		core.ActionRestartCompute: core.OperationHandlerFunc(c.handleRestartCompute),
+		core.ActionStartCompute:       core.OperationHandlerFunc(c.handleStartCompute),
+		core.ActionSuspendCompute:     core.OperationHandlerFunc(c.handleSuspendCompute),
+		core.ActionSuspendProject:     core.OperationHandlerFunc(c.handleSuspendProject),
+		core.ActionApplyConfig:        core.OperationHandlerFunc(c.handleApplyConfig),
+		core.ActionRestartCompute:     core.OperationHandlerFunc(c.handleRestartCompute),
+		core.ActionCreateSchemaBranch: core.OperationHandlerFunc(c.handleCreateSchemaBranch),
 	}
 }
 

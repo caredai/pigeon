@@ -23,7 +23,8 @@ func newOp(at time.Time, projectID, branchID, endpointID string, action core.Ope
 }
 
 // withParent records the parent branch of a create_timeline Operation, or
-// the source branch of a restore_branch Operation.
+// the source branch of a restore_branch or create_schema_only_branch
+// Operation.
 func (p pendingOp) withParent(parentID string) pendingOp {
 	p.parentID = parentID
 	return p
@@ -70,6 +71,14 @@ func checkConflicts(ctx context.Context, tx core.Tx, projectID string, ops []pen
 			switch {
 			case err == nil:
 				parentID = rs.SourceBranchID
+			case !errors.Is(err, core.ErrNotFound):
+				return err
+			}
+		case core.ActionCreateSchemaBranch:
+			cp, err := tx.GetSchemaCopy(ctx, r.BranchID)
+			switch {
+			case err == nil:
+				parentID = cp.SourceBranchID
 			case !errors.Is(err, core.ErrNotFound):
 				return err
 			}

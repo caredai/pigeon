@@ -671,3 +671,121 @@ func TestLoop(t *testing.T) {
 		t.Errorf("endpoint after wake-up: %s %v", st, err)
 	}
 }
+
+// TestSchemaOnly creates a schema-only branch (init_source schema-only) of
+// a project's main branch: its compute must have the source's schema,
+// owned by the project's role, with no rows, no trace of the load's
+// temporary superuser, and neon.max_cluster_size set from the project's
+// max_schema_only_branch_bytes.
+func TestSchemaOnly(t *testing.T) {
+	s := newStack(t)
+	ctx := context.Background()
+	pgVersion := integer(t, "PIGEON_E2E_PG_VERSION", 19)
+
+	created, err := s.projects.CreateProject(ctx, projectv1.CreateProjectRequest_builder{
+		Name:      proto.String(fmt.Sprintf("e2e-schema-%d", time.Now().Unix())),
+		PgVersion: proto.Int32(int32(pgVersion)),
+		Limits: projectv1.ProjectLimits_builder{
+			MaxCu: proto.Float64(2), MaxSchemaOnlyBranchBytes: proto.Int64(512 << 20),
+		}.Build(),
+		Defaults: projectv1.ProjectDefaults_builder{
+			MinCu: proto.Float64(0.25), MaxCu: proto.Float64(1),
+			SuspendTimeoutSeconds: proto.Int64(int64(suspendTimeout / time.Second)),
+		}.Build(),
+	}.Build())
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	projectID, epID := created.GetProject().GetId(), created.GetEndpoint().GetId()
+	t.Cleanup(func() {
+		_, err := s.projects.DeleteProject(context.Background(), projectv1.DeleteProjectRequest_builder{ProjectId: proto.String(projectID)}.Build())
+		if err != nil {
+			t.Errorf("delete project %s: %v", projectID, err)
+		}
+	})
+	octx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	err = s.wait(octx, projectID, created.GetOperations(), 200*time.Millisecond)
+	cancel()
+	if err != nil {
+		t.Fatalf("project operations: %v", err)
+	}
+	var uri string
+	for _, u := range created.GetConnectionUris() {
+		if !u.GetPooled() {
+			uri = u.GetUri()
+		}
+	}
+	pu, err := url.Parse(uri)
+	if err != nil || created.GetPassword() == "" {
+		t.Fatalf("CreateProject returned no usable connection URI (%v)", err)
+	}
+	domain := strings.TrimPrefix(pu.Hostname(), epID+".")
+	role, database := created.GetRole().GetName(), created.GetDatabase().GetName()
+
+	c, _ := s.conn(ctx, t, uri)
+	for _, q := range []string{
+		"CREATE SCHEMA app",
+		"CREATE TYPE app.mood AS ENUM ('ok', 'sad')",
+		"CREATE TABLE app.items (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, mood app.mood, note text)",
+		"CREATE INDEX items_note ON app.items (note)",
+		"INSERT INTO app.items (mood, note) SELECT 'ok', 'row ' || g FROM generate_series(1, 1000) g",
+		"CREATE VIEW app.sad AS SELECT * FROM app.items WHERE mood = 'sad'",
+		`CREATE FUNCTION app.double(x int) RETURNS int LANGUAGE plpgsql AS $f$ BEGIN RETURN x * 2; END $f$`,
+		"CREATE FUNCTION app.triple(x int) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT x * 3; END",
+		"COMMENT ON TABLE app.items IS 'copied'",
+	} {
+		exec(ctx, t, c, q)
+	}
+	_ = c.Close(ctx)
+
+	br, err := s.branches.CreateBranch(ctx, branchv1.CreateBranchRequest_builder{
+		ProjectId:  proto.String(projectID),
+		Name:       proto.String("schema"),
+		InitSource: branchv1.InitSource_INIT_SOURCE_SCHEMA_ONLY.Enum(),
+		Endpoint: endpointv1.ComputeSettings_builder{
+			SuspendTimeoutSeconds: proto.Int64(int64(suspendTimeout / time.Second)),
+		}.Build(),
+	}.Build())
+	if err != nil {
+		t.Fatalf("create schema-only branch: %v", err)
+	}
+	if k := br.GetBranch().GetParentId(); k != "" {
+		t.Errorf("schema-only branch has parent %q", k)
+	}
+	start := time.Now()
+	octx, cancel = context.WithTimeout(ctx, 10*time.Minute)
+	err = s.wait(octx, projectID, br.GetOperations(), time.Second)
+	cancel()
+	if err != nil {
+		t.Fatalf("schema-only branch operations: %v", err)
+	}
+	t.Logf("schema-only branch ready in %v", time.Since(start))
+
+	bc, _ := s.conn(ctx, t, pgident.ConnString(role, created.GetPassword(), br.GetEndpoints()[0].GetId(), domain, database, false))
+	defer func() { _ = bc.Close(ctx) }()
+	var rows, double, triple int
+	var owner, comment, restoreRoles, capMB string
+	for _, q := range []struct {
+		sql  string
+		dest []any
+	}{
+		{"SELECT count(*) FROM app.items", []any{&rows}},
+		{"SELECT app.double(21), app.triple(2)", []any{&double, &triple}},
+		{"SELECT tableowner, obj_description('app.items'::regclass) FROM pg_tables WHERE schemaname = 'app' AND tablename = 'items'", []any{&owner, &comment}},
+		{"SELECT count(*)::text FROM pg_roles WHERE rolname = 'pigeon_schema_restore'", []any{&restoreRoles}},
+		{"SHOW neon.max_cluster_size", []any{&capMB}},
+	} {
+		if err := bc.QueryRow(ctx, q.sql).Scan(q.dest...); err != nil {
+			t.Fatalf("%s: %v", q.sql, err)
+		}
+	}
+	if rows != 0 || double != 42 || triple != 6 || owner != role || comment != "copied" || restoreRoles != "0" || capMB != "512MB" {
+		t.Errorf("schema-only branch: rows %d, double %d, triple %d, owner %q (want %q), comment %q, restore roles %s, cap %s",
+			rows, double, triple, owner, role, comment, restoreRoles, capMB)
+	}
+	exec(ctx, t, bc, "INSERT INTO app.items (mood, note) VALUES ('sad', 'branch')")
+	var sad int
+	if err := bc.QueryRow(ctx, "SELECT count(*) FROM app.sad").Scan(&sad); err != nil || sad != 1 {
+		t.Errorf("view on the schema-only branch: %d %v", sad, err)
+	}
+}

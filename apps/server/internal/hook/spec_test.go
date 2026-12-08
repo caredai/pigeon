@@ -214,6 +214,22 @@ func TestSpecInputPrewarm(t *testing.T) {
 	if _, err := hook.SpecInput(&cc, &st, pw); err == nil {
 		t.Fatal("mint failure accepted")
 	}
+
+	// The target compute of a schema copy gets the restore role as a
+	// superuser, first, and does not prewarm.
+	cc.RestoreRole = &core.Role{Name: core.SchemaRestoreRole, SCRAMVerifier: cc.Roles[0].SCRAMVerifier}
+	in, err = hook.SpecInput(&cc, &st, pw)
+	if err != nil || in.Autoprewarm || in.EndpointStorageAddr != "" {
+		t.Fatalf("restore: %+v %v", in, err)
+	}
+	if s, err = computespec.Build(in); err != nil {
+		t.Fatal(err)
+	}
+	r := s.Cluster.Roles[0]
+	if r.Name != core.SchemaRestoreRole || len(r.Options) != 1 || r.Options[0].Name != "SUPERUSER" || r.Options[0].Value != nil ||
+		len(s.Cluster.Roles) != len(cc.Roles)+1 {
+		t.Fatalf("roles %+v", s.Cluster.Roles)
+	}
 }
 
 func TestSpecInputStatic(t *testing.T) {

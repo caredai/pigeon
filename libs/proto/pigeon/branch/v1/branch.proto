@@ -37,7 +37,9 @@ enum Kind {
 
 service BranchService {
   // Creates a child branch (create_timeline) and, with endpoint settings,
-  // a read_write endpoint on it (start_compute).
+  // a read_write endpoint on it (start_compute). With init_source
+  // INIT_SOURCE_SCHEMA_ONLY it creates a schema-only root branch instead
+  // (create_timeline, then create_schema_only_branch).
   rpc CreateBranch(CreateBranchRequest) returns (CreateBranchResponse) {
     option (google.api.http) = {
       post: "/v1/projects/{project_id}/branches"
@@ -107,8 +109,24 @@ message CreateBranchRequest {
   bool protected = 5;
   // Makes the branch expire this long after creation.
   google.protobuf.Duration expires_in = 6 [(buf.validate.field).duration.gt = {}];
-  // Also create a read_write endpoint with these settings.
+  // Also create a read_write endpoint with these settings. On a
+  // schema-only branch it starts once the schema is copied.
   pigeon.endpoint.v1.ComputeSettings endpoint = 7;
+  // What the branch starts with; default: INIT_SOURCE_PARENT_DATA.
+  InitSource init_source = 8 [(buf.validate.field).enum.defined_only = true];
+}
+
+// What a new branch starts with (Neon's init_source).
+enum InitSource {
+  INIT_SOURCE_UNSPECIFIED = 0;
+  // A copy-on-write child of the parent at parent_lsn.
+  INIT_SOURCE_PARENT_DATA = 1;
+  // A root branch (kind KIND_SCHEMA_ONLY) with the schema, roles and
+  // databases of parent_id as of its head, but none of its data
+  // (create_schema_only_branch). parent_lsn must be empty. It cannot be
+  // reset or restored, and the project's max_schema_only_branch_bytes caps
+  // its size.
+  INIT_SOURCE_SCHEMA_ONLY = 2;
 }
 
 message CreateBranchResponse {

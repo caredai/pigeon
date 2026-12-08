@@ -31,6 +31,7 @@ import (
 	"github.com/caredai/pigeon/libs/jobs"
 	"github.com/caredai/pigeon/libs/metering"
 	"github.com/caredai/pigeon/libs/neon/computespec"
+	"github.com/caredai/pigeon/libs/neon/schemaload"
 	"github.com/caredai/pigeon/libs/neon/storcon"
 	"github.com/caredai/pigeon/libs/pgident"
 	"github.com/caredai/pigeon/libs/runtime/docker"
@@ -243,6 +244,9 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		WakeTimeout: cfg.WakeTimeout,
 		History:     historyReader(cfg, signer),
 		Archiver:    timelineArchiver(cfg, signer),
+		SchemaDump:  ComputeCtlSchemaDump(signer, hc),
+		SchemaLoad:  schemaload.Loader{},
+		RoleSecret:  roleSecret,
 	})
 
 	var (

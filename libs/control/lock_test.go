@@ -1,6 +1,7 @@
 package control
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/caredai/pigeon/libs/core"
@@ -84,5 +85,17 @@ func TestConflictMatrix(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestSchemaOnlyLocks(t *testing.T) {
+	op := core.Operation{Action: core.ActionCreateSchemaBranch, BranchID: "b"}
+	got := LocksFor(op, "src")
+	want := []Lock{{BranchID: "b", Mode: Exclusive}, {BranchID: "src", Mode: Shared}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("locks %+v", got)
+	}
+	if got := LocksFor(op, ""); len(got) != 1 {
+		t.Fatalf("without source: %+v", got)
 	}
 }

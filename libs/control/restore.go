@@ -221,7 +221,7 @@ func (s *Service) restoreBranch(ctx context.Context, tx core.Tx, p *core.Project
 				return BranchResult{}, fmt.Errorf("%w: branch name %q is taken", core.ErrAlreadyExists, preserve)
 			}
 		}
-		if err := checkBranchCounts(ctx, tx, p); err != nil {
+		if err := checkBranchCounts(ctx, tx, p, false); err != nil {
 			return BranchResult{}, err
 		}
 		restore.BackupBranchID, restore.BackupBranchName = newID(), preserve

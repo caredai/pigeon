@@ -105,7 +105,18 @@ func SpecInput(cc *control.ComputeConfig, st *Storage, pw *Prewarm) (computespec
 	case cc.Endpoint.Type == core.EndpointReadOnly:
 		mode.Kind = computespec.ModeReplica
 	}
-	roles := make([]computespec.Role, 0, len(cc.Roles))
+	roles := make([]computespec.Role, 0, len(cc.Roles)+1)
+	if r := cc.RestoreRole; r != nil {
+		// compute_ctl creates spec roles as its own superuser and splices
+		// options into CREATE ROLE unquoted (compute_tools/src/spec_apply.rs
+		// CreateRole, pg_helpers.rs to_pg_option), so this role is a real
+		// superuser: the schema load needs one to assign every object to
+		// its owner (architecture §4.1).
+		roles = append(roles, computespec.Role{
+			Name: r.Name, EncryptedPassword: &r.SCRAMVerifier,
+			Options: []computespec.GenericOption{{Name: "SUPERUSER"}},
+		})
+	}
 	for _, r := range cc.Roles {
 		roles = append(roles, computespec.Role{Name: r.Name, EncryptedPassword: &r.SCRAMVerifier})
 	}
@@ -135,7 +146,7 @@ func SpecInput(cc *control.ComputeConfig, st *Storage, pw *Prewarm) (computespec
 		SuspendTimeoutSeconds: cc.SuspendTimeoutSeconds,
 		DropSubscriptions:     cc.InheritedData && mode.Kind == computespec.ModePrimary,
 	}
-	if pw == nil || pw.Addr == "" || mode.Kind != computespec.ModePrimary {
+	if pw == nil || pw.Addr == "" || mode.Kind != computespec.ModePrimary || cc.RestoreRole != nil {
 		return in, nil
 	}
 	tok, err := pw.Mint(cc.Project.TenantID, cc.Branch.CurrentTimelineID, cc.Endpoint.ID)

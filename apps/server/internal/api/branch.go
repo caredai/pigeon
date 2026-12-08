@@ -16,11 +16,12 @@ type branchServer struct{ *Handler }
 
 func (s branchServer) CreateBranch(ctx context.Context, req *branchv1.CreateBranchRequest) (*branchv1.CreateBranchResponse, error) {
 	in := control.CreateBranchInput{
-		ProjectID: req.GetProjectId(),
-		Name:      req.GetName(),
-		ParentID:  req.GetParentId(),
-		Protected: req.GetProtected(),
-		ExpiresIn: req.GetExpiresIn().AsDuration(),
+		ProjectID:  req.GetProjectId(),
+		Name:       req.GetName(),
+		ParentID:   req.GetParentId(),
+		Protected:  req.GetProtected(),
+		ExpiresIn:  req.GetExpiresIn().AsDuration(),
+		SchemaOnly: req.GetInitSource() == branchv1.InitSource_INIT_SOURCE_SCHEMA_ONLY,
 	}
 	if req.HasParentLsn() {
 		lsn, err := pgident.ParseLsn(req.GetParentLsn())

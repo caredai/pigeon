@@ -488,8 +488,14 @@ components:
           $ref: '#/components/schemas/google.protobuf.Duration'
         endpoint:
           title: endpoint
-          description: Also create a read_write endpoint with these settings.
+          description: |-
+            Also create a read_write endpoint with these settings. On a
+             schema-only branch it starts once the schema is copied.
           $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeSettings'
+        initSource:
+          title: init_source
+          description: 'What the branch starts with; default: INIT_SOURCE_PARENT_DATA.'
+          $ref: '#/components/schemas/pigeon.branch.v1.InitSource'
       title: CreateBranchRequest
       required:
         - projectId
@@ -584,6 +590,14 @@ components:
           title: endpoints
       title: GetBranchResponse
       additionalProperties: false
+    pigeon.branch.v1.InitSource:
+      type: string
+      title: InitSource
+      enum:
+        - INIT_SOURCE_UNSPECIFIED
+        - INIT_SOURCE_PARENT_DATA
+        - INIT_SOURCE_SCHEMA_ONLY
+      description: What a new branch starts with (Neon's init_source).
     pigeon.branch.v1.Kind:
       type: string
       title: Kind
@@ -1945,7 +1959,9 @@ paths:
       summary: CreateBranch
       description: |-
         Creates a child branch (create_timeline) and, with endpoint settings,
-         a read_write endpoint on it (start_compute).
+         a read_write endpoint on it (start_compute). With init_source
+         INIT_SOURCE_SCHEMA_ONLY it creates a schema-only root branch instead
+         (create_timeline, then create_schema_only_branch).
       operationId: pigeon.branch.v1.BranchService.CreateBranch
       parameters:
         - name: projectId
@@ -1988,8 +2004,14 @@ paths:
                   $ref: '#/components/schemas/google.protobuf.Duration'
                 endpoint:
                   title: endpoint
-                  description: Also create a read_write endpoint with these settings.
+                  description: |-
+                    Also create a read_write endpoint with these settings. On a
+                     schema-only branch it starts once the schema is copied.
                   $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeSettings'
+                initSource:
+                  title: init_source
+                  description: 'What the branch starts with; default: INIT_SOURCE_PARENT_DATA.'
+                  $ref: '#/components/schemas/pigeon.branch.v1.InitSource'
               title: CreateBranchRequest
               additionalProperties: false
         required: true

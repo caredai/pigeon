@@ -88,6 +88,12 @@ type ComputesConfig struct {
 	// Archiver unarchives an archived branch before a compute starts on
 	// it; nil fails such a start.
 	Archiver core.TimelineArchiver
+	// SchemaDump, SchemaLoad and RoleSecret copy the schema of a
+	// schema-only branch (handleCreateSchemaBranch, which also needs
+	// History); without all of them its Operation fails.
+	SchemaDump SchemaDumpFunc
+	SchemaLoad core.SchemaLoader
+	RoleSecret RoleSecretFunc
 }
 
 // Computes serves the synchronous data-plane paths: the proxy's
@@ -213,6 +219,10 @@ type ComputeConfig struct {
 	// Branch.CurrentTimelineID (the timeline it was started on) as of
 	// this LSN, read-only.
 	StaticLsn pgident.Lsn
+	// RestoreRole is set only on the target compute of a schema copy:
+	// core.SchemaRestoreRole with the verifier of this attempt's
+	// password, which the spec creates as a superuser.
+	RestoreRole *core.Role
 }
 
 // ComputeConfig returns the configuration of the compute with computeID.
@@ -225,6 +235,9 @@ func (c *Computes) ComputeConfig(ctx context.Context, computeID string) (Compute
 		ep, err := tx.GetEndpointByComputeID(ctx, computeID)
 		if errors.Is(err, core.ErrNotFound) {
 			out, err = c.timeTravelConfig(ctx, tx, computeID, err)
+			if errors.Is(err, core.ErrNotFound) {
+				out, err = c.schemaCopyConfig(ctx, tx, computeID, err)
+			}
 			return err
 		}
 		if err != nil {
@@ -303,6 +316,9 @@ func (c *Computes) loadConfig(ctx context.Context, tx core.Tx, ep core.Endpoint)
 				computeplan.ApplyReplicaFloor(out.Settings, computeplan.PostgresSettings(rw.Bounds, c.cfg.ComputeLimits))
 			}
 		}
+	}
+	if err := applySchemaOnly(ctx, tx, &out); err != nil {
+		return ComputeConfig{}, err
 	}
 	return out, nil
 }
@@ -421,6 +437,9 @@ func (c *Computes) wake(ctx context.Context, endpointID string) (Wake, error) {
 			return c.startAndWait(ctx, ep, false)
 
 		case core.ComputeInit, core.ComputeIdle, core.ComputeFailed:
+			if err := c.settleSchemaCopy(ctx, &b); err != nil {
+				return Wake{}, err
+			}
 			next, ok, err := c.claim(ctx, ep, &p, &b)
 			if err != nil {
 				return Wake{}, err
@@ -463,6 +482,9 @@ func (c *Computes) claim(ctx context.Context, ep core.Endpoint, p *core.Project,
 			return err
 		}
 		*b = cur
+		if err := checkSchemaCopy(ctx, tx, b); err != nil {
+			return err
+		}
 		if !b.Default && p.Limits.MaxActiveComputes > 0 {
 			n, err := tx.CountActiveComputes(ctx, p.ID)
 			if err != nil {

@@ -58,7 +58,9 @@ const (
 // BranchServiceClient is a client for the pigeon.branch.v1.BranchService service.
 type BranchServiceClient interface {
 	// Creates a child branch (create_timeline) and, with endpoint settings,
-	// a read_write endpoint on it (start_compute).
+	// a read_write endpoint on it (start_compute). With init_source
+	// INIT_SOURCE_SCHEMA_ONLY it creates a schema-only root branch instead
+	// (create_timeline, then create_schema_only_branch).
 	CreateBranch(context.Context, *v1.CreateBranchRequest) (*v1.CreateBranchResponse, error)
 	GetBranch(context.Context, *v1.GetBranchRequest) (*v1.GetBranchResponse, error)
 	ListBranches(context.Context, *v1.ListBranchesRequest) (*v1.ListBranchesResponse, error)
@@ -218,7 +220,9 @@ func (c *branchServiceClient) ResetBranch(ctx context.Context, req *v1.ResetBran
 // BranchServiceHandler is an implementation of the pigeon.branch.v1.BranchService service.
 type BranchServiceHandler interface {
 	// Creates a child branch (create_timeline) and, with endpoint settings,
-	// a read_write endpoint on it (start_compute).
+	// a read_write endpoint on it (start_compute). With init_source
+	// INIT_SOURCE_SCHEMA_ONLY it creates a schema-only root branch instead
+	// (create_timeline, then create_schema_only_branch).
 	CreateBranch(context.Context, *v1.CreateBranchRequest) (*v1.CreateBranchResponse, error)
 	GetBranch(context.Context, *v1.GetBranchRequest) (*v1.GetBranchResponse, error)
 	ListBranches(context.Context, *v1.ListBranchesRequest) (*v1.ListBranchesResponse, error)

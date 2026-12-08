@@ -550,7 +550,9 @@ func (s *Sweeper) computeGone(ctx context.Context, ep core.Endpoint) (bool, erro
 }
 
 // stopOrphans stops computes whose endpoint is deleted or unknown. Live
-// endpoints are left alone: a wake-up may be replacing their compute.
+// endpoints are left alone: a wake-up may be replacing their compute, and
+// so are Time Travel computes and the temporary computes of an unfinished
+// schema copy.
 func (s *Sweeper) stopOrphans(ctx context.Context) error {
 	insts, err := s.runtime.ListComputes(ctx)
 	if err != nil {
@@ -566,6 +568,11 @@ func (s *Sweeper) stopOrphans(ctx context.Context) error {
 				if tt, err2 := tx.GetTimeTravelCompute(ctx, inst.ComputeID); err2 == nil && tt.RuntimeKey == inst.EndpointID {
 					return nil
 				} else if !errors.Is(err2, core.ErrNotFound) {
+					return err2
+				}
+				// A schema copy's temporary compute: its Operation owns
+				// it until it ends.
+				if active, err2 := schemaCopyActive(ctx, tx, inst.ComputeID); err2 != nil || active {
 					return err2
 				}
 			}

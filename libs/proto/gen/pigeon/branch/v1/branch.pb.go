@@ -73,6 +73,57 @@ func (x Kind) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
+// What a new branch starts with (Neon's init_source).
+type InitSource int32
+
+const (
+	InitSource_INIT_SOURCE_UNSPECIFIED InitSource = 0
+	// A copy-on-write child of the parent at parent_lsn.
+	InitSource_INIT_SOURCE_PARENT_DATA InitSource = 1
+	// A root branch (kind KIND_SCHEMA_ONLY) with the schema, roles and
+	// databases of parent_id as of its head, but none of its data
+	// (create_schema_only_branch). parent_lsn must be empty. It cannot be
+	// reset or restored, and the project's max_schema_only_branch_bytes caps
+	// its size.
+	InitSource_INIT_SOURCE_SCHEMA_ONLY InitSource = 2
+)
+
+// Enum value maps for InitSource.
+var (
+	InitSource_name = map[int32]string{
+		0: "INIT_SOURCE_UNSPECIFIED",
+		1: "INIT_SOURCE_PARENT_DATA",
+		2: "INIT_SOURCE_SCHEMA_ONLY",
+	}
+	InitSource_value = map[string]int32{
+		"INIT_SOURCE_UNSPECIFIED": 0,
+		"INIT_SOURCE_PARENT_DATA": 1,
+		"INIT_SOURCE_SCHEMA_ONLY": 2,
+	}
+)
+
+func (x InitSource) Enum() *InitSource {
+	p := new(InitSource)
+	*p = x
+	return p
+}
+
+func (x InitSource) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (InitSource) Descriptor() protoreflect.EnumDescriptor {
+	return file_pigeon_branch_v1_branch_proto_enumTypes[1].Descriptor()
+}
+
+func (InitSource) Type() protoreflect.EnumType {
+	return &file_pigeon_branch_v1_branch_proto_enumTypes[1]
+}
+
+func (x InitSource) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
 // A Branch is a copy-on-write line of a project's data. Its storage is a
 // Neon timeline that restores may swap; the branch ID stays stable.
 type Branch struct {
@@ -461,6 +512,7 @@ type CreateBranchRequest struct {
 	xxx_hidden_Protected   bool                   `protobuf:"varint,5,opt,name=protected"`
 	xxx_hidden_ExpiresIn   *durationpb.Duration   `protobuf:"bytes,6,opt,name=expires_in,json=expiresIn"`
 	xxx_hidden_Endpoint    *v1.ComputeSettings    `protobuf:"bytes,7,opt,name=endpoint"`
+	xxx_hidden_InitSource  InitSource             `protobuf:"varint,8,opt,name=init_source,json=initSource,enum=pigeon.branch.v1.InitSource"`
 	XXX_raceDetectHookData protoimpl.RaceDetectHookData
 	XXX_presence           [1]uint32
 	unknownFields          protoimpl.UnknownFields
@@ -553,29 +605,38 @@ func (x *CreateBranchRequest) GetEndpoint() *v1.ComputeSettings {
 	return nil
 }
 
+func (x *CreateBranchRequest) GetInitSource() InitSource {
+	if x != nil {
+		if protoimpl.X.Present(&(x.XXX_presence[0]), 7) {
+			return x.xxx_hidden_InitSource
+		}
+	}
+	return InitSource_INIT_SOURCE_UNSPECIFIED
+}
+
 func (x *CreateBranchRequest) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
 }
 
 func (x *CreateBranchRequest) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
 }
 
 func (x *CreateBranchRequest) SetParentId(v string) {
 	x.xxx_hidden_ParentId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
 }
 
 func (x *CreateBranchRequest) SetParentLsn(v string) {
 	x.xxx_hidden_ParentLsn = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 8)
 }
 
 func (x *CreateBranchRequest) SetProtected(v bool) {
 	x.xxx_hidden_Protected = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 8)
 }
 
 func (x *CreateBranchRequest) SetExpiresIn(v *durationpb.Duration) {
@@ -584,6 +645,11 @@ func (x *CreateBranchRequest) SetExpiresIn(v *durationpb.Duration) {
 
 func (x *CreateBranchRequest) SetEndpoint(v *v1.ComputeSettings) {
 	x.xxx_hidden_Endpoint = v
+}
+
+func (x *CreateBranchRequest) SetInitSource(v InitSource) {
+	x.xxx_hidden_InitSource = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 8)
 }
 
 func (x *CreateBranchRequest) HasProjectId() bool {
@@ -635,6 +701,13 @@ func (x *CreateBranchRequest) HasEndpoint() bool {
 	return x.xxx_hidden_Endpoint != nil
 }
 
+func (x *CreateBranchRequest) HasInitSource() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 7)
+}
+
 func (x *CreateBranchRequest) ClearProjectId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_ProjectId = nil
@@ -668,6 +741,11 @@ func (x *CreateBranchRequest) ClearEndpoint() {
 	x.xxx_hidden_Endpoint = nil
 }
 
+func (x *CreateBranchRequest) ClearInitSource() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 7)
+	x.xxx_hidden_InitSource = InitSource_INIT_SOURCE_UNSPECIFIED
+}
+
 type CreateBranchRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -681,8 +759,11 @@ type CreateBranchRequest_builder struct {
 	Protected *bool
 	// Makes the branch expire this long after creation.
 	ExpiresIn *durationpb.Duration
-	// Also create a read_write endpoint with these settings.
+	// Also create a read_write endpoint with these settings. On a
+	// schema-only branch it starts once the schema is copied.
 	Endpoint *v1.ComputeSettings
+	// What the branch starts with; default: INIT_SOURCE_PARENT_DATA.
+	InitSource *InitSource
 }
 
 func (b0 CreateBranchRequest_builder) Build() *CreateBranchRequest {
@@ -690,27 +771,31 @@ func (b0 CreateBranchRequest_builder) Build() *CreateBranchRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.ParentId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
 		x.xxx_hidden_ParentId = b.ParentId
 	}
 	if b.ParentLsn != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 8)
 		x.xxx_hidden_ParentLsn = b.ParentLsn
 	}
 	if b.Protected != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 8)
 		x.xxx_hidden_Protected = *b.Protected
 	}
 	x.xxx_hidden_ExpiresIn = b.ExpiresIn
 	x.xxx_hidden_Endpoint = b.Endpoint
+	if b.InitSource != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 8)
+		x.xxx_hidden_InitSource = *b.InitSource
+	}
 	return m0
 }
 
@@ -2388,7 +2473,7 @@ const file_pigeon_branch_v1_branch_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"createTime\x12;\n" +
 	"\vupdate_time\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"updateTime\"\xf6\x02\n" +
+	"updateTime\"\xbf\x03\n" +
 	"\x13CreateBranchRequest\x12*\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x12\x1e\n" +
@@ -2400,7 +2485,9 @@ const file_pigeon_branch_v1_branch_proto_rawDesc = "" +
 	"\tprotected\x18\x05 \x01(\bR\tprotected\x12B\n" +
 	"\n" +
 	"expires_in\x18\x06 \x01(\v2\x19.google.protobuf.DurationB\b\xbaH\x05\xaa\x01\x02*\x00R\texpiresIn\x12?\n" +
-	"\bendpoint\x18\a \x01(\v2#.pigeon.endpoint.v1.ComputeSettingsR\bendpoint\"\x8b\x02\n" +
+	"\bendpoint\x18\a \x01(\v2#.pigeon.endpoint.v1.ComputeSettingsR\bendpoint\x12G\n" +
+	"\vinit_source\x18\b \x01(\x0e2\x1c.pigeon.branch.v1.InitSourceB\b\xbaH\x05\x82\x01\x02\x10\x01R\n" +
+	"initSource\"\x8b\x02\n" +
 	"\x14CreateBranchResponse\x120\n" +
 	"\x06branch\x18\x01 \x01(\v2\x18.pigeon.branch.v1.BranchR\x06branch\x12:\n" +
 	"\tendpoints\x18\x02 \x03(\v2\x1c.pigeon.endpoint.v1.EndpointR\tendpoints\x12>\n" +
@@ -2478,7 +2565,12 @@ const file_pigeon_branch_v1_branch_proto_rawDesc = "" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rKIND_STANDARD\x10\x01\x12\x14\n" +
 	"\x10KIND_SCHEMA_ONLY\x10\x02\x12\x0f\n" +
-	"\vKIND_BACKUP\x10\x032\xb6\b\n" +
+	"\vKIND_BACKUP\x10\x03*c\n" +
+	"\n" +
+	"InitSource\x12\x1b\n" +
+	"\x17INIT_SOURCE_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17INIT_SOURCE_PARENT_DATA\x10\x01\x12\x1b\n" +
+	"\x17INIT_SOURCE_SCHEMA_ONLY\x10\x022\xb6\b\n" +
 	"\rBranchService\x12\x8c\x01\n" +
 	"\fCreateBranch\x12%.pigeon.branch.v1.CreateBranchRequest\x1a&.pigeon.branch.v1.CreateBranchResponse\"-\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/projects/{project_id}/branches\x12\x8f\x01\n" +
 	"\tGetBranch\x12\".pigeon.branch.v1.GetBranchRequest\x1a#.pigeon.branch.v1.GetBranchResponse\"9\x82\xd3\xe4\x93\x020\x12./v1/projects/{project_id}/branches/{branch_id}\x90\x02\x01\x12\x8c\x01\n" +
@@ -2489,78 +2581,80 @@ const file_pigeon_branch_v1_branch_proto_rawDesc = "" +
 	"\vResetBranch\x12$.pigeon.branch.v1.ResetBranchRequest\x1a%.pigeon.branch.v1.ResetBranchResponse\"?\x82\xd3\xe4\x93\x029:\x01*\"4/v1/projects/{project_id}/branches/{branch_id}/resetB\xc9\x01\n" +
 	"\x14com.pigeon.branch.v1B\vBranchProtoP\x01ZBgithub.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1;branchv1\xa2\x02\x03PBX\xaa\x02\x10Pigeon.Branch.V1\xca\x02\x10Pigeon\\Branch\\V1\xe2\x02\x1cPigeon\\Branch\\V1\\GPBMetadata\xea\x02\x12Pigeon::Branch::V1b\beditionsp\xe8\a"
 
-var file_pigeon_branch_v1_branch_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_pigeon_branch_v1_branch_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_pigeon_branch_v1_branch_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_pigeon_branch_v1_branch_proto_goTypes = []any{
 	(Kind)(0),                     // 0: pigeon.branch.v1.Kind
-	(*Branch)(nil),                // 1: pigeon.branch.v1.Branch
-	(*CreateBranchRequest)(nil),   // 2: pigeon.branch.v1.CreateBranchRequest
-	(*CreateBranchResponse)(nil),  // 3: pigeon.branch.v1.CreateBranchResponse
-	(*RolePassword)(nil),          // 4: pigeon.branch.v1.RolePassword
-	(*GetBranchRequest)(nil),      // 5: pigeon.branch.v1.GetBranchRequest
-	(*GetBranchResponse)(nil),     // 6: pigeon.branch.v1.GetBranchResponse
-	(*ListBranchesRequest)(nil),   // 7: pigeon.branch.v1.ListBranchesRequest
-	(*ListBranchesResponse)(nil),  // 8: pigeon.branch.v1.ListBranchesResponse
-	(*UpdateBranchRequest)(nil),   // 9: pigeon.branch.v1.UpdateBranchRequest
-	(*UpdateBranchResponse)(nil),  // 10: pigeon.branch.v1.UpdateBranchResponse
-	(*DeleteBranchRequest)(nil),   // 11: pigeon.branch.v1.DeleteBranchRequest
-	(*DeleteBranchResponse)(nil),  // 12: pigeon.branch.v1.DeleteBranchResponse
-	(*RestoreBranchRequest)(nil),  // 13: pigeon.branch.v1.RestoreBranchRequest
-	(*RestoreBranchResponse)(nil), // 14: pigeon.branch.v1.RestoreBranchResponse
-	(*ResetBranchRequest)(nil),    // 15: pigeon.branch.v1.ResetBranchRequest
-	(*ResetBranchResponse)(nil),   // 16: pigeon.branch.v1.ResetBranchResponse
-	(*timestamppb.Timestamp)(nil), // 17: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 18: google.protobuf.Duration
-	(*v1.ComputeSettings)(nil),    // 19: pigeon.endpoint.v1.ComputeSettings
-	(*v1.Endpoint)(nil),           // 20: pigeon.endpoint.v1.Endpoint
-	(*v11.Operation)(nil),         // 21: pigeon.operation.v1.Operation
+	(InitSource)(0),               // 1: pigeon.branch.v1.InitSource
+	(*Branch)(nil),                // 2: pigeon.branch.v1.Branch
+	(*CreateBranchRequest)(nil),   // 3: pigeon.branch.v1.CreateBranchRequest
+	(*CreateBranchResponse)(nil),  // 4: pigeon.branch.v1.CreateBranchResponse
+	(*RolePassword)(nil),          // 5: pigeon.branch.v1.RolePassword
+	(*GetBranchRequest)(nil),      // 6: pigeon.branch.v1.GetBranchRequest
+	(*GetBranchResponse)(nil),     // 7: pigeon.branch.v1.GetBranchResponse
+	(*ListBranchesRequest)(nil),   // 8: pigeon.branch.v1.ListBranchesRequest
+	(*ListBranchesResponse)(nil),  // 9: pigeon.branch.v1.ListBranchesResponse
+	(*UpdateBranchRequest)(nil),   // 10: pigeon.branch.v1.UpdateBranchRequest
+	(*UpdateBranchResponse)(nil),  // 11: pigeon.branch.v1.UpdateBranchResponse
+	(*DeleteBranchRequest)(nil),   // 12: pigeon.branch.v1.DeleteBranchRequest
+	(*DeleteBranchResponse)(nil),  // 13: pigeon.branch.v1.DeleteBranchResponse
+	(*RestoreBranchRequest)(nil),  // 14: pigeon.branch.v1.RestoreBranchRequest
+	(*RestoreBranchResponse)(nil), // 15: pigeon.branch.v1.RestoreBranchResponse
+	(*ResetBranchRequest)(nil),    // 16: pigeon.branch.v1.ResetBranchRequest
+	(*ResetBranchResponse)(nil),   // 17: pigeon.branch.v1.ResetBranchResponse
+	(*timestamppb.Timestamp)(nil), // 18: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 19: google.protobuf.Duration
+	(*v1.ComputeSettings)(nil),    // 20: pigeon.endpoint.v1.ComputeSettings
+	(*v1.Endpoint)(nil),           // 21: pigeon.endpoint.v1.Endpoint
+	(*v11.Operation)(nil),         // 22: pigeon.operation.v1.Operation
 }
 var file_pigeon_branch_v1_branch_proto_depIdxs = []int32{
 	0,  // 0: pigeon.branch.v1.Branch.kind:type_name -> pigeon.branch.v1.Kind
-	17, // 1: pigeon.branch.v1.Branch.expire_time:type_name -> google.protobuf.Timestamp
-	17, // 2: pigeon.branch.v1.Branch.create_time:type_name -> google.protobuf.Timestamp
-	17, // 3: pigeon.branch.v1.Branch.update_time:type_name -> google.protobuf.Timestamp
-	18, // 4: pigeon.branch.v1.CreateBranchRequest.expires_in:type_name -> google.protobuf.Duration
-	19, // 5: pigeon.branch.v1.CreateBranchRequest.endpoint:type_name -> pigeon.endpoint.v1.ComputeSettings
-	1,  // 6: pigeon.branch.v1.CreateBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
-	20, // 7: pigeon.branch.v1.CreateBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
-	21, // 8: pigeon.branch.v1.CreateBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
-	4,  // 9: pigeon.branch.v1.CreateBranchResponse.role_passwords:type_name -> pigeon.branch.v1.RolePassword
-	1,  // 10: pigeon.branch.v1.GetBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
-	20, // 11: pigeon.branch.v1.GetBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
-	1,  // 12: pigeon.branch.v1.ListBranchesResponse.branches:type_name -> pigeon.branch.v1.Branch
-	18, // 13: pigeon.branch.v1.UpdateBranchRequest.expires_in:type_name -> google.protobuf.Duration
-	1,  // 14: pigeon.branch.v1.UpdateBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
-	20, // 15: pigeon.branch.v1.UpdateBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
-	1,  // 16: pigeon.branch.v1.DeleteBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
-	20, // 17: pigeon.branch.v1.DeleteBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
-	21, // 18: pigeon.branch.v1.DeleteBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
-	17, // 19: pigeon.branch.v1.RestoreBranchRequest.source_timestamp:type_name -> google.protobuf.Timestamp
-	1,  // 20: pigeon.branch.v1.RestoreBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
-	20, // 21: pigeon.branch.v1.RestoreBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
-	21, // 22: pigeon.branch.v1.RestoreBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
-	1,  // 23: pigeon.branch.v1.ResetBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
-	20, // 24: pigeon.branch.v1.ResetBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
-	21, // 25: pigeon.branch.v1.ResetBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
-	2,  // 26: pigeon.branch.v1.BranchService.CreateBranch:input_type -> pigeon.branch.v1.CreateBranchRequest
-	5,  // 27: pigeon.branch.v1.BranchService.GetBranch:input_type -> pigeon.branch.v1.GetBranchRequest
-	7,  // 28: pigeon.branch.v1.BranchService.ListBranches:input_type -> pigeon.branch.v1.ListBranchesRequest
-	9,  // 29: pigeon.branch.v1.BranchService.UpdateBranch:input_type -> pigeon.branch.v1.UpdateBranchRequest
-	11, // 30: pigeon.branch.v1.BranchService.DeleteBranch:input_type -> pigeon.branch.v1.DeleteBranchRequest
-	13, // 31: pigeon.branch.v1.BranchService.RestoreBranch:input_type -> pigeon.branch.v1.RestoreBranchRequest
-	15, // 32: pigeon.branch.v1.BranchService.ResetBranch:input_type -> pigeon.branch.v1.ResetBranchRequest
-	3,  // 33: pigeon.branch.v1.BranchService.CreateBranch:output_type -> pigeon.branch.v1.CreateBranchResponse
-	6,  // 34: pigeon.branch.v1.BranchService.GetBranch:output_type -> pigeon.branch.v1.GetBranchResponse
-	8,  // 35: pigeon.branch.v1.BranchService.ListBranches:output_type -> pigeon.branch.v1.ListBranchesResponse
-	10, // 36: pigeon.branch.v1.BranchService.UpdateBranch:output_type -> pigeon.branch.v1.UpdateBranchResponse
-	12, // 37: pigeon.branch.v1.BranchService.DeleteBranch:output_type -> pigeon.branch.v1.DeleteBranchResponse
-	14, // 38: pigeon.branch.v1.BranchService.RestoreBranch:output_type -> pigeon.branch.v1.RestoreBranchResponse
-	16, // 39: pigeon.branch.v1.BranchService.ResetBranch:output_type -> pigeon.branch.v1.ResetBranchResponse
-	33, // [33:40] is the sub-list for method output_type
-	26, // [26:33] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	18, // 1: pigeon.branch.v1.Branch.expire_time:type_name -> google.protobuf.Timestamp
+	18, // 2: pigeon.branch.v1.Branch.create_time:type_name -> google.protobuf.Timestamp
+	18, // 3: pigeon.branch.v1.Branch.update_time:type_name -> google.protobuf.Timestamp
+	19, // 4: pigeon.branch.v1.CreateBranchRequest.expires_in:type_name -> google.protobuf.Duration
+	20, // 5: pigeon.branch.v1.CreateBranchRequest.endpoint:type_name -> pigeon.endpoint.v1.ComputeSettings
+	1,  // 6: pigeon.branch.v1.CreateBranchRequest.init_source:type_name -> pigeon.branch.v1.InitSource
+	2,  // 7: pigeon.branch.v1.CreateBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
+	21, // 8: pigeon.branch.v1.CreateBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
+	22, // 9: pigeon.branch.v1.CreateBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
+	5,  // 10: pigeon.branch.v1.CreateBranchResponse.role_passwords:type_name -> pigeon.branch.v1.RolePassword
+	2,  // 11: pigeon.branch.v1.GetBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
+	21, // 12: pigeon.branch.v1.GetBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
+	2,  // 13: pigeon.branch.v1.ListBranchesResponse.branches:type_name -> pigeon.branch.v1.Branch
+	19, // 14: pigeon.branch.v1.UpdateBranchRequest.expires_in:type_name -> google.protobuf.Duration
+	2,  // 15: pigeon.branch.v1.UpdateBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
+	21, // 16: pigeon.branch.v1.UpdateBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
+	2,  // 17: pigeon.branch.v1.DeleteBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
+	21, // 18: pigeon.branch.v1.DeleteBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
+	22, // 19: pigeon.branch.v1.DeleteBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
+	18, // 20: pigeon.branch.v1.RestoreBranchRequest.source_timestamp:type_name -> google.protobuf.Timestamp
+	2,  // 21: pigeon.branch.v1.RestoreBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
+	21, // 22: pigeon.branch.v1.RestoreBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
+	22, // 23: pigeon.branch.v1.RestoreBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
+	2,  // 24: pigeon.branch.v1.ResetBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
+	21, // 25: pigeon.branch.v1.ResetBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
+	22, // 26: pigeon.branch.v1.ResetBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
+	3,  // 27: pigeon.branch.v1.BranchService.CreateBranch:input_type -> pigeon.branch.v1.CreateBranchRequest
+	6,  // 28: pigeon.branch.v1.BranchService.GetBranch:input_type -> pigeon.branch.v1.GetBranchRequest
+	8,  // 29: pigeon.branch.v1.BranchService.ListBranches:input_type -> pigeon.branch.v1.ListBranchesRequest
+	10, // 30: pigeon.branch.v1.BranchService.UpdateBranch:input_type -> pigeon.branch.v1.UpdateBranchRequest
+	12, // 31: pigeon.branch.v1.BranchService.DeleteBranch:input_type -> pigeon.branch.v1.DeleteBranchRequest
+	14, // 32: pigeon.branch.v1.BranchService.RestoreBranch:input_type -> pigeon.branch.v1.RestoreBranchRequest
+	16, // 33: pigeon.branch.v1.BranchService.ResetBranch:input_type -> pigeon.branch.v1.ResetBranchRequest
+	4,  // 34: pigeon.branch.v1.BranchService.CreateBranch:output_type -> pigeon.branch.v1.CreateBranchResponse
+	7,  // 35: pigeon.branch.v1.BranchService.GetBranch:output_type -> pigeon.branch.v1.GetBranchResponse
+	9,  // 36: pigeon.branch.v1.BranchService.ListBranches:output_type -> pigeon.branch.v1.ListBranchesResponse
+	11, // 37: pigeon.branch.v1.BranchService.UpdateBranch:output_type -> pigeon.branch.v1.UpdateBranchResponse
+	13, // 38: pigeon.branch.v1.BranchService.DeleteBranch:output_type -> pigeon.branch.v1.DeleteBranchResponse
+	15, // 39: pigeon.branch.v1.BranchService.RestoreBranch:output_type -> pigeon.branch.v1.RestoreBranchResponse
+	17, // 40: pigeon.branch.v1.BranchService.ResetBranch:output_type -> pigeon.branch.v1.ResetBranchResponse
+	34, // [34:41] is the sub-list for method output_type
+	27, // [27:34] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_pigeon_branch_v1_branch_proto_init() }
@@ -2573,7 +2667,7 @@ func file_pigeon_branch_v1_branch_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pigeon_branch_v1_branch_proto_rawDesc), len(file_pigeon_branch_v1_branch_proto_rawDesc)),
-			NumEnums:      1,
+			NumEnums:      2,
 			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,

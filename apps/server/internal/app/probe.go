@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -76,6 +77,21 @@ func ComputeCtlTerminator(signer *crypto.Signer, hc *http.Client) control.Comput
 		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.ComputeID, HTTP: hc, Token: token}
 		_, err := cl.Terminate(ctx, computectl.TerminateFast)
 		return err
+	}
+}
+
+// ComputeCtlSchemaDump returns a control.SchemaDumpFunc that streams a
+// database's schema from the compute's compute_ctl /database_schema.
+func ComputeCtlSchemaDump(signer *crypto.Signer, hc *http.Client) control.SchemaDumpFunc {
+	token := func(_ context.Context, computeID string) (string, error) {
+		return signer.ComputeToken(computeID, time.Now(), time.Minute)
+	}
+	return func(ctx context.Context, c core.ComputeInstance, database string) (io.ReadCloser, error) {
+		if c.HTTPAddr == "" {
+			return nil, errors.New("compute has no HTTP address")
+		}
+		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.ComputeID, HTTP: hc, Token: token}
+		return cl.DatabaseSchema(ctx, database)
 	}
 }
 

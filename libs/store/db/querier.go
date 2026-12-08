@@ -26,7 +26,9 @@ type Querier interface {
 	CreateProject(ctx context.Context, arg CreateProjectParams) error
 	CreateTimeline(ctx context.Context, arg CreateTimelineParams) error
 	DeleteIPAllowRules(ctx context.Context, projectID uuid.UUID) error
+	DeleteTenantSafekeepers(ctx context.Context, tenantID string) error
 	DeleteTenantShards(ctx context.Context, tenantID string) error
+	DeleteTimelineSafekeepers(ctx context.Context, timelineID string) error
 	GetBranch(ctx context.Context, id uuid.UUID) (Branch, error)
 	GetBranchRestore(ctx context.Context, operationID uuid.UUID) (BranchRestore, error)
 	GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branch, error)
@@ -41,6 +43,7 @@ type Querier interface {
 	GetRole(ctx context.Context, arg GetRoleParams) (Role, error)
 	GetTenantShards(ctx context.Context, tenantID string) ([]TenantShard, error)
 	GetTimeline(ctx context.Context, timelineID string) (Timeline, error)
+	GetTimelineSafekeepers(ctx context.Context, timelineID string) ([]TimelineSafekeeper, error)
 	HasChildBranches(ctx context.Context, id uuid.UUID) (bool, error)
 	// The Operations that must finish before Operation @id may run: earlier
 	// unfinished ones on the same branch or without a branch, or, for an
@@ -50,6 +53,7 @@ type Querier interface {
 	InsertComputeEvent(ctx context.Context, arg InsertComputeEventParams) error
 	InsertIPAllowRule(ctx context.Context, arg InsertIPAllowRuleParams) error
 	InsertTenantShard(ctx context.Context, arg InsertTenantShardParams) error
+	InsertTimelineSafekeeper(ctx context.Context, arg InsertTimelineSafekeeperParams) error
 	// Orphaned timelines (architecture §4.1, "Orphaned timelines"): not
 	// deleted, of a live project, with no live branch on them and no live
 	// child timeline, and not the timeline an unfinished restore creates. Each

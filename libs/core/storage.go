@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -176,4 +177,63 @@ func (ts *TenantShards) Validate() error {
 func (ts *TenantShards) SamePlacement(o *TenantShards) bool {
 	return ts.TenantID == o.TenantID && ts.Count == o.Count && ts.StripeSize == o.StripeSize &&
 		slices.Equal(ts.Shards, o.Shards)
+}
+
+// TimelineSafekeepers is the safekeeper set of a timeline and its
+// membership generation, as storage_controller reports it with
+// notify-safekeepers (architecture §5.1). Compute specs take their
+// safekeeper_connstrings and safekeepers_generation from it.
+type TimelineSafekeepers struct {
+	TenantID   pgident.TenantID
+	TimelineID pgident.TimelineID
+	// Generation is the membership generation, at least 1; a set with a
+	// lower generation than the stored one is stale.
+	Generation uint32
+	// Safekeepers are ordered by NodeID. During a membership change they
+	// are the union of the old and the new members (the joint
+	// configuration), as storage_controller sends them.
+	Safekeepers []TimelineSafekeeper
+	UpdatedAt   time.Time
+}
+
+// TimelineSafekeeper is one safekeeper of a timeline.
+type TimelineSafekeeper struct {
+	// NodeID is the safekeeper's storage_controller node ID.
+	NodeID uint64
+	// Addr is the safekeeper's libpq address for computes, host:port.
+	Addr string
+}
+
+// Validate checks that ts names a timeline, a generation and distinct
+// safekeepers with addresses, and orders them by node ID.
+func (ts *TimelineSafekeepers) Validate() error {
+	switch {
+	case ts.TenantID.IsZero() || ts.TimelineID.IsZero():
+		return invalidf("tenant and timeline IDs are required")
+	case ts.Generation == 0:
+		return invalidf("timeline %s: safekeeper generation 0 is invalid", ts.TimelineID)
+	case len(ts.Safekeepers) == 0:
+		return invalidf("timeline %s: no safekeepers", ts.TimelineID)
+	}
+	slices.SortFunc(ts.Safekeepers, func(a, b TimelineSafekeeper) int { return cmp.Compare(a.NodeID, b.NodeID) })
+	for i, sk := range ts.Safekeepers {
+		switch {
+		case sk.NodeID == 0:
+			return invalidf("timeline %s: safekeeper without a node ID", ts.TimelineID)
+		case i > 0 && ts.Safekeepers[i-1].NodeID == sk.NodeID:
+			return invalidf("timeline %s: safekeeper %d listed twice", ts.TimelineID, sk.NodeID)
+		case sk.Addr == "" || strings.Contains(sk.Addr, "/"):
+			return invalidf("timeline %s: safekeeper %d: address %q is not host:port", ts.TimelineID, sk.NodeID, sk.Addr)
+		}
+	}
+	return nil
+}
+
+// Addrs returns the safekeepers' addresses in node ID order.
+func (ts *TimelineSafekeepers) Addrs() []string {
+	out := make([]string, 0, len(ts.Safekeepers))
+	for _, sk := range ts.Safekeepers {
+		out = append(out, sk.Addr)
+	}
+	return out
 }

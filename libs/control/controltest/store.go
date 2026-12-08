@@ -66,6 +66,7 @@ type state struct {
 	access     map[string]access
 	ipRules    map[string][]core.IPAllowRule
 	shards     map[pgident.TenantID]core.TenantShards
+	sks        map[pgident.TimelineID]core.TimelineSafekeepers
 	restores   map[string]core.BranchRestore
 }
 
@@ -82,6 +83,7 @@ func newState() *state {
 		access:     map[string]access{},
 		ipRules:    map[string][]core.IPAllowRule{},
 		shards:     map[pgident.TenantID]core.TenantShards{},
+		sks:        map[pgident.TimelineID]core.TimelineSafekeepers{},
 		restores:   map[string]core.BranchRestore{},
 	}
 }
@@ -102,6 +104,7 @@ func (s *state) clone() *state {
 		ipRules:    maps.Clone(s.ipRules),
 		restores:   maps.Clone(s.restores),
 		shards:     maps.Clone(s.shards),
+		sks:        maps.Clone(s.sks),
 	}
 }
 
@@ -348,6 +351,30 @@ func (tx *Tx) PutTenantShards(_ context.Context, ts *core.TenantShards) error {
 	return nil
 }
 
+// GetTimelineSafekeepers implements core.Tx.
+func (tx *Tx) GetTimelineSafekeepers(_ context.Context, timeline pgident.TimelineID) (core.TimelineSafekeepers, error) {
+	ts, ok := tx.st.sks[timeline]
+	if !ok {
+		return core.TimelineSafekeepers{}, notFound("safekeepers of timeline", timeline.String())
+	}
+	ts.Safekeepers = slices.Clone(ts.Safekeepers)
+	return ts, nil
+}
+
+// PutTimelineSafekeepers implements core.Tx.
+func (tx *Tx) PutTimelineSafekeepers(_ context.Context, ts *core.TimelineSafekeepers) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	if err := ts.Validate(); err != nil {
+		return err
+	}
+	v := *ts
+	v.Safekeepers = slices.Clone(ts.Safekeepers)
+	tx.st.sks[ts.TimelineID] = v
+	return nil
+}
+
 // SetTenantShards stores ts as if storage_controller had reported it.
 func (s *Store) SetTenantShards(ts core.TenantShards) {
 	s.mu.Lock()
@@ -524,6 +551,11 @@ func (tx *Tx) PurgeProject(_ context.Context, id string, at time.Time) error {
 	}
 	delete(tx.st.ipRules, id)
 	delete(tx.st.shards, p.TenantID)
+	for tl, sk := range tx.st.sks {
+		if sk.TenantID == p.TenantID {
+			delete(tx.st.sks, tl)
+		}
+	}
 	p.PurgedAt, p.UpdatedAt = &at, at
 	tx.st.projects[id] = p
 	return nil

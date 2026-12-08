@@ -72,7 +72,8 @@ type Tx interface {
 	// databases and IP allowlist, so no credential outlives the tenant.
 	// The project, branch, endpoint and timeline rows stay as tombstones;
 	// Operations and compute events stay as the audit log and metering
-	// history. It also forgets where the tenant's shards were attached.
+	// history. It also forgets where the tenant's shards were attached and
+	// its timelines' safekeepers.
 	// Purging again changes nothing.
 	PurgeProject(ctx context.Context, id string, at time.Time) error
 
@@ -83,6 +84,13 @@ type Tx interface {
 	// PutTenantShards replaces what is stored for ts.TenantID with ts,
 	// which must pass TenantShards.Validate.
 	PutTenantShards(ctx context.Context, ts *TenantShards) error
+	// GetTimelineSafekeepers returns a timeline's safekeepers, or
+	// ErrNotFound if storage_controller has not reported them. The
+	// timeline need not be known to Pigeon.
+	GetTimelineSafekeepers(ctx context.Context, timeline pgident.TimelineID) (TimelineSafekeepers, error)
+	// PutTimelineSafekeepers replaces what is stored for ts.TimelineID
+	// with ts, which must pass TimelineSafekeepers.Validate.
+	PutTimelineSafekeepers(ctx context.Context, ts *TimelineSafekeepers) error
 
 	// CreateTimeline inserts t in TimelineCreating.
 	CreateTimeline(ctx context.Context, t *Timeline) error

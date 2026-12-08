@@ -238,3 +238,21 @@ CREATE TABLE tenant_shards (
     PRIMARY KEY (tenant_id, shard_number),
     CONSTRAINT tenant_shards_number_check CHECK (shard_number < greatest(shard_count, 1))
 );
+
+-- The safekeepers of each timeline and their membership generation
+-- (notify-safekeepers, architecture §5.1). Keyed by timeline, not branch,
+-- and without a foreign key, like tenant_shards. Each notification with a
+-- newer generation replaces all rows of its timeline.
+CREATE TABLE timeline_safekeepers (
+    timeline_id text        NOT NULL CHECK (timeline_id ~ '^[0-9a-f]{32}$'),
+    node_id     bigint      NOT NULL CHECK (node_id > 0),
+    tenant_id   text        NOT NULL CHECK (tenant_id ~ '^[0-9a-f]{32}$'),
+    generation  bigint      NOT NULL CHECK (generation > 0 AND generation < 4294967296),
+    -- host:port of the safekeeper's libpq listener for computes.
+    addr        text        NOT NULL CHECK (addr <> ''),
+    updated_at  timestamptz NOT NULL,
+    PRIMARY KEY (timeline_id, node_id)
+);
+
+-- PurgeProject forgets a tenant's timelines.
+CREATE INDEX timeline_safekeepers_tenant_idx ON timeline_safekeepers (tenant_id);

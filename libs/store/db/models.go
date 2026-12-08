@@ -152,3 +152,12 @@ type Timeline struct {
 	CreatedAt          time.Time
 	DeletedAt          *time.Time
 }
+
+type TimelineSafekeeper struct {
+	TimelineID string
+	NodeID     int64
+	TenantID   string
+	Generation int64
+	Addr       string
+	UpdatedAt  time.Time
+}

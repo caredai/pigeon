@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/caredai/pigeon/libs/pgident"
 )
@@ -192,6 +193,9 @@ const (
 	ReasonLockAlreadyTaken        Reason = "LOCK_ALREADY_TAKEN"
 	ReasonEndpointIdle            Reason = "ENDPOINT_IDLE"
 	ReasonProjectUnderMaintenance Reason = "PROJECT_UNDER_MAINTENANCE"
+	// ReasonUnknown is not a reason the proxy knows; it parses as
+	// Reason::Unknown, which is retried only with retry info (WithRetry).
+	ReasonUnknown Reason = "UNKNOWN"
 )
 
 // Retryable reports whether the proxy retries a request that failed with r
@@ -265,6 +269,15 @@ func NewError(httpStatus int, reason Reason, message, userMessage string) *Error
 	}
 	if userMessage != "" {
 		e.Status.Details.UserFacingMessage = &UserFacingMessage{Message: userMessage}
+	}
+	return e
+}
+
+// WithRetry asks the proxy to retry after d (retry_info), which it does
+// whatever the reason (messages.rs, could_retry).
+func (e *Error) WithRetry(d time.Duration) *Error {
+	if e.Status != nil {
+		e.Status.Details.RetryInfo = &RetryInfo{RetryDelayMs: uint64(d / time.Millisecond)}
 	}
 	return e
 }

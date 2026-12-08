@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 )
 
 func TestParseWakeCompute(t *testing.T) {
@@ -61,5 +62,18 @@ func TestWakeComputeJSON(t *testing.T) {
 	want := `{"address":"[fd00::1]:5432","aux":{"endpoint_id":"ep-a-1","project_id":"p","branch_id":"b","compute_id":"c","cold_start_info":"pool_miss"}}`
 	if string(b) != want {
 		t.Errorf("got  %s\nwant %s", b, want)
+	}
+}
+
+func TestErrorWithRetry(t *testing.T) {
+	rec := httptest.NewRecorder()
+	NewError(http.StatusServiceUnavailable, ReasonUnknown, "compute is starting", "").WithRetry(250 * time.Millisecond).Write(rec)
+	var e Error
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+		t.Fatal(err)
+	}
+	if e.Status == nil || e.Status.Details.RetryInfo == nil || e.Status.Details.RetryInfo.RetryDelayMs != 250 ||
+		e.Status.Code != "UNAVAILABLE" || e.Status.Details.ErrorInfo.Reason != ReasonUnknown {
+		t.Errorf("body: %s", rec.Body)
 	}
 }

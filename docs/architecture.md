@@ -137,7 +137,7 @@ pigeon/
 │   └── extension-repo/                   # Remote extensions: {base}/{BUILD_TAG}/{arch}/{pg_major}/extensions/{ext}.tar.zst
 │
 ├── deploy/                               # Single-region deployment manifests
-│   ├── compose/                          # Local all-in-one dev stack (pigeon + neon + MinIO)
+│   ├── compose/                          # Local all-in-one dev stack (pigeon + neon + RustFS)
 │   └── helm/
 │       ├── pigeon/                       # Pigeon control plane Helm chart (control + worker + CNPG MetaDB)
 │       └── neon/                         # Regional Neon data plane Helm chart (pageserver/safekeeper/broker/sc/proxy/

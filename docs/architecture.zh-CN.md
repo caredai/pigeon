@@ -137,7 +137,7 @@ pigeon/
 │   └── extension-repo/                   # 远程扩展包：{base}/{BUILD_TAG}/{arch}/{pg_major}/extensions/{ext}.tar.zst
 │
 ├── deploy/                               # 单 Region 部署编排
-│   ├── compose/                          # 本地一键开发栈（pigeon + neon + MinIO）
+│   ├── compose/                          # 本地一键开发栈（pigeon + neon + RustFS）
 │   └── helm/
 │       ├── pigeon/                       # pigeon 控制面 Chart（control + worker + CNPG MetaDB）
 │       └── neon/                         # 单 Region Neon 数据面 Chart（pageserver/safekeeper/broker/sc/proxy/

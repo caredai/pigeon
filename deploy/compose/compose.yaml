@@ -1,6 +1,6 @@
 # Local all-in-one development stack (architecture §3, roadmap Phase 0):
 # Pigeon with the Docker compute runtime, the Neon storage services, the
-# proxy, Valkey, MinIO and the metadata database. Development only: the
+# proxy, Valkey, RustFS (S3) and the metadata database. Development only: the
 # proxy's certificate is self-signed and the tokens below are fixed.
 #
 # Auth. The storage services check JWTs as in production (architecture
@@ -59,7 +59,7 @@
 #                             and create projects with pg_version 17.
 #   PIGEON_IMAGE              (pigeon:dev) built from this repository if absent
 #
-# The third-party images (postgres:17, valkey/valkey:8, minio/minio,
+# The third-party images (postgres:17, valkey/valkey:8, rustfs/rustfs,
 # arigaio/atlas) must also be present locally; --pull never does not fetch
 # them either.
 #
@@ -94,8 +94,8 @@ x-neon: &neon
   pull_policy: never
   restart: unless-stopped
   environment:
-    AWS_ACCESS_KEY_ID: minio
-    AWS_SECRET_ACCESS_KEY: minio-dev-password
+    AWS_ACCESS_KEY_ID: rustfs
+    AWS_SECRET_ACCESS_KEY: rustfs-dev-password
     AWS_REGION: us-east-1
 
 x-safekeeper: &safekeeper
@@ -104,7 +104,7 @@ x-safekeeper: &safekeeper
   depends_on:
     storage_broker:
       condition: service_started
-    minio-init:
+    rustfs-init:
       condition: service_completed_successfully
     auth-init:
       condition: service_completed_successfully
@@ -150,35 +150,42 @@ services:
       timeout: 5s
       retries: 30
 
-  minio:
-    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+  # S3-compatible object storage for the pageserver and safekeeper
+  # offload (RustFS; any S3 endpoint works).
+  rustfs:
+    image: rustfs/rustfs:1.0.7
     restart: unless-stopped
-    command: ["server", "/data", "--address", ":9000", "--console-address", ":9001"]
     environment:
-      MINIO_ROOT_USER: minio
-      MINIO_ROOT_PASSWORD: minio-dev-password
+      RUSTFS_ACCESS_KEY: rustfs
+      RUSTFS_SECRET_KEY: rustfs-dev-password
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
     volumes:
-      - minio:/data
+      - rustfs:/data
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
       interval: 2s
       timeout: 5s
       retries: 30
 
-  # Creates the bucket the pageserver and safekeepers offload to.
-  minio-init:
-    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+  # Creates the bucket the pageserver and safekeepers offload to, with the
+  # AWS CLI in the Neon image (idempotent).
+  rustfs-init:
+    <<: *neon
+    restart: "no"
     depends_on:
-      minio:
+      rustfs:
         condition: service_healthy
     entrypoint: ["/bin/sh", "-c"]
     command:
-      - mc alias set local http://minio:9000 minio minio-dev-password && mc mb --ignore-existing local/neon
+      - aws --endpoint-url http://rustfs:9000 s3api head-bucket --bucket neon 2>/dev/null || aws --endpoint-url http://rustfs:9000 s3api create-bucket --bucket neon
 
   # Applies Pigeon's metadata migrations; `pigeon serve` refuses to start
-  # until they ran. The Atlas version matches mise.toml.
+  # until they ran. mise.toml pins the Atlas CLI 1.0.1, which has no
+  # image on Docker Hub (2026-12-08); 1.0.0-community applies the same
+  # migration directory.
   migrate:
-    image: arigaio/atlas:1.0.1
+    image: arigaio/atlas:1.0.0-community
     depends_on:
       metadb:
         condition: service_healthy
@@ -312,6 +319,15 @@ services:
             -d '{"scheduling_policy": "Active"}'
           echo "storcon-init: safekeeper $$id active"
         done
+        # The pageserver registers itself; until the storage controller's
+        # heartbeat marks it available, creating a tenant fails with 409
+        # "No pageserver found matching constraint".
+        pageserver_active() {
+          curl -fsS -H "$$auth" "$$sc/control/v1/node" | tr -d ' \n' |
+            grep -q '"id":1,"availability":"Active","scheduling":"Active"'
+        }
+        retry pageserver_active
+        echo "storcon-init: pageserver 1 active"
 
   # pageserver.toml turns JWT auth on for its HTTP, libpq and gRPC
   # listeners. Its upcall token (control_plane_api_token) exists only at
@@ -328,7 +344,7 @@ services:
         condition: service_started
       storage_controller:
         condition: service_started
-      minio-init:
+      rustfs-init:
         condition: service_completed_successfully
       auth-init:
         condition: service_completed_successfully
@@ -374,7 +390,7 @@ services:
       - --auth-token-path=/auth/safekeeperdata.jwt
       - -D
       - /data
-      - "--remote-storage={endpoint='http://minio:9000', bucket_name='neon', bucket_region='us-east-1', prefix_in_bucket='/safekeeper/'}"
+      - "--remote-storage={endpoint='http://rustfs:9000', bucket_name='neon', bucket_region='us-east-1', prefix_in_bucket='/safekeeper/'}"
     volumes:
       - safekeeper1:/data
       - storage-auth:/auth:ro
@@ -393,7 +409,7 @@ services:
       - --auth-token-path=/auth/safekeeperdata.jwt
       - -D
       - /data
-      - "--remote-storage={endpoint='http://minio:9000', bucket_name='neon', bucket_region='us-east-1', prefix_in_bucket='/safekeeper/'}"
+      - "--remote-storage={endpoint='http://rustfs:9000', bucket_name='neon', bucket_region='us-east-1', prefix_in_bucket='/safekeeper/'}"
     volumes:
       - safekeeper2:/data
       - storage-auth:/auth:ro
@@ -412,7 +428,7 @@ services:
       - --auth-token-path=/auth/safekeeperdata.jwt
       - -D
       - /data
-      - "--remote-storage={endpoint='http://minio:9000', bucket_name='neon', bucket_region='us-east-1', prefix_in_bucket='/safekeeper/'}"
+      - "--remote-storage={endpoint='http://rustfs:9000', bucket_name='neon', bucket_region='us-east-1', prefix_in_bucket='/safekeeper/'}"
     volumes:
       - safekeeper3:/data
       - storage-auth:/auth:ro
@@ -524,7 +540,7 @@ secrets:
 
 volumes:
   metadb:
-  minio:
+  rustfs:
   pageserver:
   safekeeper1:
   safekeeper2:

@@ -7,7 +7,7 @@ listen_pg_addr = '0.0.0.0:6400'
 listen_http_addr = '0.0.0.0:9898'
 availability_zone = 'local'
 control_plane_api = 'http://storage_controller:1234/upcall/v1/'
-remote_storage = { endpoint = 'http://minio:9000', bucket_name = 'neon', bucket_region = 'us-east-1', prefix_in_bucket = '/pageserver/' }
+remote_storage = { endpoint = 'http://rustfs:9000', bucket_name = 'neon', bucket_region = 'us-east-1', prefix_in_bucket = '/pageserver/' }
 # JWT auth on every listener, verified with Pigeon's public key, which
 # auth-init writes (compose.yaml). The entrypoint appends
 # control_plane_api_token, a generations_api token, for the upcalls.

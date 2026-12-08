@@ -227,7 +227,7 @@
      - 混合 VM 路由（pg19-wal-format §4.3；`fc1f2da75`），以及新的 `ClearVisibilityMapFlagsV2` 记录及其 LSN 规则。v19 的 `xl_heap_prune` 不需要改 decoder（pg19-wal-format §4.3）。
      - 已在 v19 和 v17 的 `neon_local` 上验证：脚本在七个步骤（初始 freeze、UPDATE、DELETE、`FOR UPDATE`、COPY FREEZE、checkpoint 后的 INSERT、跨页 UPDATE）之后分别记录 VM 摘要和 LSN，在每个 LSN 创建分支，比较分支上的 VM 和 `pg_check_visible()`。两个版本上七步全部一致；去掉 `neon_rmgr` 修复后，v19 上 COPY FREEZE 和 checkpoint 后的 INSERT 两步不一致。Neon 的 `test_vm_bits.py` 在 v17 上通过。
      - v19 fixture（`7c3e6ae0f`、`d57f76d93`）：`short_v19_redo`（两条 heap 插入的 walredo 结果与 PG 19 写出的页一致，包括 `pd_prune_xid`）和 `sk_wal_segment_from_pgbench_v19`（解码并摄取一个 pgbench WAL 段）。
-     - 待完成：Q2 页面比较，以及在 v19 上运行 `test_runner`（N8）。
+     - Q2 页面比较和在 v19 上运行 `test_runner`（N8）均已完成，见下文。
    - **N8** 已在 `../neon` 的 `wal/v19` 分支上完成（`ded33d1ea` … `24397ffa6`，2026-12-07，未推送）。Python fixture 中已有 `PgVersion.V19`，设置 `DEFAULT_PG_VERSION=19` 即在 v19 上运行测试。N8 的核心测试集（`regress`、`test_branching`、`test_pitr`、`test_replica`、`test_logical_replication`）已在构建容器中于 v19 上运行：124 个通过，3 个跳过。`test_pg_regress` 组（对 Neon compute 运行 `pg_regress`、isolation 和 `sql_regress`）通过；同一组在 v17 上也通过。发现并修复的缺陷：
      - `pg_regress`（`box.sql`）中的零 LSN PANIC：在 Neon 的 PG 18 smgr API 下，`FlushBuffer()` 把持久缓冲区按 `RELPERSISTENCE_PERMANENT` 打开，于是另一个后端淘汰正在无 WAL 构建的索引（GiST、SP-GiST、GIN 的 unlogged build）的页面时，走了 pageserver 路径并发现页面没有 LSN。`FlushBuffer()` 恢复为与 v17 相同地传入持久性 0，由 `neon_writev()` 检查本地文件（`../neon-postgres` `2ac419f48ab`，合并于 `7f85bd79afc`；neon 子模块指针 `daefa090f`）。
      - `tablespace_1.out`（Neon 版本的 `tablespace` 期望输出）按 PG 19 重新生成（`c054382467b`，合并于 `73d7db5a794`；指针 `bd066e4d9`）。
@@ -241,5 +241,9 @@
      - 已修复：sql_exporter 的 jsonnet 只接受 14–17，因此无法为 v19 生成指标采集配置。现在接受 17 和 19，所有采集查询都能在 v19 上执行。
      - `pg_plan_advice`（PG 19 新增）安装到本地 `pg_install`。`test_pg_plan_advice` 验证：`compute_ctl` 能以 `shared_preload_libraries='neon,pg_plan_advice'` 启动 v19 compute，`EXPLAIN (PLAN_ADVICE)` 可用，`pg_plan_advice.advice` 能改变执行计划。
      - 不在 `neon` 中的部分：`compute_ctl` 原样写入 ComputeSpec 中的 GUC（`cluster.settings`），只额外添加 Neon 存储相关设置。因此 PG 19 的设置（包含 `pg_plan_advice` 的 `shared_preload_libraries`、`max_connections` 和 `shared_buffers` 公式）由 Pigeon 的 ComputeSpec 生成器负责，随控制面一起编写。`io_method` 保持 PG 19 默认的 `worker`：neon smgr 在发起读请求的后端内同步完成读取（N6），读请求不会交给 I/O worker；N9 再评估。
+   - **Q2** 比对工具已在 `../neon` 的 `wal/v19` 分支上完成（`d11795a37`，2026-12-07，未推送）：`test_runner/regress/test_wal_page_compare.py`。v17 和 v19 各运行四次，每次约比较 15,000 页，差异均为零。与任务描述有两处不同：
+     - pageserver 一侧使用其在结束 LSN 的 `fullbackup`，一次重建全部关系页，而不是逐页调用 `get_raw_page_at_lsn`。
+     - 普通回放一侧是同一构建、只加载 `neon_rmgr` 的 PostgreSQL。它从 pageserver 在起始 LSN 的 fullbackup 启动，从 safekeeper 流式接收 WAL，回放完最后一条记录后提升为主库。之所以用提升，是因为 end-of-recovery checkpoint 会刷写所有缓冲区；而 REL_17_STABLE_neon 上 standby 关闭时的 restartpoint 会跳过 `CheckPointBuffers()`（v19 已由 `a13bc51142d` 修复）。
+     - 比较范围：除 FSM（回放只把它当作提示更新）以及 unlogged 关系的 main 和 VM fork 外的所有关系页，忽略 `pd_checksum`。负载包括 pgbench、对已冻结页面的更新和删除、访问时剪枝、COPY FREEZE、multixact、所有索引 AM、TOAST、子事务、两阶段提交、表重写、截断、unlogged 表，以及两种策略的 CREATE DATABASE。每晚运行需要 Q1；把 `pg_regress` 作为负载是可选的扩展。
 3. **X4**：在 `pg_graphql` 和 `pg_jsonschema` 中建 `pg19` 分支，应用 PR #667 和 #111。
 4. **Q1**：在第一次推送前，禁用 `neon` 中需要自托管 runner 或 Neon secrets 的 workflow，避免任务一直排队。~~建好本地回归容器~~ 已于 2026-12-07 完成：使用 Neon 的 `build-tools` 镜像，构建产物放在 Docker volume 中，命令写在 AGENTS.md。M3 时再评估自建服务器。

@@ -5,6 +5,7 @@ package pigeon.project.v1;
 import "buf/validate/validate.proto";
 import "google/api/annotations.proto";
 import "google/protobuf/timestamp.proto";
+import "pigeon/access/v1/access.proto";
 import "pigeon/branch/v1/branch.proto";
 import "pigeon/endpoint/v1/endpoint.proto";
 import "pigeon/operation/v1/operation.proto";
@@ -123,6 +124,19 @@ message CreateProjectRequest {
     min_len: 1
     max_len: 256
   }];
+  // Name of the default database; default "neondb".
+  string database_name = 7 [(buf.validate.field).string.max_bytes = 63];
+  // Name of the role that owns the default database; default
+  // database_name + "_owner" ("neondb_owner").
+  string role_name = 8 [(buf.validate.field).string.max_bytes = 63];
+}
+
+// ConnectionURI is a postgresql:// URI of the default database through the
+// proxy. Pigeon returns them only when it knows the proxy's domain.
+message ConnectionURI {
+  string uri = 1;
+  // The PgBouncer form, "<endpoint_id>-pooler.<domain>".
+  bool pooled = 2;
 }
 
 message CreateProjectResponse {
@@ -130,6 +144,15 @@ message CreateProjectResponse {
   pigeon.branch.v1.Branch branch = 2;
   pigeon.endpoint.v1.Endpoint endpoint = 3;
   repeated pigeon.operation.v1.Operation operations = 4;
+  // The role that owns the default database.
+  pigeon.access.v1.Role role = 5;
+  pigeon.access.v1.Database database = 6;
+  // The role's plaintext password. Pigeon does not keep it: it is empty
+  // when an Idempotency-Key replays an earlier response.
+  string password = 7;
+  // Direct and pooled URIs of the default database, with the password
+  // when there is one.
+  repeated ConnectionURI connection_uris = 8;
 }
 
 message GetProjectRequest {

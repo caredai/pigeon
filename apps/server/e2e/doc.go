@@ -1,8 +1,13 @@
 // Package e2e holds the end-to-end test of the Phase 1a loop (roadmap
 // Phase 1a exit criteria) against the deploy/compose stack: create a
 // project, connect through the Neon proxy (which wakes a compute) and run
-// SQL, create a branch with its own compute and query it, let the compute
-// suspend on idle, and wake it again. It also measures branch creation,
+// SQL, create and drop a role on the running compute (apply_config through
+// compute_ctl /configure, with no restart), create a branch with its own
+// compute and query it, let the compute suspend on idle, and wake it again
+// with concurrent connections. The wake-up must start exactly one compute:
+// all connections reach one PostgreSQL instance, and the Docker events
+// since the suspend show one create and one start of the endpoint's
+// container (read from the Docker API, which the test needs). It also measures branch creation,
 // excluding compute start, and checks its p95. With the storcon topology
 // (compose.yaml's default) it checks that the project's and the branch's
 // computes stream WAL to the safekeepers storage_controller placed their
@@ -52,6 +57,7 @@
 //	PIGEON_E2E_BRANCH_P95      p95 the measurement must stay under (1s)
 //	PIGEON_E2E_SUSPEND_WAIT    how long to wait for the idle suspend beyond the
 //	                           60 s suspend timeout (5m)
+//	PIGEON_E2E_WAKE_CONNS      concurrent connections for the wake-up (20)
 //
 // The connection URIs use <endpoint_id>.localtest.me, a public name for
 // 127.0.0.1. The test does not resolve it: it dials PIGEON_E2E_PROXY_HOST

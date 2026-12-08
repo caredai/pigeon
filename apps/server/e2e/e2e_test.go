@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,6 +23,8 @@ import (
 	"github.com/caredai/pigeon/libs/dockertest"
 	"github.com/caredai/pigeon/libs/neon/storcon"
 	"github.com/caredai/pigeon/libs/pgident"
+	accessv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/access/v1"
+	"github.com/caredai/pigeon/libs/proto/gen/pigeon/access/v1/accessv1connect"
 	branchv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1/branchv1connect"
 	endpointv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/endpoint/v1"
@@ -101,6 +104,7 @@ type stack struct {
 	// nil with the static one.
 	storcon   *storcon.Client
 	projects  projectv1connect.ProjectServiceClient
+	access    accessv1connect.AccessServiceClient
 	branches  branchv1connect.BranchServiceClient
 	endpoints endpointv1connect.EndpointServiceClient
 	ops       operationv1connect.OperationServiceClient
@@ -165,6 +169,7 @@ func newStack(t *testing.T) *stack {
 	}))
 	hc := &http.Client{Timeout: time.Minute}
 	s.projects = projectv1connect.NewProjectServiceClient(hc, s.api, auth)
+	s.access = accessv1connect.NewAccessServiceClient(hc, s.api, auth)
 	s.branches = branchv1connect.NewBranchServiceClient(hc, s.api, auth)
 	s.endpoints = endpointv1connect.NewEndpointServiceClient(hc, s.api, auth)
 	s.ops = operationv1connect.NewOperationServiceClient(hc, s.api, auth)
@@ -235,28 +240,159 @@ func (s *stack) endpointState(ctx context.Context, projectID, endpointID string)
 // reports how long the connection took.
 func (s *stack) conn(ctx context.Context, t *testing.T, uri string) (*pgx.Conn, time.Duration) {
 	t.Helper()
-	u, err := url.Parse(uri)
+	c, took, err := s.dial(ctx, uri, 3*time.Minute)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return c, took
+}
+
+// dial is conn without the test: it is safe in goroutines.
+func (s *stack) dial(ctx context.Context, uri string, timeout time.Duration) (*pgx.Conn, time.Duration, error) {
+	u, err := url.Parse(uri)
+	if err != nil {
+		return nil, 0, err
 	}
 	u.Host = net.JoinHostPort(u.Hostname(), s.proxyPort)
 	cfg, err := pgx.ParseConfig(u.String())
 	if err != nil {
-		t.Fatal(err)
+		return nil, 0, err
 	}
 	// Dial the proxy's address instead of resolving the endpoint name:
 	// TLS still sends the name as SNI, which is how the proxy finds the
 	// endpoint, and the host's DNS (a fake-IP proxy tool, say) no longer
 	// matters.
 	cfg.LookupFunc = func(context.Context, string) ([]string, error) { return []string{s.proxyHost}, nil }
-	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	start := time.Now()
 	c, err := pgx.ConnectConfig(cctx, cfg)
 	if err != nil {
-		t.Fatalf("connect to %s: %v", u.Hostname(), err)
+		return nil, 0, fmt.Errorf("connect to %s as %s: %w", u.Hostname(), cfg.User, err)
 	}
-	return c, time.Since(start)
+	return c, time.Since(start), nil
+}
+
+// postmasterStart identifies the PostgreSQL instance behind c: a restart
+// or another compute has another start time.
+func postmasterStart(ctx context.Context, c *pgx.Conn) (string, error) {
+	var v string
+	err := c.QueryRow(ctx, "SELECT pg_postmaster_start_time()::text").Scan(&v)
+	return v, err
+}
+
+// checkLiveRole creates a role through the API while the compute runs and
+// checks that apply_config (compute_ctl /configure) put it on the running
+// compute without a restart, then that deleting it removes it there too.
+// The proxy authenticates the new role with the verifier Pigeon hands it,
+// and the compute accepts it only if compute_ctl created it.
+func (s *stack) checkLiveRole(ctx context.Context, t *testing.T, owner *pgx.Conn, projectID, branchID, epID, domain, database string) {
+	t.Helper()
+	before, err := postmasterStart(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const role = "e2e_live"
+	cr, err := s.access.CreateRole(ctx, accessv1.CreateRoleRequest_builder{
+		ProjectId: proto.String(projectID), BranchId: proto.String(branchID), Name: proto.String(role),
+	}.Build())
+	if err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+	octx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	err = s.wait(octx, projectID, cr.GetOperations(), 100*time.Millisecond)
+	cancel()
+	if err != nil {
+		t.Fatalf("create role operations: %v", err)
+	}
+	uri := pgident.ConnString(role, cr.GetPassword(), epID, domain, database, false)
+	rc, _, err := s.dial(ctx, uri, time.Minute)
+	if err != nil {
+		t.Fatalf("new role on the running compute: %v", err)
+	}
+	var user string
+	if err := rc.QueryRow(ctx, "SELECT current_user").Scan(&user); err != nil || user != role {
+		t.Errorf("current_user %q (%v), want %s", user, err, role)
+	}
+	after, err := postmasterStart(ctx, rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rc.Close(ctx)
+	if after != before {
+		t.Errorf("the compute restarted for a new role: postmaster started %s, then %s", before, after)
+	}
+
+	del, err := s.access.DeleteRole(ctx, accessv1.DeleteRoleRequest_builder{
+		ProjectId: proto.String(projectID), BranchId: proto.String(branchID), RoleName: proto.String(role),
+	}.Build())
+	if err != nil {
+		t.Fatalf("delete role: %v", err)
+	}
+	octx, cancel = context.WithTimeout(ctx, 2*time.Minute)
+	err = s.wait(octx, projectID, del.GetOperations(), 100*time.Millisecond)
+	cancel()
+	if err != nil {
+		t.Fatalf("delete role operations: %v", err)
+	}
+	var exists bool
+	if err := owner.QueryRow(ctx, "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = $1)", role).Scan(&exists); err != nil || exists {
+		t.Errorf("role %s on the compute after DeleteRole: %v %v", role, exists, err)
+	}
+	if rc, _, err := s.dial(ctx, uri, 30*time.Second); err == nil {
+		_ = rc.Close(ctx)
+		t.Errorf("deleted role %s can still connect", role)
+	}
+	t.Logf("role %s created and dropped on the running compute (postmaster started %s)", role, before)
+}
+
+// concurrentWake opens n connections at once to a suspended endpoint
+// through the proxy. Each one makes the proxy call wake_compute (its
+// wake_compute lock is off by default, permits=0), so Pigeon gets up to n
+// concurrent wake-ups. All must succeed on one PostgreSQL instance, and
+// Docker must have created and started exactly one compute container for
+// the endpoint since the suspend: a duplicate start would replace the
+// container (one per endpoint) and show as a second create.
+func (s *stack) concurrentWake(ctx context.Context, t *testing.T, uri, epID string, n int, since time.Time) []*pgx.Conn {
+	t.Helper()
+	conns := make([]*pgx.Conn, n)
+	errs := make([]error, n)
+	took := make([]time.Duration, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { conns[i], took[i], errs[i] = s.dial(ctx, uri, 3*time.Minute) })
+	}
+	wg.Wait()
+	starts := map[string]int{}
+	for i, c := range conns {
+		if errs[i] != nil {
+			t.Errorf("connection %d of %d: %v", i, n, errs[i])
+			continue
+		}
+		v, err := postmasterStart(ctx, c)
+		if err != nil {
+			t.Errorf("connection %d: %v", i, err)
+			continue
+		}
+		starts[v]++
+	}
+	if len(starts) != 1 {
+		t.Errorf("connections landed on %d PostgreSQL instances: %v", len(starts), starts)
+	}
+	t.Logf("%d concurrent connections woke the compute: fastest %v, slowest %v", n, slices.Min(took), slices.Max(took))
+
+	evs, err := dockertest.ContainerEvents(ctx, since, time.Now(), "neon/endpoint-id="+epID)
+	if err != nil {
+		t.Fatalf("docker events: %v", err)
+	}
+	actions := map[string]int{}
+	for _, ev := range evs {
+		actions[ev.Action]++
+	}
+	if actions["create"] != 1 || actions["start"] != 1 {
+		t.Errorf("compute containers of %s since the suspend: %v, want one create and one start", epID, actions)
+	}
+	return conns
 }
 
 // checkSafekeepers checks which safekeepers the compute behind c streams
@@ -370,6 +506,7 @@ func TestLoop(t *testing.T) {
 	pgVersion := integer(t, "PIGEON_E2E_PG_VERSION", 19)
 	branchP95 := duration(t, "PIGEON_E2E_BRANCH_P95", time.Second)
 	suspendWait := duration(t, "PIGEON_E2E_SUSPEND_WAIT", 5*time.Minute)
+	wakeConns := integer(t, "PIGEON_E2E_WAKE_CONNS", 20)
 
 	// 1. A project whose computes suspend after the shortest timeout.
 	created, err := s.projects.CreateProject(ctx, projectv1.CreateProjectRequest_builder{
@@ -425,6 +562,7 @@ func TestLoop(t *testing.T) {
 		t.Errorf("server_version_num %q (%v), want %d", version, err, pgVersion)
 	}
 	s.checkSafekeepers(ctx, t, c, "project compute")
+	s.checkLiveRole(ctx, t, c, projectID, created.GetBranch().GetId(), epID, domain, created.GetDatabase().GetName())
 	_ = c.Close(ctx)
 
 	// 3. A branch with its own compute sees the parent's data, and its
@@ -509,12 +647,22 @@ func TestLoop(t *testing.T) {
 		time.Sleep(5 * time.Second)
 	}
 	t.Logf("endpoint %s suspended", epID)
+	suspended := time.Now()
 
-	// 6. The next connection wakes it, and the data is there; the
+	// 6. Concurrent connections wake it once, and the data is there; the
 	// branch's write did not reach the parent.
-	c, took = s.conn(ctx, t, uri)
-	defer func() { _ = c.Close(ctx) }()
-	t.Logf("connection after suspend (cold wake-up) took %v", took)
+	conns := s.concurrentWake(ctx, t, uri, epID, wakeConns, suspended)
+	defer func() {
+		for _, c := range conns {
+			if c != nil {
+				_ = c.Close(ctx)
+			}
+		}
+	}()
+	if conns[0] == nil {
+		t.FailNow()
+	}
+	c = conns[0]
 	if n := count(ctx, t, c); n != 100 {
 		t.Errorf("parent has %d rows after wake-up, want 100", n)
 	}

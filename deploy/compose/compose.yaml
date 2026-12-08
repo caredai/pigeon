@@ -114,9 +114,12 @@ services:
     <<: *neon
     command: ["storage_broker", "--listen-addr=0.0.0.0:50051"]
 
-  # --dev: no JWT auth and no --control-plane-url (Pigeon does not serve
-  # notify-attach yet; architecture §5.1). In production it runs strict,
-  # with Pigeon's public key as --public-key.
+  # --dev: no JWT auth and no --control-plane-url: this stack runs Pigeon
+  # with --topology static (one pageserver). In production it runs strict,
+  # with Pigeon's public key as --public-key, and Pigeon runs with
+  # --topology storcon: storage_controller gets
+  # --control-plane-url=http://<pigeon>/storcon and
+  # --control-plane-jwt-token=<PIGEON_STORCON_HOOK_TOKEN> (architecture §5.1).
   storage_controller:
     <<: *neon
     depends_on:

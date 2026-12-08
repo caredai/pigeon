@@ -20,6 +20,7 @@ import (
 
 	"github.com/caredai/pigeon/apps/server/internal/hook"
 	"github.com/caredai/pigeon/libs/dockertest"
+	"github.com/caredai/pigeon/libs/pgident"
 	"github.com/caredai/pigeon/libs/store"
 )
 
@@ -93,6 +94,10 @@ func TestAssembleAndServe(t *testing.T) {
 		t.Run(string(role), func(t *testing.T) {
 			cfg := cfg
 			cfg.Role = role
+			if role == RoleAPI {
+				// The api role serves notify-attach with storcon's topology.
+				cfg.Storage.Topology, cfg.Storage.HookToken = TopologyStorcon, "hook-secret"
+			}
 			p, err := assemble(ctx, cfg, log)
 			if err != nil {
 				t.Fatal(err)
@@ -147,6 +152,9 @@ func TestAssembleAndServe(t *testing.T) {
 			if role == RoleAll {
 				checkStorage(t, base, cfg.APIToken, pool, storconCalls)
 			}
+			if role == RoleAPI {
+				checkNotifyAttach(t, base, cfg.Storage.HookToken, pool)
+			}
 			if role.runsWorkers() {
 				checkSweeps(t, pool, riverSchema, started)
 			}
@@ -163,6 +171,10 @@ func TestAssembleAndServe(t *testing.T) {
 func fakeStorcon(t *testing.T, calls chan<- string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/control/v1/node/") {
+			_, _ = io.WriteString(w, `{"id":1,"listen_pg_addr":"ps-1","listen_pg_port":6400}`)
+			return
+		}
 		calls <- r.Method + " " + r.URL.Path
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -227,6 +239,35 @@ func checkStorage(t *testing.T, base, token string, pool *pgxpool.Pool, calls <-
 			t.Fatalf("timeline state %s", state)
 		case <-time.After(50 * time.Millisecond):
 		}
+	}
+}
+
+// checkNotifyAttach sends storage_controller's notify-attach for a tenant
+// Pigeon does not know and checks that the placement is stored with the
+// node's address from the fake controller.
+func checkNotifyAttach(t *testing.T, base, token string, pool *pgxpool.Pool) {
+	t.Helper()
+	tenant := pgident.NewTenantID()
+	send := func(token string) int {
+		body := fmt.Sprintf(`{"tenant_id":%q,"preferred_az":null,"stripe_size":null,"shards":[{"node_id":1,"shard_number":0}]}`, tenant)
+		req, _ := http.NewRequest(http.MethodPut, base+hook.StorconPrefix+"/notify-attach", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := send("wrong"); code != http.StatusUnauthorized {
+		t.Errorf("notify-attach with a bad token = %d", code)
+	}
+	if code := send(token); code != http.StatusOK {
+		t.Fatalf("notify-attach = %d", code)
+	}
+	var url string
+	if err := pool.QueryRow(context.Background(), `SELECT pageserver_url FROM tenant_shards WHERE tenant_id = $1`, tenant.String()).Scan(&url); err != nil || url != "postgres://no_user@ps-1:6400" {
+		t.Fatalf("stored placement: %q %v", url, err)
 	}
 }
 

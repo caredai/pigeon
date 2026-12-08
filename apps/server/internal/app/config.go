@@ -122,20 +122,43 @@ type DockerConfig struct {
 	EnforceLimits bool
 }
 
+// Topologies (StorageConfig.Topology).
+const (
+	// TopologyStatic puts every tenant on the one pageserver of
+	// --pageserver-url: the local single-pageserver setup.
+	TopologyStatic = "static"
+	// TopologyStorcon takes each tenant's pageservers from what
+	// storage_controller reports with notify-attach.
+	TopologyStorcon = "storcon"
+)
+
 // StorageConfig locates the storage layer: the storage_controller the
-// worker creates tenants and timelines through, and the static topology
-// in compute specs (served by the hooks, pushed by apply_config) until
-// storage_controller's notify hooks are persisted.
+// worker creates tenants and timelines through, and where compute specs
+// (served by the hooks, pushed by apply_config) find each tenant's
+// pageservers and safekeepers.
 type StorageConfig struct {
 	// ControllerURL is the storage_controller's HTTP API,
 	// http://host:port. Its auth public key must be the signing key's.
 	ControllerURL string
+	// Topology is TopologyStatic (default) or TopologyStorcon.
+	Topology string
+	// HookToken is the bearer token storage_controller sends to
+	// notify-attach (its --control-plane-jwt-token); TopologyStorcon only.
+	HookToken string
 	// PageserverURL is the pageserver's libpq address,
-	// postgresql://host:port.
+	// postgresql://host:port. With TopologyStorcon it is optional: the
+	// fallback for tenants storage_controller has not reported yet.
 	PageserverURL string
 	PageserverID  uint64
 	// Safekeepers are "host:port" of the safekeepers.
 	Safekeepers []string
+}
+
+func (s StorageConfig) topologyKind() string {
+	if s.Topology == "" {
+		return TopologyStatic
+	}
+	return s.Topology
 }
 
 func (r Role) servesAPI() bool   { return r == RoleAll || r == RoleAPI }
@@ -159,16 +182,31 @@ func (c *Config) Validate() error {
 	}
 	// The hooks serve the spec pull and the worker's apply_config pushes
 	// the same spec, so both roles need the storage topology.
-	need(c.Storage.PageserverURL != "", "pageserver URL (--pageserver-url)")
-	need(len(c.Storage.Safekeepers) > 0, "safekeepers (--safekeepers)")
-	if c.SpecTokenTTL <= 0 || c.WakeTimeout <= 0 {
-		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))
+	needStorcon := c.Role.runsWorkers()
+	switch c.Storage.topologyKind() {
+	case TopologyStatic:
+		need(c.Storage.PageserverURL != "", "pageserver URL (--pageserver-url)")
+	case TopologyStorcon:
+		// The api role serves notify-attach, which looks up pageservers
+		// in storage_controller's node registry.
+		needStorcon = true
+		if c.Role.servesAPI() {
+			need(c.Storage.HookToken != "", "storage_controller hook token (PIGEON_STORCON_HOOK_TOKEN) for --topology storcon")
+		}
+	default:
+		errs = append(errs, fmt.Errorf("topology %q is not static or storcon", c.Storage.Topology))
 	}
-	if c.Role.runsWorkers() {
+	need(len(c.Storage.Safekeepers) > 0, "safekeepers (--safekeepers)")
+	if needStorcon {
 		if u, err := url.Parse(c.Storage.ControllerURL); c.Storage.ControllerURL == "" || err != nil ||
 			(u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			errs = append(errs, fmt.Errorf("storage controller URL (--storcon-url) %q must be an http(s) URL", c.Storage.ControllerURL))
 		}
+	}
+	if c.SpecTokenTTL <= 0 || c.WakeTimeout <= 0 {
+		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))
+	}
+	if c.Role.runsWorkers() {
 		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.StuckOperationInterval} {
 			if d != 0 && d < jobs.MinPeriodicInterval {
 				errs = append(errs, fmt.Errorf("sweep interval %s must be 0 (off) or at least %s", d, jobs.MinPeriodicInterval))

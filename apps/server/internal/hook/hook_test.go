@@ -127,6 +127,9 @@ func TestNewChecksConfig(t *testing.T) {
 		"no topology": func(c *hook.Config) { c.Topology = nil },
 		"no keys":     func(c *hook.Config) { c.JWKS = crypto.JWKS{} },
 		"no token":    func(c *hook.Config) { c.ProxyToken = "" },
+		"storcon without a token": func(c *hook.Config) {
+			c.Storcon = &hook.StorconHook{Attacher: control.New(controltest.NewStore(), &controltest.Jobs{}, control.Config{}), Nodes: nodes{}}
+		},
 	} {
 		c := ok
 		mod(&c)

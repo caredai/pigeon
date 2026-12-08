@@ -73,8 +73,9 @@ func newServe(stderr io.Writer, env lookupEnv, run runFunc) *cobra.Command {
 		Long: `Run the control plane. Every flag can also be set with an environment
 variable: --spec-url is PIGEON_SPEC_URL. Secrets are read only from the
 environment: PIGEON_SIGNING_KEY (Ed25519 PKCS #8 PEM, unless
---signing-key-file is set), PIGEON_PROXY_TOKEN and PIGEON_API_TOKEN (the
-bearer token of the public API).`,
+--signing-key-file is set), PIGEON_PROXY_TOKEN, PIGEON_API_TOKEN (the
+bearer token of the public API) and, with --topology storcon,
+PIGEON_STORCON_HOOK_TOKEN (storage_controller's --control-plane-jwt-token).`,
 		Args: cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if err := bindEnv(cmd.Flags(), env); err != nil {
@@ -83,6 +84,7 @@ bearer token of the public API).`,
 			cfg.SigningKeyPEM, _ = env(EnvPrefix + "SIGNING_KEY")
 			cfg.ProxyToken, _ = env(EnvPrefix + "PROXY_TOKEN")
 			cfg.APIToken, _ = env(EnvPrefix + "API_TOKEN")
+			cfg.Storage.HookToken, _ = env(EnvPrefix + "STORCON_HOOK_TOKEN")
 			r, err := app.ParseRole(role)
 			cfg.Role = r
 			return err
@@ -119,8 +121,9 @@ bearer token of the public API).`,
 	f.StringVar(&cfg.Docker.HostIP, "docker-host-ip", "127.0.0.1", "host IP published compute ports bind to")
 	f.StringVar(&cfg.Docker.Instance, "docker-instance", "default", "label that tells apart Pigeon instances sharing a Docker daemon")
 	f.BoolVar(&cfg.Docker.EnforceLimits, "docker-enforce-limits", false, "cap compute CPU and memory at the endpoint's maximum CU")
-	f.StringVar(&cfg.Storage.ControllerURL, "storcon-url", "", "storage_controller HTTP API, http://host:port (worker)")
-	f.StringVar(&cfg.Storage.PageserverURL, "pageserver-url", "", "pageserver libpq address, postgresql://host:port")
+	f.StringVar(&cfg.Storage.ControllerURL, "storcon-url", "", "storage_controller HTTP API, http://host:port (worker; api too with --topology storcon)")
+	f.StringVar(&cfg.Storage.Topology, "topology", app.TopologyStatic, "where compute specs find each tenant's pageservers: static (--pageserver-url) or storcon (storage_controller's notify-attach)")
+	f.StringVar(&cfg.Storage.PageserverURL, "pageserver-url", "", "pageserver libpq address, postgresql://host:port (with --topology storcon: the fallback for tenants not reported yet)")
 	f.Uint64Var(&cfg.Storage.PageserverID, "pageserver-id", 1, "pageserver node ID")
 	f.StringSliceVar(&cfg.Storage.Safekeepers, "safekeepers", nil, "safekeeper host:port list, comma-separated")
 	return cmd

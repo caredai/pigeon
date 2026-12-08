@@ -20,6 +20,7 @@ import (
 	"github.com/caredai/pigeon/apps/server/internal/hook"
 	"github.com/caredai/pigeon/libs/cache"
 	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/jobs"
 	"github.com/caredai/pigeon/libs/neon/computespec"
@@ -130,7 +131,8 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 
 	hc := &http.Client{}
 	jwks := crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}}
-	configure, err := ComputeCtlConfigurer(signer, hc, cfg.Storage.topology(), jwks)
+	topology := cfg.Storage.topology(coreStore)
+	configure, err := ComputeCtlConfigurer(signer, hc, topology, jwks)
 	if err != nil {
 		return nil, err
 	}
@@ -203,14 +205,28 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 		}
 		p.routes = append(p.routes, a.Register)
 
-		h, err := hook.New(hook.Config{
+		hcfg := hook.Config{
 			Computes:    computes,
 			AccessCache: accessCache,
-			Topology:    cfg.Storage.topology(),
+			Topology:    topology,
 			JWKS:        jwks,
 			ProxyToken:  cfg.ProxyToken,
 			Log:         log,
-		})
+		}
+		if cfg.Storage.topologyKind() == TopologyStorcon {
+			hcfg.Storcon = &hook.StorconHook{
+				Attacher: svc,
+				// storage_controller gives a notification 10 s
+				// (compute_hook.rs NOTIFY_REQUEST_TIMEOUT).
+				Nodes: &storcon.Client{
+					BaseURL: cfg.Storage.ControllerURL,
+					HTTP:    &http.Client{Timeout: storconNodeTimeout},
+					Tokens:  StorconTokens(signer),
+				},
+				Token: cfg.Storage.HookToken,
+			}
+		}
+		h, err := hook.New(hcfg)
 		if err != nil {
 			return nil, err
 		}
@@ -308,12 +324,18 @@ func openPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-// topology is the static single-pageserver topology.
-func (s StorageConfig) topology() hook.StaticTopology {
-	return hook.StaticTopology{
-		Pageservers: []computespec.Shard{{PageserverID: s.PageserverID, LibpqURL: s.PageserverURL}},
-		Safekeepers: s.Safekeepers,
+// topology is where compute specs find each tenant's storage: the
+// static single-pageserver topology, or the placements storage_controller
+// reports with notify-attach, falling back to --pageserver-url if set.
+func (s StorageConfig) topology(store core.Store) hook.Topology {
+	static := hook.StaticTopology{Safekeepers: s.Safekeepers}
+	if s.PageserverURL != "" {
+		static.Pageservers = []computespec.Shard{{PageserverID: s.PageserverID, LibpqURL: s.PageserverURL}}
 	}
+	if s.topologyKind() == TopologyStatic {
+		return static
+	}
+	return hook.StoredTopology{Shards: control.NewPlacements(store), Static: static, Fallback: s.PageserverURL != ""}
 }
 
 func serve(ctx context.Context, cfg Config, log *slog.Logger, ln net.Listener, p *process) error {

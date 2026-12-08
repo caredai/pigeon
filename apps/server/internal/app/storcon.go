@@ -13,6 +13,8 @@ const (
 	// deletion waits up to about 25 s inside the controller before it
 	// answers 409 (storage_controller/src/http.rs deletion_wrapper).
 	storconTimeout = 2 * time.Minute
+	// storconNodeTimeout bounds a node lookup while serving notify-attach.
+	storconNodeTimeout = 5 * time.Second
 	// storconTokenTTL is the lifetime of a token minted per request.
 	storconTokenTTL = 5 * time.Minute
 )

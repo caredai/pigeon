@@ -68,23 +68,43 @@ func TestConfigValidate(t *testing.T) {
 	if err := a.Validate(); err != nil {
 		t.Errorf("api: %v", err)
 	}
+	// With storage_controller's topology the pageserver URL is only a
+	// fallback, and the api role needs the controller (node lookups) and
+	// the hook token.
+	for _, role := range []Role{RoleAll, RoleAPI, RoleWorker} {
+		c := validConfig(t, role)
+		c.Storage.Topology, c.Storage.PageserverURL, c.Storage.HookToken = TopologyStorcon, "", "hook-secret"
+		if err := c.Validate(); err != nil {
+			t.Errorf("storcon topology, %s: %v", role, err)
+		}
+	}
+	sw := validConfig(t, RoleWorker)
+	sw.Storage.Topology = TopologyStorcon
+	if err := sw.Validate(); err != nil {
+		t.Errorf("storcon topology, worker without the hook token: %v", err)
+	}
 	for name, tc := range map[string]struct {
 		mutate func(*Config)
 		want   string
 	}{
-		"no database":            {func(c *Config) { c.DatabaseURL = "" }, "database URL"},
-		"no key":                 {func(c *Config) { c.SigningKeyPEM = "" }, "signing key"},
-		"no image":               {func(c *Config) { c.Docker.Image = "" }, "compute image"},
-		"no spec URL":            {func(c *Config) { c.SpecURL = "" }, "spec URL"},
-		"slash spec URL":         {func(c *Config) { c.SpecURL = "http://pigeon:8080/" }, "trailing slash"},
-		"bad spec URL":           {func(c *Config) { c.SpecURL = "pigeon:8080" }, "http(s) URL"},
-		"no proxy token":         {func(c *Config) { c.ProxyToken = "" }, "proxy token"},
-		"no API token":           {func(c *Config) { c.APIToken = "" }, "API token"},
-		"no region":              {func(c *Config) { c.RegionID = "" }, "region ID"},
-		"no pageserver":          {func(c *Config) { c.Storage.PageserverURL = "" }, "pageserver URL"},
-		"no storcon":             {func(c *Config) { c.Storage.ControllerURL = "" }, "storage controller URL"},
-		"bad storcon":            {func(c *Config) { c.Storage.ControllerURL = "storcon:1234" }, "storage controller URL"},
-		"no safekeepers":         {func(c *Config) { c.Storage.Safekeepers = nil }, "safekeepers"},
+		"no database":           {func(c *Config) { c.DatabaseURL = "" }, "database URL"},
+		"no key":                {func(c *Config) { c.SigningKeyPEM = "" }, "signing key"},
+		"no image":              {func(c *Config) { c.Docker.Image = "" }, "compute image"},
+		"no spec URL":           {func(c *Config) { c.SpecURL = "" }, "spec URL"},
+		"slash spec URL":        {func(c *Config) { c.SpecURL = "http://pigeon:8080/" }, "trailing slash"},
+		"bad spec URL":          {func(c *Config) { c.SpecURL = "pigeon:8080" }, "http(s) URL"},
+		"no proxy token":        {func(c *Config) { c.ProxyToken = "" }, "proxy token"},
+		"no API token":          {func(c *Config) { c.APIToken = "" }, "API token"},
+		"no region":             {func(c *Config) { c.RegionID = "" }, "region ID"},
+		"no pageserver":         {func(c *Config) { c.Storage.PageserverURL = "" }, "pageserver URL"},
+		"no storcon":            {func(c *Config) { c.Storage.ControllerURL = "" }, "storage controller URL"},
+		"bad storcon":           {func(c *Config) { c.Storage.ControllerURL = "storcon:1234" }, "storage controller URL"},
+		"no safekeepers":        {func(c *Config) { c.Storage.Safekeepers = nil }, "safekeepers"},
+		"unknown topology":      {func(c *Config) { c.Storage.Topology = "dns" }, "topology"},
+		"storcon without token": {func(c *Config) { c.Storage.Topology = TopologyStorcon }, "hook token"},
+		"api storcon without URL": {func(c *Config) {
+			c.Role, c.Storage.Topology, c.Storage.HookToken, c.Storage.ControllerURL = RoleAPI, TopologyStorcon, "t", ""
+		}, "storage controller URL"},
 		"zero wake timeout":      {func(c *Config) { c.WakeTimeout = 0 }, "must be positive"},
 		"valkey bus without URL": {func(c *Config) { c.Cache.Bus = CacheBusValkey }, "Valkey URL"},
 		"unknown bus":            {func(c *Config) { c.Cache.Bus = "kafka" }, "cache bus"},

@@ -124,6 +124,8 @@ docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
 
 `POSTGRES_INSTALL_DIR` 必须 export，因为 Rust 构建脚本从环境变量读取它。`NEON_CARGO_ARTIFACT_TARGET_DIR` 必须与 `CARGO_TARGET_DIR` 一致，否则 `neon.so` 找不到 `libcommunicator.a`。截至 2026-12-07（`fa504217c`），这样只能构建 C 部分：PostgreSQL 和 `pgxn` 扩展。Rust 工作区仍写死了 v14–v17（`libs/postgres_ffi/build.rs`），要等任务 N1 完成后才能构建。
 
+Neon 的构建在配置 PostgreSQL 时不带 `--enable-depend`。`vendor/postgres-v19` 换到另一个提交后，重新构建前要先运行 `make -C /build/neon/v19 clean`：否则嵌入版本串的对象文件不会重新编译，`postgres` 与 `initdb` 报告的提交不一致，`initdb` 会拒绝运行（2026-12-08）。
+
 在 N1 分支 `trim/v17-only` 上（2026-12-07，`7c57ffd25`），整个工作区都能构建并运行测试。有两个 crate 要求构建产物位于仓库目录内：`libs/walproposer/build.rs` 从 `<repo>/build/walproposer-lib` 链接，部分单元测试查找 `<repo>/pg_install`。先建两个符号链接（两个路径都在 `.gitignore` 中），再运行 Rust 测试。`test_real_gcs` 需要真实的 bucket（`GCS_TEST_BUCKET`），因此排除：
 
 ```bash

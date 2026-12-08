@@ -122,6 +122,8 @@ docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
 
 `POSTGRES_INSTALL_DIR` must be exported, because the Rust build scripts read it from the environment. `NEON_CARGO_ARTIFACT_TARGET_DIR` must match `CARGO_TARGET_DIR`, otherwise `neon.so` cannot find `libcommunicator.a`. As of 2026-12-07 (`fa504217c`), only the C side builds this way: PostgreSQL and the `pgxn` extensions. The Rust workspace still hard-codes v14–v17 (`libs/postgres_ffi/build.rs`), so it builds only after task N1.
 
+Neon's build configures PostgreSQL without `--enable-depend`. After `vendor/postgres-v19` moves to another commit, run `make -C /build/neon/v19 clean` before rebuilding: otherwise objects that embed the version string are not recompiled, `postgres` and `initdb` report different commits, and `initdb` refuses to run (2026-12-08).
+
 On the N1 branch `trim/v17-only` (2026-12-07, `7c57ffd25`), the whole workspace builds and its tests run. Two crates expect build output inside the checkout: `libs/walproposer/build.rs` links from `<repo>/build/walproposer-lib`, and some unit tests look for `<repo>/pg_install`. Create two symlinks (both paths are in `.gitignore`), then run the Rust tests. `test_real_gcs` needs a real bucket (`GCS_TEST_BUCKET`), so it is excluded:
 
 ```bash

@@ -1,0 +1,6 @@
+# Build context of apps/server/Dockerfile: only Go sources are needed.
+**
+!apps/server/
+!libs/
+**/*_test.go
+**/testdata/

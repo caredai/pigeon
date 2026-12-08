@@ -41,6 +41,7 @@ func (s *StorageOps) OperationHandlers() map[core.OperationAction]core.Operation
 	return map[core.OperationAction]core.OperationHandler{
 		core.ActionCreateTimeline: core.OperationHandlerFunc(s.handleCreateTimeline),
 		core.ActionDeleteTimeline: core.OperationHandlerFunc(s.handleDeleteTimeline),
+		core.ActionRestoreBranch:  core.OperationHandlerFunc(s.handleRestoreBranch),
 		core.ActionTenantConfig:   core.OperationHandlerFunc(s.handleTenantConfig),
 		core.ActionDeleteTenant:   core.OperationHandlerFunc(s.handleDeleteTenant),
 	}
@@ -120,8 +121,11 @@ func (s *StorageOps) handleCreateTimeline(ctx context.Context, op core.Operation
 }
 
 // handleDeleteTimeline deletes a deleted branch's timeline from storage.
-// While the pageserver is still deleting, the storage controller answers
-// 409 and the job retries.
+// On a live branch it deletes the timelines that restores of the branch
+// replaced without a backup branch (Tx.ListReplacedTimelines); a restore
+// schedules it after its restart_compute Operations, so no compute of the
+// branch still reads them. While the pageserver is still deleting, or a
+// child timeline still exists, storage refuses and the job retries.
 func (s *StorageOps) handleDeleteTimeline(ctx context.Context, op core.Operation) error {
 	var (
 		p       core.Project
@@ -146,9 +150,7 @@ func (s *StorageOps) handleDeleteTimeline(ctx context.Context, op core.Operation
 	case err != nil:
 		return err
 	case !deleted:
-		// DeleteBranch soft-deletes the branch in the transaction that
-		// enqueues this; a live branch means something else is wrong.
-		return core.FailOperation(fmt.Errorf("control: delete_timeline %s: branch %s is not deleted", op.ID, op.BranchID))
+		return s.deleteReplacedTimelines(ctx, p, op.BranchID)
 	case tl.DeletedAt != nil:
 		return nil
 	}
@@ -158,6 +160,39 @@ func (s *StorageOps) handleDeleteTimeline(ctx context.Context, op core.Operation
 	return s.store.InTx(ctx, func(tx core.Tx) error {
 		return tx.MarkTimelineDeleted(ctx, tl.ID, now())
 	})
+}
+
+// deleteReplacedTimelines deletes the timelines restores of a live branch
+// left behind. Nothing to delete, for example after a failed restore that
+// never swapped the branch, skips the Operation.
+func (s *StorageOps) deleteReplacedTimelines(ctx context.Context, p core.Project, branchID string) error {
+	if p.IsDeleted() {
+		return skipped("project %s is deleted", p.ID)
+	}
+	var tls []core.Timeline
+	err := s.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		tls, err = tx.ListReplacedTimelines(ctx, branchID)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if len(tls) == 0 {
+		return skipped("branch %s is live and has no replaced timeline", branchID)
+	}
+	for _, tl := range tls {
+		if err := s.storage.DeleteTimeline(ctx, p.TenantID, tl.ID); err != nil {
+			return fmt.Errorf("control: delete timeline %s: %w", tl.ID, err)
+		}
+		if err := s.store.InTx(ctx, func(tx core.Tx) error {
+			return tx.MarkTimelineDeleted(ctx, tl.ID, now())
+		}); err != nil {
+			return err
+		}
+		s.cfg.Log.Info("replaced timeline deleted", "project_id", p.ID, "branch_id", branchID, "timeline_id", tl.ID.String())
+	}
+	return nil
 }
 
 // handleTenantConfig pushes the project's current history retention as

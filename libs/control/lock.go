@@ -94,11 +94,13 @@ func (l Lock) Conflicts(o Lock) bool {
 
 // LocksFor is the conflict matrix: the locks an Operation holds while
 // unfinished. parentID is the parent of the branch a create_timeline
-// Operation creates (empty for a root branch); other actions ignore it.
+// Operation creates (empty for a root branch), or the source branch of a
+// restore_branch Operation when it is not the branch itself; other actions
+// ignore it.
 //
-//	create_timeline                        X branch, S parent branch
+//	create_timeline, restore_branch        X branch, S parent/source branch
 //	create_schema_only_branch, import_pgdata,
-//	delete_timeline, restore_branch, detach_ancestor,
+//	delete_timeline, detach_ancestor,
 //	archive_timeline, unarchive_timeline   X branch
 //	start/suspend/restart_compute,
 //	apply_config                           X endpoint
@@ -109,13 +111,13 @@ func (l Lock) Conflicts(o Lock) bool {
 func LocksFor(op core.Operation, parentID string) []Lock {
 	branch := Lock{BranchID: op.BranchID, Mode: Exclusive}
 	switch op.Action {
-	case core.ActionCreateTimeline:
-		if parentID != "" {
+	case core.ActionCreateTimeline, core.ActionRestoreBranch:
+		if parentID != "" && parentID != op.BranchID {
 			return []Lock{branch, {BranchID: parentID, Mode: Shared}}
 		}
 		return []Lock{branch}
 	case core.ActionCreateSchemaBranch, core.ActionImportPgdata, core.ActionDeleteTimeline,
-		core.ActionRestoreBranch, core.ActionDetachAncestor, core.ActionArchiveTimeline,
+		core.ActionDetachAncestor, core.ActionArchiveTimeline,
 		core.ActionUnarchiveTimeline:
 		if op.BranchID != "" {
 			return []Lock{branch}

@@ -138,9 +138,10 @@ func TestStorageDeleteTimelineAndTenant(t *testing.T) {
 	}
 	e.store.FinishOperations()
 
-	// delete_timeline on a live branch is refused.
+	// delete_timeline on a live branch only deletes timelines restores
+	// replaced; there are none.
 	live := core.Operation{ID: "op-live", ProjectID: p.ID, BranchID: br.Branch.ID, Action: core.ActionDeleteTimeline}
-	if err := runStorageOp(t, ops, live); !core.IsOperationFailure(err) {
+	if err := runStorageOp(t, ops, live); !errors.Is(err, core.ErrOperationSkipped) {
 		t.Fatalf("live branch: %v", err)
 	}
 

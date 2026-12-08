@@ -1,0 +1,304 @@
+package control_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/control/controltest"
+	"github.com/caredai/pigeon/libs/core"
+)
+
+type restoreEnv struct {
+	*computeEnv
+	st  *controltest.Storage
+	ops *control.StorageOps
+	res control.CreateProjectResult
+}
+
+func newRestoreEnv(t *testing.T) *restoreEnv {
+	t.Helper()
+	e := &restoreEnv{computeEnv: newComputeEnv(t, nil), st: controltest.NewStorage()}
+	e.ops = control.NewStorageOps(e.store, e.st, control.StorageOpsConfig{})
+	e.res = e.newProject(t)
+	if err := runStorageOp(t, e.ops, opFor(e.store.Operations(e.res.Project.ID), core.ActionCreateTimeline)); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// branch creates a child of parentID (the default branch if empty) with
+// an endpoint and creates its timeline in storage.
+func (e *restoreEnv) branch(t *testing.T, name, parentID string, ttl time.Duration) control.BranchResult {
+	t.Helper()
+	br, err := e.svc.CreateBranch(context.Background(), noIdem, control.CreateBranchInput{
+		ProjectID: e.res.Project.ID, Name: name, ParentID: parentID, ExpiresIn: ttl, Endpoint: &control.ComputeSettings{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runStorageOp(t, e.ops, opFor(br.Operations, core.ActionCreateTimeline)); err != nil {
+		t.Fatal(err)
+	}
+	e.store.FinishOperations()
+	return br
+}
+
+func (e *restoreEnv) get(t *testing.T, id string) core.Branch {
+	t.Helper()
+	b, err := e.svc.GetBranch(context.Background(), e.res.Project.ID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.Branch
+}
+
+func TestResetBranch(t *testing.T) {
+	e := newRestoreEnv(t)
+	ctx := context.Background()
+	pid, main := e.res.Project.ID, e.res.Branch
+	dev := e.branch(t, "dev", "", time.Hour)
+	old := dev.Branch.CurrentTimelineID
+
+	// Root and unknown branches cannot be reset.
+	if _, err := e.svc.ResetBranch(ctx, noIdem, pid, main.ID, ""); !errors.Is(err, core.ErrInvalidArgument) {
+		t.Fatalf("reset root: %v", err)
+	}
+	if _, err := e.svc.ResetBranch(ctx, noIdem, pid, "0193f0a0-0000-7000-8000-000000000000", ""); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("reset unknown: %v", err)
+	}
+
+	time.Sleep(2 * time.Millisecond) // the renewed expiry must move
+	res, err := e.svc.ResetBranch(ctx, noIdem, pid, dev.Branch.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []core.OperationAction{core.ActionRestoreBranch, core.ActionRestartCompute, core.ActionDeleteTimeline}
+	if got := actions(res.Operations); !slices.Equal(got, want) || res.Branch.CurrentTimelineID != old {
+		t.Fatalf("reset: %v %+v", got, res.Branch)
+	}
+	if res.Operations[1].EndpointID != dev.Endpoints[0].ID {
+		t.Fatalf("restart of %s", res.Operations[1].EndpointID)
+	}
+
+	// While it runs, the branch and its endpoint are locked, and so is
+	// the parent against replacement.
+	if _, err := e.svc.ResetBranch(ctx, noIdem, pid, dev.Branch.ID, ""); !errors.Is(err, control.ErrLocked) {
+		t.Fatalf("second reset: %v", err)
+	}
+	if _, err := e.svc.RestartEndpoint(ctx, noIdem, pid, dev.Endpoints[0].ID); !errors.Is(err, control.ErrLocked) {
+		t.Fatalf("restart while resetting: %v", err)
+	}
+	if _, err := e.svc.RestoreBranch(ctx, noIdem, control.RestoreBranchInput{
+		ProjectID: pid, BranchID: main.ID, SourceBranchID: main.ID, SourceLsn: 0x10, PreserveUnderName: "main_old",
+	}); !errors.Is(err, control.ErrLocked) {
+		t.Fatalf("restore of the parent while resetting: %v", err)
+	}
+
+	// delete_timeline before the swap has nothing to delete.
+	del := opFor(res.Operations, core.ActionDeleteTimeline)
+	if err := runStorageOp(t, e.ops, del); !errors.Is(err, core.ErrOperationSkipped) {
+		t.Fatalf("delete before the swap: %v", err)
+	}
+
+	// restore_branch: a new timeline from the parent's head, then the swap
+	// with the expiry renewed; a repeat changes nothing.
+	restore := opFor(res.Operations, core.ActionRestoreBranch)
+	for range 2 {
+		if err := runStorageOp(t, e.ops, restore); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := e.get(t, dev.Branch.ID)
+	if got.CurrentTimelineID == old || got.ParentID != main.ID || got.Name != "dev" ||
+		!got.ExpiresAt.After(*dev.Branch.ExpiresAt) || got.TTL != time.Hour {
+		t.Fatalf("after the swap: %+v", got)
+	}
+	spec, ok := e.st.Timeline(e.res.Project.TenantID, got.CurrentTimelineID)
+	if !ok || spec.AncestorTimelineID != main.CurrentTimelineID {
+		t.Fatalf("new timeline %+v %v", spec, ok)
+	}
+	if tl, _ := e.store.Timeline(got.CurrentTimelineID); tl.State != core.TimelineReady || tl.AncestorLsn != e.st.Head {
+		t.Fatalf("new timeline state %+v", tl)
+	}
+
+	// delete_timeline: the replaced timeline goes; a repeat skips.
+	if err := runStorageOp(t, e.ops, del); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.st.Timeline(e.res.Project.TenantID, old); ok {
+		t.Fatal("old timeline still in storage")
+	}
+	if tl, _ := e.store.Timeline(old); tl.DeletedAt == nil {
+		t.Fatalf("old timeline %+v", tl)
+	}
+	if err := runStorageOp(t, e.ops, del); !errors.Is(err, core.ErrOperationSkipped) {
+		t.Fatalf("delete again: %v", err)
+	}
+	if bs, _ := e.svc.ListBranches(ctx, pid); len(bs) != 2 {
+		t.Fatalf("branches %+v", bs)
+	}
+	e.store.FinishOperations()
+
+	// A protected branch is not reset from its parent.
+	prot, err := e.svc.CreateBranch(ctx, noIdem, control.CreateBranchInput{ProjectID: pid, Name: "prod", Protected: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.store.FinishOperations()
+	if _, err := e.svc.ResetBranch(ctx, noIdem, pid, prot.Branch.ID, ""); !errors.Is(err, core.ErrInvalidArgument) {
+		t.Fatalf("reset protected: %v", err)
+	}
+}
+
+func TestResetBranchWithChildren(t *testing.T) {
+	e := newRestoreEnv(t)
+	ctx := context.Background()
+	pid, main := e.res.Project.ID, e.res.Branch
+	dev := e.branch(t, "dev", "", 0)
+	child := e.branch(t, "feature", dev.Branch.ID, 0)
+	old := dev.Branch.CurrentTimelineID
+
+	if _, err := e.svc.ResetBranch(ctx, noIdem, pid, dev.Branch.ID, ""); !errors.Is(err, core.ErrInvalidArgument) {
+		t.Fatalf("without preserve_under_name: %v", err)
+	}
+	if _, err := e.svc.ResetBranch(ctx, noIdem, pid, dev.Branch.ID, "feature"); !errors.Is(err, core.ErrAlreadyExists) {
+		t.Fatalf("taken name: %v", err)
+	}
+	res, err := e.svc.ResetBranch(ctx, noIdem, pid, dev.Branch.ID, "dev-backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The old timeline stays under the backup branch: no delete_timeline.
+	if got := actions(res.Operations); !slices.Equal(got, []core.OperationAction{core.ActionRestoreBranch, core.ActionRestartCompute}) {
+		t.Fatalf("operations %v", got)
+	}
+	if err := runStorageOp(t, e.ops, res.Operations[0]); err != nil {
+		t.Fatal(err)
+	}
+	bs, err := e.svc.ListBranches(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(bs, func(b core.Branch) bool { return b.Name == "dev-backup" })
+	if i < 0 {
+		t.Fatalf("no backup branch in %+v", bs)
+	}
+	backup := bs[i]
+	if backup.Kind != core.BranchBackup || backup.CurrentTimelineID != old || backup.ParentID != main.ID || backup.Default || backup.Protected {
+		t.Fatalf("backup %+v", backup)
+	}
+	if got := e.get(t, child.Branch.ID); got.ParentID != backup.ID {
+		t.Fatalf("child %+v", got)
+	}
+	if got := e.get(t, dev.Branch.ID); got.ParentID != main.ID || got.CurrentTimelineID == old {
+		t.Fatalf("dev %+v", got)
+	}
+	if eps, _ := e.svc.ListEndpoints(ctx, pid, backup.ID); len(eps) != 0 {
+		t.Fatalf("backup endpoints %+v", eps)
+	}
+	if roles, _ := e.store.BranchAccess(backup.ID); !slices.Equal(roles, func() []string { r, _ := e.store.BranchAccess(dev.Branch.ID); return r }()) {
+		t.Fatalf("backup roles %v", roles)
+	}
+}
+
+func TestRestoreBranchOwnHistory(t *testing.T) {
+	e := newRestoreEnv(t)
+	ctx := context.Background()
+	pid, main := e.res.Project.ID, e.res.Branch
+	dev := e.branch(t, "dev", "", 0)
+	other := e.branch(t, "other", "", 0)
+	old := dev.Branch.CurrentTimelineID
+	in := control.RestoreBranchInput{ProjectID: pid, BranchID: dev.Branch.ID, SourceBranchID: dev.Branch.ID}
+
+	for name, mod := range map[string]func(*control.RestoreBranchInput){
+		"no LSN":      func(in *control.RestoreBranchInput) { in.PreserveUnderName = "x" },
+		"no preserve": func(in *control.RestoreBranchInput) { in.SourceLsn = 0x10 },
+		"no source":   func(in *control.RestoreBranchInput) { in.SourceBranchID = "" },
+		"sibling": func(in *control.RestoreBranchInput) {
+			in.SourceBranchID, in.SourceLsn, in.PreserveUnderName = other.Branch.ID, 0x10, "x"
+		},
+		"blank backup name": func(in *control.RestoreBranchInput) { in.SourceLsn, in.PreserveUnderName = 0x10, " " },
+	} {
+		bad := in
+		mod(&bad)
+		if _, err := e.svc.RestoreBranch(ctx, noIdem, bad); !errors.Is(err, core.ErrInvalidArgument) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	in.SourceLsn, in.PreserveUnderName = 0x800000, "dev_old"
+	res, err := e.svc.RestoreBranch(ctx, noIdem, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := actions(res.Operations); !slices.Equal(got, []core.OperationAction{core.ActionRestoreBranch, core.ActionRestartCompute}) {
+		t.Fatalf("operations %v", got)
+	}
+	if err := runStorageOp(t, e.ops, res.Operations[0]); err != nil {
+		t.Fatal(err)
+	}
+	got := e.get(t, dev.Branch.ID)
+	bs, _ := e.svc.ListBranches(ctx, pid)
+	i := slices.IndexFunc(bs, func(b core.Branch) bool { return b.Name == "dev_old" })
+	if i < 0 {
+		t.Fatalf("no backup in %+v", bs)
+	}
+	backup := bs[i]
+	// The new timeline branches from the old one, which the backup keeps;
+	// the backup becomes the branch's parent.
+	if backup.CurrentTimelineID != old || backup.ParentID != main.ID || got.ParentID != backup.ID {
+		t.Fatalf("backup %+v, branch %+v", backup, got)
+	}
+	tl, _ := e.store.Timeline(got.CurrentTimelineID)
+	if tl.AncestorTimelineID != old || tl.AncestorLsn != 0x800000 || tl.State != core.TimelineReady {
+		t.Fatalf("new timeline %+v", tl)
+	}
+}
+
+func TestRestoreBranchRejected(t *testing.T) {
+	e := newRestoreEnv(t)
+	ctx := context.Background()
+	pid, main := e.res.Project.ID, e.res.Branch
+	dev := e.branch(t, "dev", "", 0)
+	old := dev.Branch.CurrentTimelineID
+
+	// From the parent at an LSN storage does not have yet.
+	res, err := e.svc.RestoreBranch(ctx, noIdem, control.RestoreBranchInput{
+		ProjectID: pid, BranchID: dev.Branch.ID, SourceBranchID: main.ID, SourceLsn: e.st.Head + 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runStorageOp(t, e.ops, res.Operations[0]); !core.IsOperationFailure(err) {
+		t.Fatalf("future LSN: %v", err)
+	}
+	if got := e.get(t, dev.Branch.ID); got.CurrentTimelineID != old {
+		t.Fatalf("branch moved: %+v", got)
+	}
+	// The restore's timeline never existed in storage and is marked gone.
+	var r core.BranchRestore
+	if err := e.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		r, err = tx.GetBranchRestore(ctx, res.Operations[0].ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if tl, _ := e.store.Timeline(r.NewTimelineID); tl.DeletedAt == nil || r.OldTimelineID != old || r.SourceBranchID != main.ID {
+		t.Fatalf("restore %+v, timeline %+v", r, tl)
+	}
+	if tl, _ := e.store.Timeline(old); tl.DeletedAt != nil {
+		t.Fatal("old timeline deleted")
+	}
+	// delete_timeline finds nothing to delete.
+	if err := runStorageOp(t, e.ops, opFor(res.Operations, core.ActionDeleteTimeline)); !errors.Is(err, core.ErrOperationSkipped) {
+		t.Fatalf("delete after a failed restore: %v", err)
+	}
+	if _, ok := e.st.Timeline(e.res.Project.TenantID, old); !ok {
+		t.Fatal("old timeline gone from storage")
+	}
+}

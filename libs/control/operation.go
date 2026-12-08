@@ -22,7 +22,8 @@ func newOp(at time.Time, projectID, branchID, endpointID string, action core.Ope
 	}}
 }
 
-// withParent records the parent branch of a create_timeline Operation.
+// withParent records the parent branch of a create_timeline Operation, or
+// the source branch of a restore_branch Operation.
 func (p pendingOp) withParent(parentID string) pendingOp {
 	p.parentID = parentID
 	return p
@@ -48,11 +49,20 @@ func checkConflicts(ctx context.Context, tx core.Tx, projectID string, ops []pen
 	var blocking []core.Operation
 	for _, r := range running {
 		parentID := ""
-		if r.Action == core.ActionCreateTimeline {
+		switch r.Action {
+		case core.ActionCreateTimeline:
 			b, err := tx.GetBranch(ctx, r.BranchID)
 			switch {
 			case err == nil:
 				parentID = b.ParentID
+			case !errors.Is(err, core.ErrNotFound):
+				return err
+			}
+		case core.ActionRestoreBranch:
+			rs, err := tx.GetBranchRestore(ctx, r.ID)
+			switch {
+			case err == nil:
+				parentID = rs.SourceBranchID
 			case !errors.Is(err, core.ErrNotFound):
 				return err
 			}

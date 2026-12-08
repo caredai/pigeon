@@ -49,6 +49,9 @@ func TestConflictMatrix(t *testing.T) {
 	child := func(b, parent string) opSpec {
 		return opSpec{action: core.ActionCreateTimeline, branch: b, parent: parent}
 	}
+	reset := func(b, source string) opSpec {
+		return opSpec{action: core.ActionRestoreBranch, branch: b, parent: source}
+	}
 	cases := []struct {
 		name             string
 		running, request opSpec
@@ -60,6 +63,10 @@ func TestConflictMatrix(t *testing.T) {
 		{"start compute on a branch being created", child("c", "main"), op(core.ActionStartCompute, "c", "ep-c"), true},
 		{"delete a parent being branched", child("c", "main"), op(core.ActionDeleteTimeline, "main", ""), true},
 		{"restore a parent being branched", child("c", "main"), op(core.ActionRestoreBranch, "main", ""), true},
+		{"reset while the parent restores", reset("c", "main"), reset("main", "main"), true},
+		{"two resets from one parent", reset("c", "main"), reset("d", "main"), false},
+		{"restart during a reset", reset("c", "main"), op(core.ActionRestartCompute, "c", "ep-c"), true},
+		{"parent compute during a reset", reset("c", "main"), op(core.ActionStartCompute, "main", "ep-a"), false},
 		{"two configs of one endpoint", op(core.ActionApplyConfig, "b", "ep-a"), op(core.ActionRestartCompute, "b", "ep-a"), true},
 		{"primary and replica", op(core.ActionRestartCompute, "b", "ep-a"), op(core.ActionStartCompute, "b", "ep-r"), false},
 		{"compute on another branch", op(core.ActionStartCompute, "b", "ep-a"), op(core.ActionArchiveTimeline, "c", ""), false},

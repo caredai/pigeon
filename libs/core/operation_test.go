@@ -1,6 +1,9 @@
 package core
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -42,5 +45,30 @@ func TestOperationTransition(t *testing.T) {
 	}
 	if err := op.Transition(OperationRunning, t0); err == nil {
 		t.Fatal("finished → running allowed")
+	}
+}
+
+func TestOperationHandlerErrors(t *testing.T) {
+	if FailOperation(nil) != nil {
+		t.Fatal("FailOperation(nil)")
+	}
+	cause := errors.New("bad spec")
+	err := fmt.Errorf("apply: %w", FailOperation(cause))
+	if !IsOperationFailure(err) || !errors.Is(err, cause) || err.Error() != "apply: bad spec" {
+		t.Fatalf("wrapped failure: %v", err)
+	}
+	if IsOperationFailure(cause) || IsOperationFailure(ErrOperationSkipped) {
+		t.Fatal("plain errors are not failures")
+	}
+	var got Operation
+	h := OperationHandlerFunc(func(_ context.Context, op Operation) error { got = op; return nil })
+	if err := h.HandleOperation(context.Background(), Operation{ID: "op1"}); err != nil || got.ID != "op1" {
+		t.Fatal("OperationHandlerFunc")
+	}
+}
+
+func TestOperationRunningToSkipped(t *testing.T) {
+	if !OperationRunning.CanTransition(OperationSkipped) || !OperationError.CanTransition(OperationRunning) {
+		t.Fatal("transitions")
 	}
 }

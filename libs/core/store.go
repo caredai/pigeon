@@ -96,6 +96,17 @@ type Tx interface {
 	// ListUnfinishedOperations returns a project's non-terminal Operations
 	// in ID order.
 	ListUnfinishedOperations(ctx context.Context, projectID string) ([]Operation, error)
+	// UpdateOperationStatus writes op's Status, Error and UpdatedAt if the
+	// stored status is still from, and reports whether it did. Callers move
+	// op with Operation.Transition first; the compare-and-set keeps two
+	// writers (a job and a cancel request) from overwriting each other.
+	UpdateOperationStatus(ctx context.Context, op *Operation, from OperationStatus) (bool, error)
+	// HasEarlierUnfinishedOperation reports whether an unfinished Operation
+	// with a smaller ID must finish before op may run (the ordering group
+	// of OperationJob): one on the same branch, or one without a branch.
+	// For op without a branch, any earlier unfinished Operation of the
+	// project counts.
+	HasEarlierUnfinishedOperation(ctx context.Context, op *Operation) (bool, error)
 
 	// GetIdempotencyRecord returns the record for (principal, key) unless it
 	// expired at now.

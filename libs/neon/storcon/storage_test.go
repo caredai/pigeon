@@ -260,3 +260,53 @@ func TestStorageTimelines(t *testing.T) {
 		t.Fatalf("503: %v", err)
 	}
 }
+
+func TestStorageLsnByTimestamp(t *testing.T) {
+	ts := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		status  int
+		resp    string
+		want    core.LsnAtTime
+		wantErr error
+	}{
+		"present": {200, `{"lsn":"0/2000028","kind":"present","valid_until":"2026-12-08T09:01:00Z"}`, core.LsnAtTime{Lsn: 0x2000028, Kind: core.LsnPresent}, nil},
+		"future":  {200, `{"lsn":"0/2000028","kind":"future"}`, core.LsnAtTime{Lsn: 0x2000028, Kind: core.LsnFuture}, nil},
+		"past":    {200, `{"lsn":"0/1000000","kind":"past"}`, core.LsnAtTime{Lsn: 0x1000000, Kind: core.LsnPast}, nil},
+		"nodata":  {200, `{"lsn":"0/1000000","kind":"nodata"}`, core.LsnAtTime{Lsn: 0x1000000, Kind: core.LsnNoData}, nil},
+		"unknown": {200, `{"lsn":"0/1000000","kind":"later"}`, core.LsnAtTime{}, core.ErrStorageUnavailable},
+		"404":     {404, `{"msg":"timeline not found"}`, core.LsnAtTime{}, core.ErrNotFound},
+		"400":     {400, `{"msg":"Invalid time"}`, core.LsnAtTime{}, core.ErrStorageRejected},
+		"503":     {503, `{"msg":"tenant is being migrated"}`, core.LsnAtTime{}, core.ErrStorageUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, rec := server(t, tc.status, tc.resp)
+			got, err := NewStorage(c).LsnByTimestamp(context.Background(), tenant, timeline, ts)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err %v, want %v", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("%+v %v", got, err)
+			}
+			if rec.method != "GET" || rec.path != timelinePath(tenant, timeline)+"/get_lsn_by_timestamp" ||
+				rec.query != "timestamp=2026-12-08T09%3A00%3A00Z&with_lease=true" || rec.auth != "Bearer tok" {
+				t.Fatalf("%+v", rec)
+			}
+		})
+	}
+}
+
+func TestStorageDeleteTimelineWithChildren(t *testing.T) {
+	// storcon wraps the pageserver's 412 in a 500 (service.rs
+	// tenant_timeline_delete); a direct 412 means the same.
+	for _, status := range []int{500, 412} {
+		c, _ := server(t, status, `{"msg":"Error deleting timeline aa22 on 1a2b on node 1: pageserver API: Precondition failed: Cannot delete timeline which has child timelines: [bb22]"}`)
+		err := NewStorage(c).DeleteTimeline(context.Background(), tenant, timeline)
+		if err == nil || !strings.Contains(err.Error(), "still has child timelines") ||
+			errors.Is(err, core.ErrStorageRejected) || errors.Is(err, core.ErrNotFound) {
+			t.Fatalf("%d: %v", status, err)
+		}
+	}
+}

@@ -28,7 +28,9 @@ type Storage interface {
 	// and other parameters wraps ErrStorageRejected.
 	CreateTimeline(ctx context.Context, tenant pgident.TenantID, t TimelineSpec) (StorageTimeline, error)
 	// DeleteTimeline deletes a timeline; deleting one that does not exist
-	// (or whose tenant does not) succeeds.
+	// (or whose tenant does not) succeeds. Storage refuses a timeline that
+	// still has child timelines, for example while a child's deletion is
+	// under way, with a retryable error.
 	DeleteTimeline(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) error
 }
 
@@ -56,6 +58,47 @@ type StorageTimeline struct {
 	AncestorLsn   pgident.Lsn
 	LastRecordLsn pgident.Lsn
 }
+
+// HistoryReader answers read-only questions about a timeline's history.
+// Unlike Storage it runs in API requests, not in Operations.
+type HistoryReader interface {
+	// LsnByTimestamp finds the LSN of timeline at ts within the history
+	// the pageserver still holds for it (its own WAL, from its branch
+	// point or the GC cutoff, whichever is later), and leases that LSN
+	// briefly so GC keeps it until a timeline branches from it. A missing
+	// tenant or timeline wraps ErrNotFound; any error that may pass on
+	// retry wraps ErrStorageUnavailable.
+	LsnByTimestamp(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID, ts time.Time) (LsnAtTime, error)
+}
+
+// LsnKind says where a timestamp fell in a timeline's history
+// (pageserver/src/pgdatadir_mapping.rs LsnForTimestamp).
+type LsnKind string
+
+const (
+	// LsnPresent: commits exist before and after the timestamp; Lsn is
+	// the last commit at or before it.
+	LsnPresent LsnKind = "present"
+	// LsnFuture: every commit in the history is older than the
+	// timestamp; Lsn is the last commit.
+	LsnFuture LsnKind = "future"
+	// LsnPast: the timestamp is older than the history kept; Lsn is the
+	// earliest point a branch can start from.
+	LsnPast LsnKind = "past"
+	// LsnNoData: the history holds no commit with a timestamp; Lsn is the
+	// earliest point a branch can start from.
+	LsnNoData LsnKind = "nodata"
+)
+
+// LsnAtTime is the answer of HistoryReader.LsnByTimestamp.
+type LsnAtTime struct {
+	Lsn  pgident.Lsn
+	Kind LsnKind
+}
+
+// ErrStorageUnavailable is wrapped by HistoryReader errors that may pass
+// on retry: storage is unreachable, busy, or failed internally.
+var ErrStorageUnavailable = errors.New("storage unavailable")
 
 // ErrStorageRejected is wrapped by Storage errors that retrying cannot fix:
 // a conflicting timeline, a branch point outside the history window, an

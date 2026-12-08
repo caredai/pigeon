@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/pgident"
@@ -28,7 +30,8 @@ import (
 //     conflicts once the ancestor has moved on; CreateTimeline then reads
 //     the timeline and compares what the caller asked for.
 //
-// Verified against neon 9df141174 on 2026-12-07.
+// Verified against neon 9df141174 on 2026-12-07; the child-timeline refusal and
+// get_lsn_by_timestamp against neon fa504217c on 2026-12-08.
 type Storage struct {
 	Client *Client
 }
@@ -129,10 +132,59 @@ func mismatch(want core.TimelineSpec, got *TimelineInfo) string {
 	return ""
 }
 
-// DeleteTimeline implements core.Storage.
+// DeleteTimeline implements core.Storage. The pageserver refuses to delete
+// a timeline that still has child timelines with 412
+// (pageserver/src/http/routes.rs From<DeleteTimelineError>, HasChildren),
+// before it changes anything (tenant/timeline/delete.rs). storcon's
+// tenant_timeline_delete (storage_controller/src/service.rs) passes only
+// 409, 503 and a migrating tenant's 412 through and turns that 412 into a
+// 500 carrying the pageserver's message. Either way the error stays
+// retryable: Pigeon deletes a timeline only when metadata says it has no
+// live children, so the refusal means a child's deletion is still under
+// way in storage.
 func (s *Storage) DeleteTimeline(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) error {
-	if err := s.Client.DeleteTimeline(ctx, tenant, timeline); err != nil && !IsNotFound(err) {
-		return mapErr(err)
+	err := s.Client.DeleteTimeline(ctx, tenant, timeline)
+	switch {
+	case err == nil || IsNotFound(err):
+		return nil
+	case hasChildTimelines(err):
+		return fmt.Errorf("storcon: timeline %s still has child timelines in storage: %w", timeline, err)
 	}
-	return nil
+	return mapErr(err)
+}
+
+// hasChildTimelines reports whether err is the pageserver's refusal to
+// delete a timeline with children, directly or wrapped by storcon.
+func hasChildTimelines(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && (e.Status == http.StatusPreconditionFailed || e.Status == http.StatusInternalServerError) &&
+		strings.Contains(e.Msg, "has child timelines")
+}
+
+var _ core.HistoryReader = (*Storage)(nil)
+
+// LsnByTimestamp implements core.HistoryReader through storcon's tenant
+// passthrough (GET /v1/tenant/:tenant_id/*, storage_controller/src/http.rs
+// handle_tenant_timeline_passthrough), which routes to the pageserver of
+// shard zero, the only shard that can answer
+// (pageserver/src/http/routes.rs get_lsn_by_timestamp_handler). It asks
+// for a lease, which holds the LSN against GC for lsn_lease_length_for_ts
+// (default 1 minute, LsnLease::DEFAULT_LENGTH_FOR_TS). 404 wraps
+// core.ErrNotFound, 400 core.ErrStorageRejected, and every other failure
+// core.ErrStorageUnavailable.
+func (s *Storage) LsnByTimestamp(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID, ts time.Time) (core.LsnAtTime, error) {
+	r, err := s.Client.GetLsnByTimestamp(ctx, tenant, timeline, ts, true)
+	if err != nil {
+		var e *Error
+		switch {
+		case IsNotFound(err), errors.As(err, &e) && e.Status == http.StatusBadRequest:
+			return core.LsnAtTime{}, mapErr(err)
+		}
+		return core.LsnAtTime{}, fmt.Errorf("%w: %w", core.ErrStorageUnavailable, err)
+	}
+	switch k := core.LsnKind(r.Kind); k {
+	case core.LsnPresent, core.LsnFuture, core.LsnPast, core.LsnNoData:
+		return core.LsnAtTime{Lsn: r.Lsn, Kind: k}, nil
+	}
+	return core.LsnAtTime{}, fmt.Errorf("%w: get_lsn_by_timestamp: unknown kind %q", core.ErrStorageUnavailable, r.Kind)
 }

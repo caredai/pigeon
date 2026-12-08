@@ -3,7 +3,13 @@
 // project, connect through the Neon proxy (which wakes a compute) and run
 // SQL, create a branch with its own compute and query it, let the compute
 // suspend on idle, and wake it again. It also measures branch creation,
-// excluding compute start, and checks its p95.
+// excluding compute start, and checks its p95. With the storcon topology
+// (compose.yaml's default) it checks that the project's and the branch's
+// computes stream WAL to the safekeepers storage_controller placed their
+// timelines on, with its generation: Pigeon recorded them at timeline
+// creation and the compute spec took them from there. notify-attach is
+// exercised but not asserted: the pageserver address it reports is the
+// same as the fallback (--pageserver-url).
 //
 // The test runs only with PIGEON_TEST_E2E=1, and skips when the Neon
 // storage image or the compute image is not present locally. It never
@@ -29,6 +35,11 @@
 //	PIGEON_E2E_API_URL         API base URL (http://127.0.0.1:$PIGEON_PORT, port 8080)
 //	PIGEON_API_TOKEN           API key (dev-api-token)
 //	PROXY_PORT                 proxy port on 127.0.0.1 (5432)
+//	PIGEON_E2E_TOPOLOGY        storcon (default, compose.yaml) or static (with
+//	                           compose.static.yaml): static skips the
+//	                           safekeeper check
+//	PIGEON_E2E_STORCON_URL     storage controller (http://127.0.0.1:$STORCON_PORT,
+//	                           port 1234)
 //	PIGEON_E2E_PG_VERSION      project pg_version (19; 17 with a baseline image
 //	                           and PIGEON_ALLOW_BASELINE=true on the stack)
 //	PIGEON_E2E_BRANCH_RUNS     branch creations to measure (20)

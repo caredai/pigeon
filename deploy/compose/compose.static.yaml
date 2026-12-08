@@ -1,0 +1,32 @@
+# Static-topology override for compose.yaml: Pigeon runs with
+# --topology static, so every compute gets the one pageserver and
+# safekeeper1 from its flags, and the storage controller does not place
+# timelines on safekeepers. From the repository root:
+#
+#   docker compose -f deploy/compose/compose.yaml -f deploy/compose/compose.static.yaml up -d --pull never
+#
+# The end-to-end test then needs PIGEON_E2E_TOPOLOGY=static
+# (apps/server/e2e).
+#
+# What stays from compose.yaml: safekeeper2, safekeeper3 and storcon-init
+# still run (storcon-init registers them, which is harmless without
+# --timelines-onto-safekeepers), and the storage controller keeps
+# --control-plane-url. Without one, --dev mode lets it start, but its
+# first compute notification would unwrap the missing URL
+# (storage_controller/src/compute_hook.rs, "We validate this at startup",
+# which only strict mode does). Pigeon does not serve the /storcon hooks
+# with --topology static, so the storage controller gets 404, logs it and
+# retries; compute specs do not depend on it.
+
+services:
+  storage_controller:
+    command:
+      - storage_controller
+      - --dev
+      - --listen=0.0.0.0:1234
+      - --database-url=postgres://postgres:pigeon@metadb:5432/storage_controller
+      - --control-plane-url=http://pigeon:8080/storcon
+
+  pigeon:
+    environment:
+      PIGEON_TOPOLOGY: static

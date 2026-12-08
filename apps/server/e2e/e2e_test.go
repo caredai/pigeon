@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/caredai/pigeon/libs/dockertest"
+	"github.com/caredai/pigeon/libs/neon/storcon"
 	"github.com/caredai/pigeon/libs/pgident"
 	branchv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1/branchv1connect"
@@ -83,10 +84,20 @@ func integer(t *testing.T, key string, def int) int {
 	return n
 }
 
+// Topologies of the stack (PIGEON_E2E_TOPOLOGY): compose.yaml runs the
+// storage controller's, compose.static.yaml the static one.
+const (
+	topologyStorcon = "storcon"
+	topologyStatic  = "static"
+)
+
 // stack is the API of a running deploy/compose stack.
 type stack struct {
 	api       string
 	proxyPort string
+	// storcon reaches the storage controller with the storcon topology;
+	// nil with the static one.
+	storcon   *storcon.Client
 	projects  projectv1connect.ProjectServiceClient
 	branches  branchv1connect.BranchServiceClient
 	endpoints endpointv1connect.EndpointServiceClient
@@ -110,6 +121,16 @@ func newStack(t *testing.T) *stack {
 	s := &stack{
 		api:       strings.TrimSuffix(env("PIGEON_E2E_API_URL", "http://127.0.0.1:"+env("PIGEON_PORT", "8080")), "/"),
 		proxyPort: env("PROXY_PORT", "5432"),
+	}
+	switch topo := env("PIGEON_E2E_TOPOLOGY", topologyStorcon); topo {
+	case topologyStorcon:
+		s.storcon = &storcon.Client{
+			BaseURL: env("PIGEON_E2E_STORCON_URL", "http://127.0.0.1:"+env("STORCON_PORT", "1234")),
+			HTTP:    &http.Client{Timeout: 30 * time.Second},
+		}
+	case topologyStatic:
+	default:
+		t.Fatalf("PIGEON_E2E_TOPOLOGY=%q: want %s or %s", topo, topologyStorcon, topologyStatic)
 	}
 	s.waitReady(t)
 	token := env("PIGEON_API_TOKEN", "dev-api-token")
@@ -210,6 +231,73 @@ func (s *stack) conn(ctx context.Context, t *testing.T, uri string) (*pgx.Conn, 
 	return c, time.Since(start)
 }
 
+// checkSafekeepers checks which safekeepers the compute behind c streams
+// WAL to (neon.safekeepers, which compute_ctl writes from the spec's
+// safekeeper_connstrings and safekeepers_generation as
+// "g#<generation>:<host:port>,...": compute_tools/src/config.rs). With the
+// storcon topology they must be the members storage_controller placed the
+// compute's timeline on (GET .../locate), resolved to the addresses it
+// registered, with its generation: Pigeon recorded them when it created
+// the timeline, and the spec took them from there. With the static
+// topology the setting is only logged.
+func (s *stack) checkSafekeepers(ctx context.Context, t *testing.T, c *pgx.Conn, what string) {
+	t.Helper()
+	var value, tenant, timeline string
+	err := c.QueryRow(ctx, "SELECT current_setting('neon.safekeepers'), current_setting('neon.tenant_id'), current_setting('neon.timeline_id')").
+		Scan(&value, &tenant, &timeline)
+	if err != nil {
+		t.Fatalf("%s: read the neon settings: %v", what, err)
+	}
+	t.Logf("%s: timeline %s, neon.safekeepers=%q", what, timeline, value)
+	if s.storcon == nil {
+		return
+	}
+	rest, ok := strings.CutPrefix(value, "g#")
+	genStr, list, ok2 := strings.Cut(rest, ":")
+	gen, err := strconv.ParseUint(genStr, 10, 32)
+	if !ok || !ok2 || err != nil {
+		t.Fatalf("%s: neon.safekeepers=%q has no generation: the spec did not take a storcon-managed set", what, value)
+	}
+	got := strings.Split(list, ",")
+	slices.Sort(got)
+
+	tid, err := pgident.ParseTenantID(tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlid, err := pgident.ParseTimelineID(timeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, err := s.storcon.LocateTimeline(ctx, tid, tlid)
+	if err != nil {
+		t.Fatalf("%s: locate timeline %s: %v", what, timeline, err)
+	}
+	var want []string
+	for _, id := range append(slices.Clone(loc.SkSet), loc.NewSkSet...) {
+		sk, err := s.storcon.GetSafekeeper(ctx, id)
+		if err != nil {
+			t.Fatalf("%s: safekeeper %d: %v", what, id, err)
+		}
+		addr, err := storcon.SafekeeperAddr(sk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(want, addr) {
+			want = append(want, addr)
+		}
+	}
+	slices.Sort(want)
+	if uint32(gen) != loc.Generation || !slices.Equal(got, want) {
+		t.Errorf("%s: compute uses generation %d %v, storage_controller has generation %d %v", what, gen, got, loc.Generation, want)
+	}
+	// compose.yaml runs three safekeepers in distinct zones, and the
+	// storage controller places a timeline on three.
+	if len(loc.SkSet) != 3 {
+		t.Errorf("%s: timeline %s is on %d safekeepers, want 3", what, timeline, len(loc.SkSet))
+	}
+}
+
 func exec(ctx context.Context, t *testing.T, c *pgx.Conn, sql string, args ...any) {
 	t.Helper()
 	if _, err := c.Exec(ctx, sql, args...); err != nil {
@@ -308,6 +396,7 @@ func TestLoop(t *testing.T) {
 	if err := c.QueryRow(ctx, "SHOW server_version_num").Scan(&version); err != nil || !strings.HasPrefix(version, strconv.Itoa(pgVersion)) {
 		t.Errorf("server_version_num %q (%v), want %d", version, err, pgVersion)
 	}
+	s.checkSafekeepers(ctx, t, c, "project compute")
 	_ = c.Close(ctx)
 
 	// 3. A branch with its own compute sees the parent's data, and its
@@ -337,6 +426,7 @@ func TestLoop(t *testing.T) {
 		t.Errorf("branch sees %d rows, want 100", n)
 	}
 	exec(ctx, t, bc, "INSERT INTO e2e VALUES (101, 'branch')")
+	s.checkSafekeepers(ctx, t, bc, "branch compute")
 	_ = bc.Close(ctx)
 
 	// 4. Branch creation latency, compute start excluded: CreateBranch

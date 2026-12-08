@@ -4,6 +4,17 @@
 # storage controller runs with --dev (no auth), the proxy's certificate is
 # self-signed, and the tokens below are fixed.
 #
+# Topology. By default the storage controller drives placement
+# (architecture §5.1 item 2): Pigeon runs with --topology storcon, the
+# storage controller calls Pigeon's /storcon hooks (notify-attach,
+# notify-safekeepers) and places every new timeline on three safekeepers
+# (--timelines-onto-safekeepers), each in its own availability zone,
+# which the one-shot storcon-init service registers and activates. The
+# earlier static topology (one pageserver and safekeeper1 handed to every
+# compute; Pigeon serves no hooks) is the override file next to this one:
+#
+#   docker compose -f deploy/compose/compose.yaml -f deploy/compose/compose.static.yaml up -d --pull never
+#
 # Images. Nothing here is pulled for Pigeon: build the images below locally
 # and start the stack with --pull never, so a missing image fails instead
 # of being fetched. Pigeon itself is built from this repository
@@ -53,7 +64,9 @@
 # The end-to-end test (apps/server/e2e) runs against this stack; its
 # package comment has the exact commands.
 #
-# The API listens on http://127.0.0.1:8080 (bearer PIGEON_API_TOKEN). The
+# The API listens on http://127.0.0.1:8080 (bearer PIGEON_API_TOKEN), the
+# storage controller on http://127.0.0.1:1234 (STORCON_PORT; no auth, for
+# the end-to-end test and debugging). The
 # proxy listens on 127.0.0.1:5432 with TLS; endpoint hostnames are
 # <endpoint_id>[-pooler].localtest.me, a public name for 127.0.0.1, so the
 # connection URIs CreateProject returns work from the host. (A host proxy
@@ -69,6 +82,15 @@ x-neon: &neon
     AWS_ACCESS_KEY_ID: minio
     AWS_SECRET_ACCESS_KEY: minio-dev-password
     AWS_REGION: us-east-1
+
+x-safekeeper: &safekeeper
+  <<: *neon
+  image: ${SAFEKEEPER_IMAGE:-${NEON_IMAGE:-neon:local}}
+  depends_on:
+    storage_broker:
+      condition: service_started
+    minio-init:
+      condition: service_completed_successfully
 
 services:
   metadb:
@@ -142,23 +164,79 @@ services:
     image: ${STORAGE_BROKER_IMAGE:-${NEON_IMAGE:-neon:local}}
     command: ["storage_broker", "--listen-addr=0.0.0.0:50051"]
 
-  # --dev: no JWT auth and no --control-plane-url: this stack runs Pigeon
-  # with --topology static (one pageserver). In production it runs strict,
-  # with Pigeon's public key as --public-key, and Pigeon runs with
-  # --topology storcon: storage_controller gets
-  # --control-plane-url=http://<pigeon>/storcon and
-  # --control-plane-jwt-token=<PIGEON_STORCON_HOOK_TOKEN> (architecture §5.1).
+  # --dev turns JWT auth off and nothing else here: the three safekeepers
+  # in distinct zones satisfy strict mode's --timeline-safekeeper-count of
+  # at least 3 (default 3). Strict mode would also require --public-key
+  # (Pigeon's), --jwt-token, --safekeeper-jwt-token and
+  # --control-plane-jwt-token, and then every client of the storage
+  # controller would need a token signed by Pigeon's key: the pageserver's
+  # upcalls (control_plane_api_token) and storcon-init, which have no way
+  # to mint one (storage_controller/src/main.rs, StrictMode). Production
+  # runs strict (architecture §5.1).
+  #
+  # Hooks: PUT http://pigeon:8080/storcon/{notify-attach,notify-safekeepers}
+  # with CONTROL_PLANE_JWT_TOKEN as the bearer (PIGEON_STORCON_HOOK_TOKEN
+  # on Pigeon's side). The storage controller retries them until Pigeon is
+  # up.
   storage_controller:
     <<: *neon
     image: ${STORAGE_CONTROLLER_IMAGE:-${NEON_IMAGE:-neon:local}}
     depends_on:
       metadb:
         condition: service_healthy
+    environment:
+      CONTROL_PLANE_JWT_TOKEN: ${PIGEON_STORCON_HOOK_TOKEN:-dev-storcon-hook-token}
     command:
       - storage_controller
       - --dev
       - --listen=0.0.0.0:1234
       - --database-url=postgres://postgres:pigeon@metadb:5432/storage_controller
+      - --control-plane-url=http://pigeon:8080/storcon
+      - --timelines-onto-safekeepers
+    ports:
+      - "127.0.0.1:${STORCON_PORT:-1234}:1234"
+
+  # Registers the three safekeepers with the storage controller and sets
+  # them active, as neon_local does (control_plane/src/storage_controller.rs
+  # register_safekeepers): POST /control/v1/safekeeper/:id with a
+  # SafekeeperUpsert body (storage_controller/src/persistence.rs), then
+  # POST /control/v1/safekeeper/:id/scheduling_policy with
+  # {"scheduling_policy": "Active"} (SkSchedulingPolicy,
+  # libs/pageserver_api/src/controller_api.rs); routes in
+  # storage_controller/src/http.rs. A new safekeeper starts as Activating,
+  # and only Active ones get new timelines (safekeepers_for_new_timeline,
+  # one per availability zone). Both calls are idempotent, so the service
+  # runs on every `up`; it waits for /ready and retries each call. It
+  # exits when done: restart "no", and Pigeon waits for its successful
+  # completion, so `up --wait` accepts the exited container.
+  storcon-init:
+    <<: *neon
+    image: ${STORAGE_CONTROLLER_IMAGE:-${NEON_IMAGE:-neon:local}}
+    restart: "no"
+    depends_on:
+      storage_controller:
+        condition: service_started
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        sc=http://storage_controller:1234
+        retry() {
+          n=0
+          until "$$@"; do
+            n=$$((n + 1))
+            if [ "$$n" -ge 120 ]; then echo "storcon-init: giving up: $$*" >&2; return 1; fi
+            sleep 1
+          done
+        }
+        retry curl -fsS -o /dev/null "$$sc/ready"
+        for id in 1 2 3; do
+          retry curl -fsS -X POST -H 'Content-Type: application/json' "$$sc/control/v1/safekeeper/$$id" \
+            -d "{\"id\": $$id, \"region_id\": \"local\", \"version\": 2, \"host\": \"safekeeper$$id\", \"port\": 5454, \"http_port\": 7676, \"availability_zone_id\": \"local-$$id\"}"
+          retry curl -fsS -X POST -H 'Content-Type: application/json' "$$sc/control/v1/safekeeper/$$id/scheduling_policy" \
+            -d '{"scheduling_policy": "Active"}'
+          echo "storcon-init: safekeeper $$id active"
+        done
 
   pageserver:
     <<: *neon
@@ -177,27 +255,55 @@ services:
       - ./pageserver/identity.toml:/data/.neon/identity.toml:ro
       - ./pageserver/metadata.json:/data/.neon/metadata.json:ro
 
-  # One safekeeper is enough for development; Pigeon hands its address to
-  # every compute (--safekeepers).
+  # Three safekeepers, each in its own availability zone (local-1..3, as
+  # storcon-init registers them): the storage controller places a timeline
+  # on --timeline-safekeeper-count (3) safekeepers in distinct zones. They
+  # share the offload prefix, as the safekeepers of one Neon region do. The
+  # static topology hands only safekeeper1 to computes.
   safekeeper1:
-    <<: *neon
-    image: ${SAFEKEEPER_IMAGE:-${NEON_IMAGE:-neon:local}}
-    depends_on:
-      storage_broker:
-        condition: service_started
-      minio-init:
-        condition: service_completed_successfully
+    <<: *safekeeper
     command:
       - safekeeper
       - --id=1
       - --listen-pg=safekeeper1:5454
       - --listen-http=0.0.0.0:7676
+      - --availability-zone=local-1
       - --broker-endpoint=http://storage_broker:50051
       - -D
       - /data
       - "--remote-storage={endpoint='http://minio:9000', bucket_name='neon', bucket_region='us-east-1', prefix_in_bucket='/safekeeper/'}"
     volumes:
       - safekeeper1:/data
+
+  safekeeper2:
+    <<: *safekeeper
+    command:
+      - safekeeper
+      - --id=2
+      - --listen-pg=safekeeper2:5454
+      - --listen-http=0.0.0.0:7676
+      - --availability-zone=local-2
+      - --broker-endpoint=http://storage_broker:50051
+      - -D
+      - /data
+      - "--remote-storage={endpoint='http://minio:9000', bucket_name='neon', bucket_region='us-east-1', prefix_in_bucket='/safekeeper/'}"
+    volumes:
+      - safekeeper2:/data
+
+  safekeeper3:
+    <<: *safekeeper
+    command:
+      - safekeeper
+      - --id=3
+      - --listen-pg=safekeeper3:5454
+      - --listen-http=0.0.0.0:7676
+      - --availability-zone=local-3
+      - --broker-endpoint=http://storage_broker:50051
+      - -D
+      - /data
+      - "--remote-storage={endpoint='http://minio:9000', bucket_name='neon', bucket_region='us-east-1', prefix_in_bucket='/safekeeper/'}"
+    volumes:
+      - safekeeper3:/data
 
   # A self-signed certificate for *.localtest.me; the proxy requires TLS
   # once it has one.
@@ -261,6 +367,12 @@ services:
         condition: service_started
       safekeeper1:
         condition: service_started
+      safekeeper2:
+        condition: service_started
+      safekeeper3:
+        condition: service_started
+      storcon-init:
+        condition: service_completed_successfully
     command: ["serve"]
     environment:
       PIGEON_ROLE: all
@@ -276,6 +388,11 @@ services:
       PIGEON_DOCKER_NETWORK: pigeon-dev
       PIGEON_DOCKER_INSTANCE: compose
       PIGEON_STORCON_URL: http://storage_controller:1234
+      # storcon: placement from the hooks. The pageserver and safekeeper
+      # below are only the fallback for tenants and timelines the storage
+      # controller has not reported (none, on a fresh stack).
+      PIGEON_TOPOLOGY: storcon
+      PIGEON_STORCON_HOOK_TOKEN: ${PIGEON_STORCON_HOOK_TOKEN:-dev-storcon-hook-token}
       PIGEON_PAGESERVER_URL: postgresql://pageserver:6400
       PIGEON_PAGESERVER_ID: "1"
       PIGEON_SAFEKEEPERS: safekeeper1:5454
@@ -295,6 +412,8 @@ volumes:
   minio:
   pageserver:
   safekeeper1:
+  safekeeper2:
+  safekeeper3:
   proxy-certs:
 
 networks:

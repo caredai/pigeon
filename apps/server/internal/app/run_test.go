@@ -29,29 +29,11 @@ import (
 // PIGEON_TEST_VALKEY_URL is set. The compute runtime does not touch
 // Docker: its client connects only when a compute starts.
 func TestAssembleAndServe(t *testing.T) {
-	url := dockertest.Postgres(t)
 	ctx := context.Background()
-	suffix := fmt.Sprintf("%x", time.Now().UnixNano())
-	schema, riverSchema := "t_app_"+suffix, "t_jobs_"+suffix
-	admin, err := pgx.Connect(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = admin.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
-		_, _ = admin.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+riverSchema+" CASCADE")
-		_ = admin.Close(context.Background())
-	})
-	sep := "?"
-	if strings.Contains(url, "?") {
-		sep = "&"
-	}
+	dbURL, riverSchema := testSchema(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := validConfig(t, RoleAll)
-	cfg.DatabaseURL = url + sep + "search_path=" + schema
+	cfg.DatabaseURL = dbURL
 	cfg.RiverSchema = riverSchema
 	storconCalls := make(chan string, 16)
 	storconSrv := fakeStorcon(t, storconCalls)
@@ -71,24 +53,10 @@ func TestAssembleAndServe(t *testing.T) {
 	if err := store.ApplyMigrations(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := assemble(ctx, cfg, log, nil); !errors.Is(err, store.ErrSchemaOutdated) {
+	if _, err := assemble(ctx, cfg, log, assembly{}); !errors.Is(err, store.ErrSchemaOutdated) {
 		t.Fatalf("unrecorded migrations: %v", err)
 	}
-	vs, err := store.MigrationVersions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A baseline at the newest version, as `atlas migrate set` records it.
-	if _, err := pool.Exec(ctx, `CREATE TABLE atlas_schema_revisions (
-		version varchar PRIMARY KEY, description varchar NOT NULL, type bigint NOT NULL DEFAULT 2,
-		applied bigint NOT NULL DEFAULT 0, total bigint NOT NULL DEFAULT 0, executed_at timestamptz NOT NULL DEFAULT now(),
-		execution_time bigint NOT NULL DEFAULT 0, error text, error_stmt text, hash varchar NOT NULL DEFAULT '',
-		partial_hashes jsonb, operator_version varchar NOT NULL DEFAULT '')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO atlas_schema_revisions (version, description, type) VALUES ($1, 'baseline', 1)`, vs[len(vs)-1]); err != nil {
-		t.Fatal(err)
-	}
+	recordBaseline(t, pool)
 
 	// api runs last: the project it creates enqueues jobs no worker
 	// should pick up (they would start a compute).
@@ -106,7 +74,7 @@ func TestAssembleAndServe(t *testing.T) {
 			if role == RoleAll {
 				tel = newRecorder(t)
 			}
-			p, err := assemble(ctx, cfg, log, tel.telemetry())
+			p, err := assemble(ctx, cfg, log, assembly{tel: tel.telemetry()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -174,6 +142,57 @@ func TestAssembleAndServe(t *testing.T) {
 				tel.check(t, pool)
 			}
 		})
+	}
+}
+
+// testSchema creates a fresh schema in the libs/dockertest database and
+// returns a URL whose search_path selects it, and a River schema name.
+// Both are dropped when the test ends.
+func testSchema(t *testing.T) (dbURL, riverSchema string) {
+	t.Helper()
+	url := dockertest.Postgres(t)
+	ctx := context.Background()
+	suffix := fmt.Sprintf("%x", time.Now().UnixNano())
+	schema := "t_app_" + suffix
+	riverSchema = "t_jobs_" + suffix
+	admin, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
+		_, _ = admin.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+riverSchema+" CASCADE")
+		_ = admin.Close(context.Background())
+	})
+	sep := "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
+	return url + sep + "search_path=" + schema, riverSchema
+}
+
+// recordBaseline records the newest migration as applied, as
+// `atlas migrate set` does, so startup's migration check passes.
+func recordBaseline(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	ctx := context.Background()
+	vs, err := store.MigrationVersions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A baseline at the newest version, as `atlas migrate set` records it.
+	if _, err := pool.Exec(ctx, `CREATE TABLE atlas_schema_revisions (
+		version varchar PRIMARY KEY, description varchar NOT NULL, type bigint NOT NULL DEFAULT 2,
+		applied bigint NOT NULL DEFAULT 0, total bigint NOT NULL DEFAULT 0, executed_at timestamptz NOT NULL DEFAULT now(),
+		execution_time bigint NOT NULL DEFAULT 0, error text, error_stmt text, hash varchar NOT NULL DEFAULT '',
+		partial_hashes jsonb, operator_version varchar NOT NULL DEFAULT '')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO atlas_schema_revisions (version, description, type) VALUES ($1, 'baseline', 1)`, vs[len(vs)-1]); err != nil {
+		t.Fatal(err)
 	}
 }
 

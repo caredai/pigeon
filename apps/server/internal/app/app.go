@@ -104,7 +104,7 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if tel.Traces || tel.Metrics {
 		log.Info("opentelemetry enabled", "traces", tel.Traces, "metrics", tel.Metrics)
 	}
-	p, err := assemble(ctx, cfg, log, tel)
+	p, err := assemble(ctx, cfg, log, assembly{tel: tel})
 	if err != nil {
 		return err
 	}
@@ -116,9 +116,18 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	return serve(ctx, cfg, log, ln, p)
 }
 
-// assemble connects to the store and wires the role's components. tel
-// instruments the API, the database pool and River; nil records nothing.
-func assemble(ctx context.Context, cfg Config, log *slog.Logger, tel *telemetry.Telemetry) (_ *process, err error) {
+// assembly is what assemble takes besides the Config.
+type assembly struct {
+	// tel instruments the API, the hooks, the database pool and River;
+	// nil records nothing.
+	tel *telemetry.Telemetry
+	// runtime replaces the Docker compute runtime; tests set it.
+	runtime core.ComputeRuntime
+}
+
+// assemble connects to the store and wires the role's components.
+func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) (_ *process, err error) {
+	tel := opts.tel
 	if tel == nil {
 		tel = telemetry.Noop()
 	}
@@ -151,18 +160,22 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, tel *telemetry.
 	}
 	coreStore := store.NewCoreStore(pool)
 
-	runtime, dockerClient, err := docker.NewFromEnv(docker.Config{
-		Image:         cfg.Docker.Image,
-		Network:       cfg.Docker.Network,
-		PublishPorts:  cfg.Docker.PublishPorts,
-		HostIP:        cfg.Docker.HostIP,
-		Instance:      cfg.Docker.Instance,
-		EnforceLimits: cfg.Docker.EnforceLimits,
-	})
-	if err != nil {
-		return nil, err
+	runtime := opts.runtime
+	if runtime == nil {
+		dr, dockerClient, err := docker.NewFromEnv(docker.Config{
+			Image:         cfg.Docker.Image,
+			Network:       cfg.Docker.Network,
+			PublishPorts:  cfg.Docker.PublishPorts,
+			HostIP:        cfg.Docker.HostIP,
+			Instance:      cfg.Docker.Instance,
+			EnforceLimits: cfg.Docker.EnforceLimits,
+		})
+		if err != nil {
+			return nil, err
+		}
+		p.closers = append(p.closers, func() { _ = dockerClient.Close() })
+		runtime = dr
 	}
-	p.closers = append(p.closers, func() { _ = dockerClient.Close() })
 
 	hc := &http.Client{}
 	jwks := crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}}

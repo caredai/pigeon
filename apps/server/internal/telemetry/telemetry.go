@@ -3,11 +3,13 @@
 // apps/server use the OTel API with the providers it returns.
 //
 // The standard OTEL_* environment variables configure it. A signal is
-// exported only when they ask for it: OTEL_TRACES_EXPORTER or
-// OTEL_METRICS_EXPORTER names an exporter other than "none", or an OTLP
-// endpoint (OTEL_EXPORTER_OTLP_ENDPOINT, or the signal's own
-// OTEL_EXPORTER_OTLP_TRACES_ENDPOINT / _METRICS_ENDPOINT) is set. Otherwise,
-// and with OTEL_SDK_DISABLED=true, the signal uses a no-op provider.
+// exported only when they ask for it: OTEL_TRACES_EXPORTER,
+// OTEL_METRICS_EXPORTER or OTEL_LOGS_EXPORTER names an exporter other than
+// "none", or an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT, or the
+// signal's own OTEL_EXPORTER_OTLP_TRACES_ENDPOINT / _METRICS_ENDPOINT /
+// _LOGS_ENDPOINT) is set. Otherwise, and with OTEL_SDK_DISABLED=true, the
+// signal uses a no-op provider. Logs always go to stderr as JSON lines as
+// well (Logger).
 package telemetry
 
 import (
@@ -20,9 +22,12 @@ import (
 	"go.opentelemetry.io/contrib/exporters/autoexport"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	otellog "go.opentelemetry.io/otel/log"
+	lognoop "go.opentelemetry.io/otel/log/noop"
 	"go.opentelemetry.io/otel/metric"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/propagation"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -50,11 +55,12 @@ type Config struct {
 	// resource attributes.
 	Version string
 	Role    string
-	// SpanExporter and MetricReader, when set, replace what the OTEL_*
-	// variables choose for that signal. Tests use the in-memory ones.
-	// SpanExporter is called synchronously.
+	// SpanExporter, MetricReader and LogExporter, when set, replace what
+	// the OTEL_* variables choose for that signal. Tests use in-memory
+	// ones. SpanExporter and LogExporter are called synchronously.
 	SpanExporter sdktrace.SpanExporter
 	MetricReader sdkmetric.Reader
+	LogExporter  sdklog.Exporter
 	// Log receives errors the SDK reports in the background; it defaults
 	// to slog.Default().
 	Log *slog.Logger
@@ -65,9 +71,10 @@ type Config struct {
 type Telemetry struct {
 	TracerProvider trace.TracerProvider
 	MeterProvider  metric.MeterProvider
+	LoggerProvider otellog.LoggerProvider
 	Propagator     propagation.TextMapPropagator
-	// Traces and Metrics report whether the signal is exported.
-	Traces, Metrics bool
+	// Traces, Metrics and Logs report whether the signal is exported.
+	Traces, Metrics, Logs bool
 
 	log      *slog.Logger
 	shutdown []func(context.Context) error
@@ -78,6 +85,7 @@ func Noop() *Telemetry {
 	return &Telemetry{
 		TracerProvider: tracenoop.NewTracerProvider(),
 		MeterProvider:  metricnoop.NewMeterProvider(),
+		LoggerProvider: lognoop.NewLoggerProvider(),
 		Propagator:     propagator(),
 		log:            slog.Default(),
 	}
@@ -102,12 +110,30 @@ func New(ctx context.Context, cfg Config) (_ *Telemetry, err error) {
 	disabled := strings.EqualFold(os.Getenv("OTEL_SDK_DISABLED"), "true")
 	traces := cfg.SpanExporter != nil || !disabled && wanted("OTEL_TRACES_EXPORTER", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
 	metrics := cfg.MetricReader != nil || !disabled && wanted("OTEL_METRICS_EXPORTER", "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")
-	if !traces && !metrics {
+	logs := cfg.LogExporter != nil || !disabled && wanted("OTEL_LOGS_EXPORTER", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")
+	if !traces && !metrics && !logs {
 		return t, nil
 	}
 	res, err := newResource(ctx, cfg)
 	if err != nil {
 		return t, err
+	}
+	if logs {
+		// First, so that Shutdown stops it last and flushes what the
+		// other shutdowns log.
+		var proc sdklog.Processor
+		if cfg.LogExporter != nil {
+			proc = sdklog.NewSimpleProcessor(cfg.LogExporter)
+		} else {
+			exp, err := autoexport.NewLogExporter(ctx)
+			if err != nil {
+				return t, err
+			}
+			proc = sdklog.NewBatchProcessor(exp)
+		}
+		lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(proc), sdklog.WithResource(res))
+		t.LoggerProvider, t.Logs = lp, true
+		t.shutdown = append(t.shutdown, lp.Shutdown)
 	}
 	if traces {
 		opt := sdktrace.WithSyncer(cfg.SpanExporter)

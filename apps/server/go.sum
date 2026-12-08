@@ -143,6 +143,8 @@ github.com/valkey-io/valkey-go v1.0.79 h1:dryzYka/oOkSMOcNmOTjQI8zfu/4bUzDZNnFW9
 github.com/valkey-io/valkey-go v1.0.79/go.mod h1:gvC/r2m3eW4Hbj0YnjogTzNtFdPSM/D+NCqen+5OABM=
 go.opentelemetry.io/auto/sdk v1.2.2 h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=
 go.opentelemetry.io/auto/sdk v1.2.2/go.mod h1:Ca3X8ec6gdTYjAirla//dnp05ECtQPfN4Ut74OJLVsQ=
+go.opentelemetry.io/contrib/bridges/otelslog v0.21.1 h1:96tZhzDqmPURwHNe6hPvOT79NQPPOLTSLA0H7hEUmPE=
+go.opentelemetry.io/contrib/bridges/otelslog v0.21.1/go.mod h1:3/LC/EeTk9AATown0bjJFkclss/lnSne1Ec/FCFOvPY=
 go.opentelemetry.io/contrib/bridges/prometheus v0.73.0 h1:6Lf0eW/d3X3Fw0t3GxAtAe/JN04d0a3qZ1ZBIo2fvTo=
 go.opentelemetry.io/contrib/bridges/prometheus v0.73.0/go.mod h1:Jgn/ApMyi9v+meWAMyoB4dYNKjvkrJPBv6bwwIB9Y8w=
 go.opentelemetry.io/contrib/exporters/autoexport v0.73.0 h1:FaizGounAvvPLeYSZwSZTIEeVHNJz+LbsQQQO7RXJr8=

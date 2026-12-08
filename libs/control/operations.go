@@ -135,7 +135,7 @@ func (c *Computes) handleRestartCompute(ctx context.Context, op core.Operation) 
 		}
 		if c.cfg.Terminate != nil && running {
 			if err := c.cfg.Terminate(ctx, old); err != nil {
-				c.cfg.Log.Warn("terminate compute before restart; replacing it anyway",
+				c.cfg.Log.WarnContext(ctx, "terminate compute before restart; replacing it anyway",
 					"endpoint_id", ep.ID, "compute_id", old.ComputeID, "err", err)
 			}
 		}
@@ -215,7 +215,7 @@ func (c *Computes) suspend(ctx context.Context, ep core.Endpoint) error {
 		inst, err := c.runtime.InspectCompute(ctx, ep.ID)
 		if err == nil && inst.Phase == core.ComputePhaseRunning {
 			if err := c.cfg.Terminate(ctx, inst); err != nil {
-				c.cfg.Log.Warn("terminate compute; stopping it anyway", "endpoint_id", ep.ID, "compute_id", inst.ComputeID, "err", err)
+				c.cfg.Log.WarnContext(ctx, "terminate compute; stopping it anyway", "endpoint_id", ep.ID, "compute_id", inst.ComputeID, "err", err)
 			}
 		}
 	}

@@ -39,7 +39,7 @@ func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := crypto.VerifyComputeToken(tok, h.cfg.JWKS, crypto.SpecAudience, computeID, h.cfg.Now()); err != nil {
-		log.Warn("spec pull: bad token", "err", err)
+		log.WarnContext(ctx, "spec pull: bad token", "err", err)
 		http.Error(w, "invalid token", http.StatusUnauthorized)
 		return
 	}
@@ -47,24 +47,24 @@ func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
 	cc, err := h.cfg.Computes.ComputeConfig(ctx, computeID)
 	switch {
 	case errors.Is(err, core.ErrNotFound):
-		log.Info("spec pull: not the current compute", "err", err)
+		log.InfoContext(ctx, "spec pull: not the current compute", "err", err)
 		http.Error(w, "unknown compute", http.StatusNotFound)
 		return
 	case err != nil:
-		log.Error("spec pull: compute config", "err", err)
+		log.ErrorContext(ctx, "spec pull: compute config", "err", err)
 		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	st, err := h.cfg.Topology.Storage(ctx, cc.Project.TenantID, cc.Branch.CurrentTimelineID)
 	if err != nil {
-		log.Error("spec pull: storage topology", "err", err)
+		log.ErrorContext(ctx, "spec pull: storage topology", "err", err)
 		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	spec, err := computespec.Build(SpecInput(&cc, &st))
 	if err != nil {
 		// Bad stored state; retrying will not fix it.
-		log.Error("spec pull: build spec", "endpoint_id", cc.Endpoint.ID, "err", err)
+		log.ErrorContext(ctx, "spec pull: build spec", "endpoint_id", cc.Endpoint.ID, "err", err)
 		http.Error(w, "cannot build spec", http.StatusInternalServerError)
 		return
 	}
@@ -75,10 +75,10 @@ func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
-		log.Warn("spec pull: write response", "err", err)
+		log.WarnContext(ctx, "spec pull: write response", "err", err)
 		return
 	}
-	log.Info("spec pulled", "endpoint_id", cc.Endpoint.ID)
+	log.InfoContext(ctx, "spec pulled", "endpoint_id", cc.Endpoint.ID)
 }
 
 // SpecInput maps the control-plane state onto computespec.Input. The spec

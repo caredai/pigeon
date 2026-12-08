@@ -93,6 +93,9 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		return fmt.Errorf("opentelemetry: %w", err)
 	}
 	tel.Install()
+	// From here on, records logged with a context carry its trace, and
+	// are exported too if OTEL_LOGS_EXPORTER or an endpoint asks for it.
+	log = tel.Logger(log.Handler())
 	defer func() {
 		// After everything else stopped: flush what they recorded.
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), telemetryShutdownTimeout)
@@ -101,8 +104,8 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 			log.Warn("opentelemetry shutdown", "err", err)
 		}
 	}()
-	if tel.Traces || tel.Metrics {
-		log.Info("opentelemetry enabled", "traces", tel.Traces, "metrics", tel.Metrics)
+	if tel.Traces || tel.Metrics || tel.Logs {
+		log.Info("opentelemetry enabled", "traces", tel.Traces, "metrics", tel.Metrics, "logs", tel.Logs)
 	}
 	p, err := assemble(ctx, cfg, log, assembly{tel: tel})
 	if err != nil {

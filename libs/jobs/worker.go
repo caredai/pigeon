@@ -91,7 +91,7 @@ func (r *runner) run(ctx context.Context, j core.OperationJob, attempt, maxAttem
 	case err != nil:
 		return err
 	case !proceed && !op.Status.IsTerminal():
-		log.Debug("operation waits for an earlier one")
+		log.DebugContext(ctx, "operation waits for an earlier one")
 		return river.JobSnooze(r.cfg.SnoozeDelay)
 	case !proceed:
 		return nil
@@ -121,13 +121,13 @@ func (r *runner) run(ctx context.Context, j core.OperationJob, attempt, maxAttem
 	}
 	switch final {
 	case core.OperationError:
-		log.Warn("operation attempt failed; retrying", "error", herr)
+		log.WarnContext(ctx, "operation attempt failed; retrying", "error", herr)
 		return herr
 	case core.OperationFailed:
-		log.Warn("operation failed", "error", herr)
+		log.WarnContext(ctx, "operation failed", "error", herr)
 		return river.JobCancel(herr)
 	}
-	log.Info("operation done", "status", string(final))
+	log.InfoContext(ctx, "operation done", "status", string(final))
 	return nil
 }
 

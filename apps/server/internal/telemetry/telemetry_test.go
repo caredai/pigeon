@@ -14,8 +14,9 @@ import (
 // clearEnv unsets the variables New reads.
 func clearEnv(t *testing.T) {
 	for _, k := range []string{
-		"OTEL_SDK_DISABLED", "OTEL_TRACES_EXPORTER", "OTEL_METRICS_EXPORTER",
+		"OTEL_SDK_DISABLED", "OTEL_TRACES_EXPORTER", "OTEL_METRICS_EXPORTER", "OTEL_LOGS_EXPORTER",
 		"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
 	} {
 		t.Setenv(k, "")
 	}
@@ -24,12 +25,14 @@ func clearEnv(t *testing.T) {
 func TestNewFromEnv(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
-		name            string
-		env             map[string]string
-		traces, metrics bool
+		name                  string
+		env                   map[string]string
+		traces, metrics, logs bool
 	}{
 		{name: "unset"},
-		{name: "none", env: map[string]string{"OTEL_TRACES_EXPORTER": "none", "OTEL_METRICS_EXPORTER": "none", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:1"}},
+		{name: "none", env: map[string]string{"OTEL_TRACES_EXPORTER": "none", "OTEL_METRICS_EXPORTER": "none", "OTEL_LOGS_EXPORTER": "none", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:1"}},
+		{name: "logs only", env: map[string]string{"OTEL_LOGS_EXPORTER": "console"}, logs: true},
+		{name: "logs endpoint", env: map[string]string{"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://127.0.0.1:1"}, logs: true},
 		{name: "disabled", env: map[string]string{"OTEL_SDK_DISABLED": "true", "OTEL_TRACES_EXPORTER": "console"}},
 		{name: "traces only", env: map[string]string{"OTEL_TRACES_EXPORTER": "console"}, traces: true},
 		{name: "metrics only", env: map[string]string{"OTEL_METRICS_EXPORTER": "console"}, metrics: true},
@@ -44,8 +47,8 @@ func TestNewFromEnv(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tel.Traces != tc.traces || tel.Metrics != tc.metrics {
-				t.Errorf("traces %v metrics %v, want %v %v", tel.Traces, tel.Metrics, tc.traces, tc.metrics)
+			if tel.Traces != tc.traces || tel.Metrics != tc.metrics || tel.Logs != tc.logs {
+				t.Errorf("traces %v metrics %v logs %v, want %v %v %v", tel.Traces, tel.Metrics, tel.Logs, tc.traces, tc.metrics, tc.logs)
 			}
 			// Nothing was recorded, so shutting down exports nothing (the
 			// OTLP endpoint above does not exist).

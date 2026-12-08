@@ -394,7 +394,7 @@ func (s *StorageOps) handleRestoreBranch(ctx context.Context, op core.Operation)
 	if err != nil {
 		return err
 	}
-	s.cfg.Log.Info("branch restored", "project_id", p.ID, "branch_id", b.ID,
+	s.cfg.Log.InfoContext(ctx, "branch restored", "project_id", p.ID, "branch_id", b.ID,
 		"timeline_id", r.NewTimelineID.String(), "replaced_timeline_id", r.OldTimelineID.String(), "backup_branch", backup)
 	return nil
 }

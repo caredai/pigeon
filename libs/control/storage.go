@@ -119,7 +119,7 @@ func (s *StorageOps) handleCreateTimeline(ctx context.Context, op core.Operation
 	if err != nil {
 		return err
 	}
-	s.cfg.Log.Info("timeline created", "project_id", p.ID, "branch_id", b.ID,
+	s.cfg.Log.InfoContext(ctx, "timeline created", "project_id", p.ID, "branch_id", b.ID,
 		"timeline_id", tl.ID.String(), "ancestor_lsn", got.AncestorLsn.String())
 	return nil
 }
@@ -144,7 +144,7 @@ func (s *StorageOps) leaseBranchPoint(ctx context.Context, tenant pgident.Tenant
 	}
 	err := s.storage.LeaseLsn(ctx, tenant, tl.AncestorTimelineID, tl.AncestorLsn)
 	if errors.Is(err, core.ErrStorageRejected) || errors.Is(err, core.ErrNotFound) {
-		s.cfg.Log.Warn("branch point not leased", "timeline_id", tl.ID.String(),
+		s.cfg.Log.WarnContext(ctx, "branch point not leased", "timeline_id", tl.ID.String(),
 			"ancestor_timeline_id", tl.AncestorTimelineID.String(), "ancestor_lsn", tl.AncestorLsn.String(), "err", err)
 		return nil
 	}
@@ -244,7 +244,7 @@ func (s *StorageOps) deleteTimeline(ctx context.Context, p core.Project, branchI
 	}); err != nil {
 		return err
 	}
-	s.cfg.Log.Info("timeline deleted", "project_id", p.ID, "branch_id", branchID, "timeline_id", id.String())
+	s.cfg.Log.InfoContext(ctx, "timeline deleted", "project_id", p.ID, "branch_id", branchID, "timeline_id", id.String())
 	return nil
 }
 
@@ -307,7 +307,7 @@ func (s *StorageOps) handleDeleteTenant(ctx context.Context, op core.Operation) 
 		return tx.PurgeProject(ctx, p.ID, now())
 	})
 	if err == nil {
-		s.cfg.Log.Info("project purged", "project_id", p.ID, "tenant_id", p.TenantID.String())
+		s.cfg.Log.InfoContext(ctx, "project purged", "project_id", p.ID, "tenant_id", p.TenantID.String())
 	}
 	return err
 }

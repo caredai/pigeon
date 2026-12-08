@@ -58,7 +58,7 @@ func notFound(endpointish string) *cplane.Error {
 }
 
 // proxyError maps a control error onto the proxy's reasons.
-func proxyError(log *slog.Logger, endpointish string, err error) *cplane.Error {
+func proxyError(ctx context.Context, log *slog.Logger, endpointish string, err error) *cplane.Error {
 	switch {
 	case errors.Is(err, core.ErrNotFound):
 		return notFound(endpointish)
@@ -72,11 +72,11 @@ func proxyError(log *slog.Logger, endpointish string, err error) *cplane.Error {
 		return cplane.NewError(http.StatusConflict, cplane.ReasonRunningOperations, err.Error(),
 			"endpoint is busy, retry shortly").WithRetry(retryAfter)
 	case errors.Is(err, control.ErrComputeNotReady), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		log.Warn("compute not ready", "err", err)
+		log.WarnContext(ctx, "compute not ready", "err", err)
 		return cplane.NewError(http.StatusServiceUnavailable, cplane.ReasonUnknown, err.Error(),
 			"compute is starting, retry shortly").WithRetry(retryAfter)
 	}
-	log.Error("cplane request failed", "err", err)
+	log.ErrorContext(ctx, "cplane request failed", "err", err)
 	return cplane.NewError(http.StatusServiceUnavailable, cplane.ReasonUnknown, "internal error", "").WithRetry(retryAfter)
 }
 
@@ -101,7 +101,7 @@ func (h *Handler) accessControl(w http.ResponseWriter, r *http.Request) {
 	}
 	ac, err := h.accessControlFor(r.Context(), id, req.Role)
 	if err != nil {
-		proxyError(log, req.Endpointish, err).Write(w)
+		proxyError(r.Context(), log, req.Endpointish, err).Write(w)
 		return
 	}
 	writeJSON(w, cplane.AccessControl{RoleSecret: ac.RoleSecret, ProjectID: ac.ProjectID, AllowedIPs: ac.AllowedIPs})
@@ -149,7 +149,7 @@ func (h *Handler) wakeCompute(w http.ResponseWriter, r *http.Request) {
 	start := h.cfg.Now()
 	wake, err := h.cfg.Computes.WakeCompute(r.Context(), id)
 	if err != nil {
-		proxyError(log, req.Endpointish, err).Write(w)
+		proxyError(r.Context(), log, req.Endpointish, err).Write(w)
 		return
 	}
 	addr := wake.Compute.PostgresAddr
@@ -165,7 +165,7 @@ func (h *Handler) wakeCompute(w http.ResponseWriter, r *http.Request) {
 	if wake.Cold {
 		cold = cplane.ColdStartPoolMiss
 	}
-	log.Info("woke compute", "endpoint_id", id, "compute_id", wake.Compute.ComputeID, "cold", wake.Cold,
+	log.InfoContext(r.Context(), "woke compute", "endpoint_id", id, "compute_id", wake.Compute.ComputeID, "cold", wake.Cold,
 		"duration", h.cfg.Now().Sub(start))
 	writeJSON(w, cplane.WakeCompute{
 		Address: addr,

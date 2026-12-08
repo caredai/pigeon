@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/dockertest"
 	"github.com/caredai/pigeon/libs/neon/storcon"
 	"github.com/caredai/pigeon/libs/pgident"
@@ -104,6 +105,14 @@ type stack struct {
 	ops       operationv1connect.OperationServiceClient
 }
 
+// storconTokens mints a short-lived token per storage controller call,
+// as Pigeon does (app.StorconTokens).
+type storconTokens struct{ signer *crypto.Signer }
+
+func (s storconTokens) Token(_ context.Context, scope storcon.Scope) (string, error) {
+	return s.signer.StorageToken(string(scope), time.Now(), 5*time.Minute)
+}
+
 func newStack(t *testing.T) *stack {
 	t.Helper()
 	if os.Getenv(EnvE2E) != "1" {
@@ -124,9 +133,21 @@ func newStack(t *testing.T) *stack {
 	}
 	switch topo := env("PIGEON_E2E_TOPOLOGY", topologyStorcon); topo {
 	case topologyStorcon:
+		// The storage controller runs strict: its API wants a token
+		// signed with the stack's key, which only Pigeon's side holds.
+		keyFile := env("PIGEON_E2E_SIGNING_KEY_FILE", "../../deploy/compose/secrets/signing-key.pem")
+		pemData, err := os.ReadFile(keyFile)
+		if err != nil {
+			t.Fatalf("signing key for the storage controller: %v", err)
+		}
+		signer, err := crypto.ParseSignerPEM(pemData)
+		if err != nil {
+			t.Fatalf("%s: %v", keyFile, err)
+		}
 		s.storcon = &storcon.Client{
 			BaseURL: env("PIGEON_E2E_STORCON_URL", "http://127.0.0.1:"+env("STORCON_PORT", "1234")),
 			HTTP:    &http.Client{Timeout: 30 * time.Second},
+			Tokens:  storconTokens{signer},
 		}
 	case topologyStatic:
 	default:

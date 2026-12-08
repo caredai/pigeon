@@ -1,8 +1,20 @@
 # Local all-in-one development stack (architecture §3, roadmap Phase 0):
 # Pigeon with the Docker compute runtime, the Neon storage services, the
 # proxy, Valkey, MinIO and the metadata database. Development only: the
-# storage controller runs with --dev (no auth), the proxy's certificate is
-# self-signed, and the tokens below are fixed.
+# proxy's certificate is self-signed and the tokens below are fixed.
+#
+# Auth. The storage services check JWTs as in production (architecture
+# §5.1): the storage controller runs in strict mode (no --dev), and the
+# pageserver and safekeepers accept only tokens signed with Pigeon's
+# signing key. The one-shot auth-init service derives everything from
+# ./secrets/signing-key.pem with `pigeon token` on every `up`, into the
+# storage-auth volume: public.pem (the key every service verifies with)
+# and one token per scope (pageserverapi, safekeeperdata,
+# generations_api, admin; no expiry). Pigeon signs its own storage
+# controller calls, and puts a tenant token in every compute spec
+# (--storage-auth). Changing the signing key takes `up` again, which
+# re-runs auth-init and recreates nothing else: restart the storage
+# services after it.
 #
 # Topology. By default the storage controller drives placement
 # (architecture §5.1 item 2): Pigeon runs with --topology storcon, the
@@ -65,8 +77,11 @@
 # package comment has the exact commands.
 #
 # The API listens on http://127.0.0.1:8080 (bearer PIGEON_API_TOKEN), the
-# storage controller on http://127.0.0.1:1234 (STORCON_PORT; no auth, for
-# the end-to-end test and debugging). The
+# storage controller on http://127.0.0.1:1234 (STORCON_PORT, for the
+# end-to-end test and debugging; /status and /ready need no token,
+# everything else a bearer token, e.g.
+# `docker run --rm -v "$PWD/deploy/compose/secrets:/s:ro" pigeon:dev token
+# --signing-key-file /s/signing-key.pem --scope admin --ttl 1h`). The
 # proxy listens on 127.0.0.1:5432 with TLS; endpoint hostnames are
 # <endpoint_id>[-pooler].localtest.me, a public name for 127.0.0.1, so the
 # connection URIs CreateProject returns work from the host. (A host proxy
@@ -91,6 +106,24 @@ x-safekeeper: &safekeeper
       condition: service_started
     minio-init:
       condition: service_completed_successfully
+    auth-init:
+      condition: service_completed_successfully
+
+# Runs the command after exporting tokens from the storage-auth volume
+# into the environment variables named in $AUTH_ENV ("VAR=file ...").
+# The storage controller reads its secrets from the environment, the
+# pageserver its safekeeper token (NEON_AUTH_TOKEN); neither takes them
+# from a file.
+x-auth-entrypoint: &auth-entrypoint
+  - /bin/sh
+  - -c
+  - |
+    set -eu
+    for kv in $$AUTH_ENV; do
+      export "$${kv%%=*}=$$(cat "/auth/$${kv#*=}")"
+    done
+    exec "$$@"
+  - sh
 
 services:
   metadb:
@@ -164,15 +197,47 @@ services:
     image: ${STORAGE_BROKER_IMAGE:-${NEON_IMAGE:-neon:local}}
     command: ["storage_broker", "--listen-addr=0.0.0.0:50051"]
 
-  # --dev turns JWT auth off and nothing else here: the three safekeepers
-  # in distinct zones satisfy strict mode's --timeline-safekeeper-count of
-  # at least 3 (default 3). Strict mode would also require --public-key
-  # (Pigeon's), --jwt-token, --safekeeper-jwt-token and
-  # --control-plane-jwt-token, and then every client of the storage
-  # controller would need a token signed by Pigeon's key: the pageserver's
-  # upcalls (control_plane_api_token) and storcon-init, which have no way
-  # to mint one (storage_controller/src/main.rs, StrictMode). Production
-  # runs strict (architecture §5.1).
+  # Signs the storage services' tokens with Pigeon's key (`pigeon token`,
+  # apps/server/internal/cli/token.go) and writes them with the public key
+  # to the storage-auth volume, readable by the services' non-root users.
+  # Who uses which (scopes: ../neon libs/utils/src/auth.rs):
+  #   public.pem           storage controller PUBLIC_KEY, pageserver
+  #                        auth_validation_public_key_path, safekeeper
+  #                        --pg-auth-/--http-auth-public-key-path
+  #   pageserverapi.jwt    storage controller -> pageserver (--jwt-token)
+  #   safekeeperdata.jwt   storage controller -> safekeepers
+  #                        (--safekeeper-jwt-token), pageserver ->
+  #                        safekeepers (NEON_AUTH_TOKEN), safekeeper ->
+  #                        safekeeper (--auth-token-path)
+  #   generations_api.jwt  pageserver -> storage controller upcalls
+  #                        (control_plane_api_token)
+  #   admin.jwt            storcon-init -> storage controller
+  # Root, to write the fresh volume and read the secret whatever its owner.
+  auth-init:
+    image: ${PIGEON_IMAGE:-pigeon:dev}
+    pull_policy: never
+    restart: "no"
+    user: "0:0"
+    command:
+      - token
+      - --signing-key-file=/run/secrets/signing_key
+      - --out-dir=/auth
+      - --scope=pageserverapi
+      - --scope=safekeeperdata
+      - --scope=generations_api
+      - --scope=admin
+    secrets:
+      - signing_key
+    volumes:
+      - storage-auth:/auth
+
+  # Strict mode (no --dev; storage_controller/src/main.rs, StrictMode)
+  # requires the public key and the three tokens, --control-plane-url,
+  # and a --timeline-safekeeper-count of at least 3 (default 3, met by
+  # the three safekeepers in distinct zones). The secrets come from the
+  # environment (Secrets::load reads PUBLIC_KEY, PAGESERVER_JWT_TOKEN,
+  # SAFEKEEPER_JWT_TOKEN and CONTROL_PLANE_JWT_TOKEN when the flag is
+  # absent), so they do not show in the process list.
   #
   # Hooks: PUT http://pigeon:8080/storcon/{notify-attach,notify-safekeepers}
   # with CONTROL_PLANE_JWT_TOKEN as the bearer (PIGEON_STORCON_HOOK_TOKEN
@@ -184,8 +249,14 @@ services:
     depends_on:
       metadb:
         condition: service_healthy
+      auth-init:
+        condition: service_completed_successfully
+    entrypoint: *auth-entrypoint
     environment:
+      AUTH_ENV: PUBLIC_KEY=public.pem PAGESERVER_JWT_TOKEN=pageserverapi.jwt SAFEKEEPER_JWT_TOKEN=safekeeperdata.jwt
       CONTROL_PLANE_JWT_TOKEN: ${PIGEON_STORCON_HOOK_TOKEN:-dev-storcon-hook-token}
+    volumes:
+      - storage-auth:/auth:ro
     command:
       - storage_controller
       - --dev
@@ -206,7 +277,8 @@ services:
   # storage_controller/src/http.rs. A new safekeeper starts as Activating,
   # and only Active ones get new timelines (safekeepers_for_new_timeline,
   # one per availability zone). Both calls are idempotent, so the service
-  # runs on every `up`; it waits for /ready and retries each call. It
+  # runs on every `up`; it waits for /ready (no auth) and retries each
+  # call, which carry the admin token. It
   # exits when done: restart "no", and Pigeon waits for its successful
   # completion, so `up --wait` accepts the exited container.
   storcon-init:
@@ -217,10 +289,13 @@ services:
       storage_controller:
         condition: service_started
     entrypoint: ["/bin/sh", "-c"]
+    volumes:
+      - storage-auth:/auth:ro
     command:
       - |
         set -eu
         sc=http://storage_controller:1234
+        auth="Authorization: Bearer $$(cat /auth/admin.jwt)"
         retry() {
           n=0
           until "$$@"; do
@@ -231,13 +306,20 @@ services:
         }
         retry curl -fsS -o /dev/null "$$sc/ready"
         for id in 1 2 3; do
-          retry curl -fsS -X POST -H 'Content-Type: application/json' "$$sc/control/v1/safekeeper/$$id" \
+          retry curl -fsS -X POST -H "$$auth" -H 'Content-Type: application/json' "$$sc/control/v1/safekeeper/$$id" \
             -d "{\"id\": $$id, \"region_id\": \"local\", \"version\": 2, \"host\": \"safekeeper$$id\", \"port\": 5454, \"http_port\": 7676, \"availability_zone_id\": \"local-$$id\"}"
-          retry curl -fsS -X POST -H 'Content-Type: application/json' "$$sc/control/v1/safekeeper/$$id/scheduling_policy" \
+          retry curl -fsS -X POST -H "$$auth" -H 'Content-Type: application/json' "$$sc/control/v1/safekeeper/$$id/scheduling_policy" \
             -d '{"scheduling_policy": "Active"}'
           echo "storcon-init: safekeeper $$id active"
         done
 
+  # pageserver.toml turns JWT auth on for its HTTP, libpq and gRPC
+  # listeners. Its upcall token (control_plane_api_token) exists only at
+  # run time, and the pageserver reads its config only from
+  # <workdir>/pageserver.toml (no override flag), so the entrypoint
+  # writes that file from the mounted template plus the token on every
+  # start. NEON_AUTH_TOKEN is what it presents to the safekeepers
+  # (pageserver/src/bin/pageserver.rs).
   pageserver:
     <<: *neon
     image: ${PAGESERVER_IMAGE:-${NEON_IMAGE:-neon:local}}
@@ -248,10 +330,24 @@ services:
         condition: service_started
       minio-init:
         condition: service_completed_successfully
+      auth-init:
+        condition: service_completed_successfully
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        rm -f /data/.neon/pageserver.toml
+        { cat /config/pageserver.toml; printf "control_plane_api_token = '%s'\n" "$$(cat /auth/generations_api.jwt)"; } > /data/.neon/pageserver.toml
+        NEON_AUTH_TOKEN="$$(cat /auth/safekeeperdata.jwt)"
+        export NEON_AUTH_TOKEN
+        exec "$$@"
+      - sh
     command: ["pageserver", "-D", "/data/.neon"]
     volumes:
       - pageserver:/data/.neon
-      - ./pageserver/pageserver.toml:/data/.neon/pageserver.toml:ro
+      - storage-auth:/auth:ro
+      - ./pageserver/pageserver.toml:/config/pageserver.toml:ro
       - ./pageserver/identity.toml:/data/.neon/identity.toml:ro
       - ./pageserver/metadata.json:/data/.neon/metadata.json:ro
 
@@ -259,7 +355,11 @@ services:
   # storcon-init registers them): the storage controller places a timeline
   # on --timeline-safekeeper-count (3) safekeepers in distinct zones. They
   # share the offload prefix, as the safekeepers of one Neon region do. The
-  # static topology hands only safekeeper1 to computes.
+  # static topology hands only safekeeper1 to computes. Auth: the WAL
+  # service (--listen-pg) accepts tenant tokens for their tenant and
+  # safekeeperdata tokens, the HTTP API safekeeperdata
+  # (safekeeper/src/auth.rs); --auth-token-path is the token for pulling
+  # timelines from peers.
   safekeeper1:
     <<: *safekeeper
     command:
@@ -269,11 +369,15 @@ services:
       - --listen-http=0.0.0.0:7676
       - --availability-zone=local-1
       - --broker-endpoint=http://storage_broker:50051
+      - --pg-auth-public-key-path=/auth/public.pem
+      - --http-auth-public-key-path=/auth/public.pem
+      - --auth-token-path=/auth/safekeeperdata.jwt
       - -D
       - /data
       - "--remote-storage={endpoint='http://minio:9000', bucket_name='neon', bucket_region='us-east-1', prefix_in_bucket='/safekeeper/'}"
     volumes:
       - safekeeper1:/data
+      - storage-auth:/auth:ro
 
   safekeeper2:
     <<: *safekeeper
@@ -284,11 +388,15 @@ services:
       - --listen-http=0.0.0.0:7676
       - --availability-zone=local-2
       - --broker-endpoint=http://storage_broker:50051
+      - --pg-auth-public-key-path=/auth/public.pem
+      - --http-auth-public-key-path=/auth/public.pem
+      - --auth-token-path=/auth/safekeeperdata.jwt
       - -D
       - /data
       - "--remote-storage={endpoint='http://minio:9000', bucket_name='neon', bucket_region='us-east-1', prefix_in_bucket='/safekeeper/'}"
     volumes:
       - safekeeper2:/data
+      - storage-auth:/auth:ro
 
   safekeeper3:
     <<: *safekeeper
@@ -299,11 +407,15 @@ services:
       - --listen-http=0.0.0.0:7676
       - --availability-zone=local-3
       - --broker-endpoint=http://storage_broker:50051
+      - --pg-auth-public-key-path=/auth/public.pem
+      - --http-auth-public-key-path=/auth/public.pem
+      - --auth-token-path=/auth/safekeeperdata.jwt
       - -D
       - /data
       - "--remote-storage={endpoint='http://minio:9000', bucket_name='neon', bucket_region='us-east-1', prefix_in_bucket='/safekeeper/'}"
     volumes:
       - safekeeper3:/data
+      - storage-auth:/auth:ro
 
   # A self-signed certificate for *.localtest.me; the proxy requires TLS
   # once it has one.
@@ -396,6 +508,9 @@ services:
       PIGEON_PAGESERVER_URL: postgresql://pageserver:6400
       PIGEON_PAGESERVER_ID: "1"
       PIGEON_SAFEKEEPERS: safekeeper1:5454
+      # A tenant-scoped storage token in every compute spec; compute_ctl
+      # passes it to PostgreSQL as NEON_AUTH_TOKEN.
+      PIGEON_STORAGE_AUTH: "true"
     secrets:
       - signing_key
     volumes:
@@ -415,6 +530,7 @@ volumes:
   safekeeper2:
   safekeeper3:
   proxy-certs:
+  storage-auth:
 
 networks:
   default:

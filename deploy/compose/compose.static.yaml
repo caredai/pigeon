@@ -8,21 +8,20 @@
 # The end-to-end test then needs PIGEON_E2E_TOPOLOGY=static
 # (apps/server/e2e).
 #
-# What stays from compose.yaml: safekeeper2, safekeeper3 and storcon-init
-# still run (storcon-init registers them, which is harmless without
-# --timelines-onto-safekeepers), and the storage controller keeps
-# --control-plane-url. Without one, --dev mode lets it start, but its
-# first compute notification would unwrap the missing URL
-# (storage_controller/src/compute_hook.rs, "We validate this at startup",
-# which only strict mode does). Pigeon does not serve the /storcon hooks
-# with --topology static, so the storage controller gets 404, logs it and
-# retries; compute specs do not depend on it.
+# What stays from compose.yaml: JWT auth everywhere (auth-init, the
+# strict storage controller, the tenant token in compute specs),
+# safekeeper2, safekeeper3 and storcon-init (which registers them,
+# harmless without --timelines-onto-safekeepers), and the storage
+# controller's --control-plane-url, which strict mode requires. Pigeon
+# does not serve the /storcon hooks with --topology static, so the
+# storage controller gets 404, logs it and retries; compute specs do not
+# depend on it. The command below replaces compose.yaml's; the
+# entrypoint that exports the secrets stays.
 
 services:
   storage_controller:
     command:
       - storage_controller
-      - --dev
       - --listen=0.0.0.0:1234
       - --database-url=postgres://postgres:pigeon@metadb:5432/storage_controller
       - --control-plane-url=http://pigeon:8080/storcon

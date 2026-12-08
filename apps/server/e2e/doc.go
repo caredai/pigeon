@@ -40,6 +40,9 @@
 //	                           safekeeper check
 //	PIGEON_E2E_STORCON_URL     storage controller (http://127.0.0.1:$STORCON_PORT,
 //	                           port 1234)
+//	PIGEON_E2E_SIGNING_KEY_FILE  the stack's signing key, to sign the storage
+//	                           controller tokens (storcon topology only;
+//	                           ../../deploy/compose/secrets/signing-key.pem)
 //	PIGEON_E2E_PG_VERSION      project pg_version (19; 17 with a baseline image
 //	                           and PIGEON_ALLOW_BASELINE=true on the stack)
 //	PIGEON_E2E_BRANCH_RUNS     branch creations to measure (20)

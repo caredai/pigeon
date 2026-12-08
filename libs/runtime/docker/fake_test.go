@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/jsonstream"
 	"github.com/moby/moby/api/types/network"
@@ -34,6 +35,9 @@ type fakeAPI struct {
 	nextID     int
 	nextPort   int
 	failStart  error
+	// onCreate, if set, runs at the start of ContainerCreate, outside the
+	// lock; tests use it to let a concurrent caller in.
+	onCreate func()
 }
 
 func newFakeAPI(images ...string) *fakeAPI {
@@ -62,11 +66,16 @@ func (f *fakeAPI) find(idOrName string) *container.InspectResponse {
 }
 
 func (f *fakeAPI) ContainerCreate(_ context.Context, o client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
+	if hook := f.onCreate; hook != nil {
+		f.onCreate = nil
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("create %s", o.Name)
 	if f.find(o.Name) != nil {
-		return client.ContainerCreateResult{}, errors.New("conflict: name in use")
+		// The Docker client maps 409 to errdefs.ErrConflict.
+		return client.ContainerCreateResult{}, fmt.Errorf("conflict: name in use: %w", errdefs.ErrConflict)
 	}
 	if !f.images[o.Config.Image] {
 		return client.ContainerCreateResult{}, notFoundError{"image " + o.Config.Image}

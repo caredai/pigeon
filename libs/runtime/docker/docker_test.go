@@ -146,6 +146,34 @@ func TestStartComputeStartsCreated(t *testing.T) {
 	}
 }
 
+// TestStartComputeConcurrent: two control-plane replicas wake the same
+// endpoint and start the same ComputeID. The one whose create loses the
+// name race returns the other's container instead of an error.
+func TestStartComputeConcurrent(t *testing.T) {
+	f := newFakeAPI(testImage)
+	r := newRuntime(t, f, Config{})
+	ctx := context.Background()
+	var other core.ComputeInstance
+	var otherErr error
+	f.onCreate = func() { other, otherErr = r.StartCompute(ctx, launch("ep-a", "c1")) }
+	inst, err := r.StartCompute(ctx, launch("ep-a", "c1"))
+	if err != nil || otherErr != nil {
+		t.Fatalf("%v; other %v", err, otherErr)
+	}
+	if inst.ComputeID != "c1" || inst.Phase != core.ComputePhaseRunning || inst.PostgresAddr != other.PostgresAddr {
+		t.Fatalf("%+v, other %+v", inst, other)
+	}
+	n := 0
+	for _, c := range f.callLog() {
+		if strings.HasPrefix(c, "start ") {
+			n++
+		}
+	}
+	if n != 1 || len(f.containers) != 1 {
+		t.Fatalf("%d starts, %d containers", n, len(f.containers))
+	}
+}
+
 func TestStartComputePublishedPorts(t *testing.T) {
 	f := newFakeAPI(testImage)
 	r := newRuntime(t, f, Config{PublishPorts: true})

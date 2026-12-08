@@ -165,6 +165,17 @@ func (r *Runtime) StartCompute(ctx context.Context, c core.ComputeLaunch) (core.
 	if c.EndpointID == "" || c.ComputeID == "" || c.SpecURL == "" {
 		return core.ComputeInstance{}, fmt.Errorf("docker: incomplete launch %+v: %w", c, core.ErrInvalidArgument)
 	}
+	inst, err := r.startCompute(ctx, c)
+	if errdefs.IsConflict(err) {
+		// Another caller created the container between our inspect and
+		// create: replicas waking the same endpoint start the same
+		// ComputeID. Once more sees its container and returns it.
+		inst, err = r.startCompute(ctx, c)
+	}
+	return inst, err
+}
+
+func (r *Runtime) startCompute(ctx context.Context, c core.ComputeLaunch) (core.ComputeInstance, error) {
 	name := r.containerName(c.EndpointID)
 	cur, err := r.api.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
 	switch {

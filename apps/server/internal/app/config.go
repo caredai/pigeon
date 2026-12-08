@@ -131,6 +131,7 @@ type Config struct {
 	Storage         StorageConfig
 	Cache           CacheConfig
 	Metering        MeteringConfig
+	TenantTelemetry TenantTelemetryConfig
 }
 
 // MeteringConfig configures usage ingestion and the outbound webhooks
@@ -378,6 +379,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	errs = append(errs, c.Metering.validate(c.Role)...)
+	errs = append(errs, c.TenantTelemetry.validate(c)...)
 	if c.Role.servesAPI() {
 		need(c.ProxyToken != "", "proxy token (PIGEON_PROXY_TOKEN)")
 		errs = append(errs, c.validateAPI()...)

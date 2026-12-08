@@ -77,8 +77,9 @@ environment: PIGEON_SIGNING_KEY (Ed25519 PKCS #8 PEM, unless
 static bearer token of the public API; optional with --jwt-jwks-url or
 --jwt-jwks-file, which accept platform JWTs too), with --topology storcon
 PIGEON_STORCON_HOOK_TOKEN (storage_controller's --control-plane-jwt-token),
-and with --webhook-url PIGEON_WEBHOOK_SECRET (whsec_<base64>, the Standard
-Webhooks signing secret).`,
+with --webhook-url PIGEON_WEBHOOK_SECRET (whsec_<base64>, the Standard
+Webhooks signing secret), and PIGEON_SECRETS_KEY (base64 AES-256 key that
+seals stored secrets such as tenant telemetry export headers).`,
 		Args: cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if err := bindEnv(cmd.Flags(), env); err != nil {
@@ -89,6 +90,7 @@ Webhooks signing secret).`,
 			cfg.APIToken, _ = env(EnvPrefix + "API_TOKEN")
 			cfg.Storage.HookToken, _ = env(EnvPrefix + "STORCON_HOOK_TOKEN")
 			cfg.Metering.WebhookSecret, _ = env(EnvPrefix + "WEBHOOK_SECRET")
+			cfg.TenantTelemetry.SecretsKey, _ = env(EnvPrefix + "SECRETS_KEY")
 			r, err := app.ParseRole(role)
 			cfg.Role = r
 			return err
@@ -174,6 +176,7 @@ Webhooks signing secret).`,
 	f.StringSliceVar(&cfg.Storage.Safekeepers, "safekeepers", nil, "safekeeper host:port list, comma-separated (with --topology storcon: for timelines not reported yet)")
 	f.BoolVar(&cfg.Storage.Auth, "storage-auth", false, "put a tenant-scoped storage JWT in every compute spec, for pageservers and safekeepers that check JWTs")
 	f.DurationVar(&cfg.Storage.TokenTTL, "storage-token-ttl", 0, "lifetime of those tokens (0: no expiry; a compute keeps its token while it runs)")
+	addTenantTelemetryFlags(f, &cfg)
 	return cmd
 }
 

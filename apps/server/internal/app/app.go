@@ -272,6 +272,8 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		SchemaDump:  ComputeCtlSchemaDump(signer, hc),
 		SchemaLoad:  schemaload.Loader{},
 		RoleSecret:  roleSecret,
+
+		LogsExportHost: cfg.TenantTelemetry.LogsExportHost,
 	})
 
 	var (
@@ -297,6 +299,10 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		if err != nil {
 			return nil, err
 		}
+		tenantTasks, err := tenantTelemetry(cfg.TenantTelemetry, p, func() *control.Service { return svc }, runtime, tel.MeterProvider, log)
+		if err != nil {
+			return nil, err
+		}
 		handlers := computes.OperationHandlers()
 		maps.Copy(handlers, control.NewStorageOps(coreStore, storage, control.StorageOpsConfig{Log: log}).OperationHandlers())
 		// The sweeps schedule through a Service on the same jobs client,
@@ -305,7 +311,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		p.jobs, err = jobs.New(pool, coreStore, jobs.Config{
 			Schema:     cfg.RiverSchema,
 			Handlers:   handlers,
-			Periodic:   append(periodicTasks(cfg, func() *control.Sweeper { return sweeper }, func() *jobs.Client { return p.jobs }, log), metered...),
+			Periodic:   append(append(periodicTasks(cfg, func() *control.Sweeper { return sweeper }, func() *jobs.Client { return p.jobs }, log), metered...), tenantTasks...),
 			MaxWorkers: cfg.MaxWorkers,
 			Plugins:    riverOtel,
 			Logger:     log,
@@ -493,6 +499,7 @@ func maintenanceWebhook(cfg MeteringConfig) control.MaintenanceHook {
 
 func serviceConfig(cfg Config, inv *cache.Invalidator, history core.HistoryReader) control.Config {
 	c := control.Config{RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion, RoleSecret: roleSecret}
+	cfg.TenantTelemetry.serviceConfig(&c)
 	if inv != nil {
 		c.Invalidator = inv
 	}

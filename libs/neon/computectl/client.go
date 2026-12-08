@@ -1,7 +1,8 @@
 // Package computectl is a client for compute_ctl's external HTTP API
 // (compute_tools/src/http/server.rs, Server::External). Pigeon polls
-// /status for suspend decisions, pushes live config with /configure, and
-// suspends with /terminate.
+// /status for suspend decisions, pushes live config with /configure,
+// suspends with /terminate, and reads schema dumps for schema-only
+// branches from /database_schema.
 package computectl
 
 import (
@@ -12,9 +13,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
+	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/pgident"
 )
 
@@ -93,6 +96,42 @@ func IsInvalidStatus(err error) bool {
 	return errors.As(err, &e) && e.Status == http.StatusPreconditionFailed
 }
 
+func (c *Client) request(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(c.BaseURL, "/")+path, body)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.Token != nil {
+		tok, err := c.Token(ctx, c.ComputeID)
+		if err != nil {
+			return nil, fmt.Errorf("compute_ctl: token: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	return req, nil
+}
+
+func (c *Client) client() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return http.DefaultClient
+}
+
+// errorMessage extracts compute_ctl's {"error": …} message.
+func errorMessage(data []byte) string {
+	var eb struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(data, &eb) == nil && eb.Error != "" {
+		return eb.Error
+	}
+	return strings.TrimSpace(string(data))
+}
+
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
@@ -102,25 +141,11 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(c.BaseURL, "/")+path, body)
+	req, err := c.request(ctx, method, path, body)
 	if err != nil {
 		return err
 	}
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.Token != nil {
-		tok, err := c.Token(ctx, c.ComputeID)
-		if err != nil {
-			return fmt.Errorf("compute_ctl: token: %w", err)
-		}
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
-	hc := c.HTTP
-	if hc == nil {
-		hc = http.DefaultClient
-	}
-	resp, err := hc.Do(req)
+	resp, err := c.client().Do(req)
 	if err != nil {
 		return err
 	}
@@ -130,14 +155,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return err
 	}
 	if resp.StatusCode/100 != 2 {
-		e := &Error{Method: method, Path: req.URL.Path, Status: resp.StatusCode, Msg: strings.TrimSpace(string(data))}
-		var eb struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(data, &eb) == nil && eb.Error != "" {
-			e.Msg = eb.Error
-		}
-		return e
+		return &Error{Method: method, Path: req.URL.Path, Status: resp.StatusCode, Msg: errorMessage(data)}
 	}
 	if out != nil && len(data) > 0 {
 		if err := json.Unmarshal(data, out); err != nil {
@@ -179,6 +197,35 @@ func (c *Client) Terminate(ctx context.Context, mode TerminateMode) (pgident.Lsn
 		return pgident.InvalidLsn, nil
 	}
 	return *r.Lsn, nil
+}
+
+// DatabaseSchema streams the plain-format pg_dump --schema-only output of
+// database, which compute_ctl runs as its own superuser
+// (compute_tools/src/http/routes/database_schema.rs, catalog.rs
+// get_database_schema). compute_ctl does not check pg_dump's exit status
+// once output has started, so the caller must check that the dump is
+// complete. A database the compute does not have wraps core.ErrNotFound.
+// The caller closes the reader.
+func (c *Client) DatabaseSchema(ctx context.Context, database string) (io.ReadCloser, error) {
+	path := "/database_schema?database=" + url.QueryEscape(database)
+	req, err := c.request(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.client().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 == 2 {
+		return resp.Body, nil
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	e := &Error{Method: http.MethodGet, Path: req.URL.Path, Status: resp.StatusCode, Msg: errorMessage(data)}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("%w: %w", core.ErrNotFound, e)
+	}
+	return nil, e
 }
 
 // Configure pushes a new spec (compute_api::requests::ConfigurationRequest)

@@ -3,11 +3,15 @@ package computectl
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/caredai/pigeon/libs/core"
 )
 
 func serve(t *testing.T, status int, body string, check func(*http.Request, []byte)) *Client {
@@ -74,5 +78,34 @@ func TestConfigure(t *testing.T) {
 	err := c.Configure(context.Background(), json.RawMessage(`{"format_version":1}`), json.RawMessage(`{"jwks":{"keys":[]}}`))
 	if !IsInvalidStatus(err) {
 		t.Fatal(err)
+	}
+}
+
+func TestDatabaseSchema(t *testing.T) {
+	c := serve(t, 200, "--\n-- PostgreSQL database dump\n--\n", func(r *http.Request, _ []byte) {
+		if r.Method != "GET" || r.URL.Path != "/database_schema" || r.URL.Query().Get("database") != "my db&x" ||
+			r.Header.Get("Authorization") != "Bearer tok-compute-1" {
+			t.Errorf("%s %s", r.Method, r.URL)
+		}
+	})
+	rc, err := c.DatabaseSchema(context.Background(), "my db&x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if !strings.HasPrefix(string(b), "--\n-- PostgreSQL") {
+		t.Fatalf("%q", b)
+	}
+
+	c = serve(t, 404, `{"error":"database does not exist"}`, nil)
+	if _, err := c.DatabaseSchema(context.Background(), "gone"); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("missing database: %v", err)
+	}
+	c = serve(t, 500, `{"error":"failed to start pg_dump"}`, nil)
+	_, err = c.DatabaseSchema(context.Background(), "db")
+	var e *Error
+	if !errors.As(err, &e) || e.Status != 500 || e.Msg != "failed to start pg_dump" || errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("server error: %v", err)
 	}
 }

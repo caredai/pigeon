@@ -1,0 +1,549 @@
+// Package controltest provides in-memory fakes of the core Store and Jobs
+// ports for tests of control and its callers.
+//
+// Store runs one transaction at a time over a copy of its state and swaps
+// the copy in on commit, so a failed transaction leaves nothing behind and
+// jobs enqueued in it vanish with it. It enforces the uniqueness rules the
+// PostgreSQL schema does.
+package controltest
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/caredai/pigeon/libs/core"
+)
+
+// Store is an in-memory core.Store.
+type Store struct {
+	mu    sync.Mutex
+	state *state
+	jobs  []core.OperationJob
+}
+
+var _ core.Store = (*Store)(nil)
+
+// NewStore returns an empty Store.
+func NewStore() *Store { return &Store{state: newState()} }
+
+type idemKey struct{ principal, key string }
+
+type access struct{ roles, databases []string }
+
+type state struct {
+	projects   map[string]core.Project
+	timelines  map[string]core.Timeline
+	branches   map[string]core.Branch
+	branchDel  map[string]bool
+	endpoints  map[string]core.Endpoint
+	endpDel    map[string]bool
+	operations map[string]core.Operation
+	idem       map[idemKey]core.IdempotencyRecord
+	access     map[string]access
+}
+
+func newState() *state {
+	return &state{
+		projects:   map[string]core.Project{},
+		timelines:  map[string]core.Timeline{},
+		branches:   map[string]core.Branch{},
+		branchDel:  map[string]bool{},
+		endpoints:  map[string]core.Endpoint{},
+		endpDel:    map[string]bool{},
+		operations: map[string]core.Operation{},
+		idem:       map[idemKey]core.IdempotencyRecord{},
+		access:     map[string]access{},
+	}
+}
+
+// clone copies the maps. Values are copied by assignment; the fake never
+// mutates a stored value in place.
+func (s *state) clone() *state {
+	return &state{
+		projects:   maps.Clone(s.projects),
+		timelines:  maps.Clone(s.timelines),
+		branches:   maps.Clone(s.branches),
+		branchDel:  maps.Clone(s.branchDel),
+		endpoints:  maps.Clone(s.endpoints),
+		endpDel:    maps.Clone(s.endpDel),
+		operations: maps.Clone(s.operations),
+		idem:       maps.Clone(s.idem),
+		access:     maps.Clone(s.access),
+	}
+}
+
+// Tx is a transaction of Store. Jobs enqueues into it.
+type Tx struct {
+	st       *state
+	readOnly bool
+	jobs     []core.OperationJob
+}
+
+var _ core.Tx = (*Tx)(nil)
+
+// InTx implements core.Store.
+func (s *Store) InTx(ctx context.Context, fn func(core.Tx) error) error {
+	return s.run(ctx, false, fn)
+}
+
+// ReadTx implements core.Store.
+func (s *Store) ReadTx(ctx context.Context, fn func(core.Tx) error) error {
+	return s.run(ctx, true, fn)
+}
+
+func (s *Store) run(ctx context.Context, readOnly bool, fn func(core.Tx) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx := &Tx{st: s.state.clone(), readOnly: readOnly}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if !readOnly {
+		s.state = tx.st
+		s.jobs = append(s.jobs, tx.jobs...)
+	}
+	return nil
+}
+
+// Jobs returns the jobs of committed transactions, in enqueue order.
+func (s *Store) Jobs() []core.OperationJob {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.jobs)
+}
+
+// Operations returns every committed Operation of a project in ID order.
+func (s *Store) Operations(projectID string) []core.Operation {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []core.Operation
+	for _, op := range s.state.operations {
+		if op.ProjectID == projectID {
+			out = append(out, op)
+		}
+	}
+	slices.SortFunc(out, func(a, b core.Operation) int { return cmp.Compare(a.ID, b.ID) })
+	return out
+}
+
+// FinishOperations moves every unfinished Operation to finished, as if the
+// job runner had executed them.
+func (s *Store) FinishOperations() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, op := range s.state.operations {
+		if !op.Status.IsTerminal() {
+			op.Status = core.OperationFinished
+			s.state.operations[id] = op
+		}
+	}
+}
+
+// Counts returns how many live projects, branches and endpoints exist.
+func (s *Store) Counts() (projects, branches, endpoints int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.state.projects {
+		if !p.IsDeleted() {
+			projects++
+		}
+	}
+	for id := range s.state.branches {
+		if !s.state.branchDel[id] {
+			branches++
+		}
+	}
+	for id := range s.state.endpoints {
+		if !s.state.endpDel[id] {
+			endpoints++
+		}
+	}
+	return projects, branches, endpoints
+}
+
+// SetBranchAccess sets the roles and databases of a branch, to check that
+// CopyBranchAccess copies them.
+func (s *Store) SetBranchAccess(branchID string, roles, databases []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.access[branchID] = access{roles: roles, databases: databases}
+}
+
+// BranchAccess returns what SetBranchAccess or CopyBranchAccess stored.
+func (s *Store) BranchAccess(branchID string) (roles, databases []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.state.access[branchID]
+	return a.roles, a.databases
+}
+
+var errReadOnly = errors.New("controltest: write in a read-only transaction")
+
+func (tx *Tx) write() error {
+	if tx.readOnly {
+		return errReadOnly
+	}
+	return nil
+}
+
+func notFound(kind, id string) error { return fmt.Errorf("%w: %s %s", core.ErrNotFound, kind, id) }
+
+func exists(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", core.ErrAlreadyExists, fmt.Sprintf(format, args...))
+}
+
+func sortedByID[T any](m map[string]T, keep func(T) bool, id func(T) string) []T {
+	out := []T{}
+	for _, v := range m {
+		if keep(v) {
+			out = append(out, v)
+		}
+	}
+	slices.SortFunc(out, func(a, b T) int { return cmp.Compare(id(a), id(b)) })
+	return out
+}
+
+// CreateProject implements core.Tx.
+func (tx *Tx) CreateProject(_ context.Context, p *core.Project) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	if _, ok := tx.st.projects[p.ID]; ok {
+		return exists("project %s", p.ID)
+	}
+	for _, o := range tx.st.projects {
+		if o.TenantID == p.TenantID {
+			return exists("tenant %s", p.TenantID)
+		}
+	}
+	tx.st.projects[p.ID] = *p
+	return nil
+}
+
+// GetProject implements core.Tx.
+func (tx *Tx) GetProject(_ context.Context, id string) (core.Project, error) {
+	p, ok := tx.st.projects[id]
+	if !ok {
+		return core.Project{}, notFound("project", id)
+	}
+	return p, nil
+}
+
+// LockProject implements core.Tx. Transactions are serial, so it is
+// GetProject.
+func (tx *Tx) LockProject(ctx context.Context, id string) (core.Project, error) {
+	if err := tx.write(); err != nil {
+		return core.Project{}, err
+	}
+	return tx.GetProject(ctx, id)
+}
+
+// ListProjects implements core.Tx.
+func (tx *Tx) ListProjects(_ context.Context, p core.ListProjectsParams) ([]core.Project, error) {
+	out := sortedByID(tx.st.projects,
+		func(v core.Project) bool { return v.ID > p.AfterID && (p.ShowDeleted || !v.IsDeleted()) },
+		func(v core.Project) string { return v.ID })
+	if p.Limit > 0 && len(out) > p.Limit {
+		out = out[:p.Limit]
+	}
+	return out, nil
+}
+
+// UpdateProject implements core.Tx.
+func (tx *Tx) UpdateProject(_ context.Context, p *core.Project) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	cur, ok := tx.st.projects[p.ID]
+	if !ok || cur.IsDeleted() {
+		return notFound("project", p.ID)
+	}
+	cur.Name, cur.HistoryRetention, cur.Limits, cur.Defaults, cur.UpdatedAt = p.Name, p.HistoryRetention, p.Limits, p.Defaults, p.UpdatedAt
+	tx.st.projects[p.ID] = cur
+	return nil
+}
+
+// SoftDeleteProject implements core.Tx.
+func (tx *Tx) SoftDeleteProject(_ context.Context, id string, at time.Time) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	cur, ok := tx.st.projects[id]
+	if !ok || cur.IsDeleted() {
+		return notFound("project", id)
+	}
+	cur.DeletedAt, cur.UpdatedAt = &at, at
+	tx.st.projects[id] = cur
+	return nil
+}
+
+// CreateTimeline implements core.Tx.
+func (tx *Tx) CreateTimeline(_ context.Context, t *core.Timeline) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	if _, ok := tx.st.timelines[t.ID.String()]; ok {
+		return exists("timeline %s", t.ID)
+	}
+	if _, ok := tx.st.projects[t.ProjectID]; !ok {
+		return notFound("project", t.ProjectID)
+	}
+	tx.st.timelines[t.ID.String()] = *t
+	return nil
+}
+
+func (tx *Tx) liveBranches(projectID string) []core.Branch {
+	return sortedByID(tx.st.branches,
+		func(b core.Branch) bool { return b.ProjectID == projectID && !tx.st.branchDel[b.ID] },
+		func(b core.Branch) string { return b.ID })
+}
+
+// CreateBranch implements core.Tx.
+func (tx *Tx) CreateBranch(_ context.Context, b *core.Branch) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	if _, ok := tx.st.branches[b.ID]; ok {
+		return exists("branch %s", b.ID)
+	}
+	if _, ok := tx.st.timelines[b.CurrentTimelineID.String()]; !ok {
+		return notFound("timeline", b.CurrentTimelineID.String())
+	}
+	for _, o := range tx.liveBranches(b.ProjectID) {
+		if o.Name == b.Name {
+			return exists("branch name %q", b.Name)
+		}
+		if o.Default && b.Default {
+			return exists("default branch")
+		}
+	}
+	tx.st.branches[b.ID] = *b
+	return nil
+}
+
+// GetBranch implements core.Tx.
+func (tx *Tx) GetBranch(_ context.Context, id string) (core.Branch, error) {
+	b, ok := tx.st.branches[id]
+	if !ok || tx.st.branchDel[id] {
+		return core.Branch{}, notFound("branch", id)
+	}
+	return b, nil
+}
+
+// ListBranches implements core.Tx.
+func (tx *Tx) ListBranches(_ context.Context, projectID string) ([]core.Branch, error) {
+	return tx.liveBranches(projectID), nil
+}
+
+// CountBranches implements core.Tx.
+func (tx *Tx) CountBranches(_ context.Context, projectID string) (core.BranchCounts, error) {
+	var c core.BranchCounts
+	for _, b := range tx.liveBranches(projectID) {
+		c.Total++
+		if !b.Archived {
+			c.Unarchived++
+		}
+		if b.IsRoot() {
+			c.Roots++
+		}
+	}
+	return c, nil
+}
+
+// HasChildBranches implements core.Tx.
+func (tx *Tx) HasChildBranches(_ context.Context, id string) (bool, error) {
+	for bid, b := range tx.st.branches {
+		if b.ParentID == id && !tx.st.branchDel[bid] {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// UpdateBranch implements core.Tx.
+func (tx *Tx) UpdateBranch(_ context.Context, b *core.Branch) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	cur, ok := tx.st.branches[b.ID]
+	if !ok || tx.st.branchDel[b.ID] {
+		return notFound("branch", b.ID)
+	}
+	for _, o := range tx.liveBranches(cur.ProjectID) {
+		if o.ID != b.ID && o.Name == b.Name {
+			return exists("branch name %q", b.Name)
+		}
+	}
+	cur.Name, cur.Protected, cur.ExpiresAt, cur.TTL, cur.UpdatedAt = b.Name, b.Protected, b.ExpiresAt, b.TTL, b.UpdatedAt
+	tx.st.branches[b.ID] = cur
+	return nil
+}
+
+// SoftDeleteBranch implements core.Tx.
+func (tx *Tx) SoftDeleteBranch(_ context.Context, id string, _ time.Time) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	if _, ok := tx.st.branches[id]; !ok || tx.st.branchDel[id] {
+		return notFound("branch", id)
+	}
+	tx.st.branchDel[id] = true
+	return nil
+}
+
+// CopyBranchAccess implements core.Tx.
+func (tx *Tx) CopyBranchAccess(_ context.Context, parentID, childID string, _ time.Time) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	a := tx.st.access[parentID]
+	tx.st.access[childID] = access{roles: slices.Clone(a.roles), databases: slices.Clone(a.databases)}
+	return nil
+}
+
+// CreateEndpoint implements core.Tx.
+func (tx *Tx) CreateEndpoint(_ context.Context, e *core.Endpoint) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	if _, ok := tx.st.endpoints[e.ID]; ok {
+		return exists("endpoint %s", e.ID)
+	}
+	if _, ok := tx.st.branches[e.BranchID]; !ok {
+		return notFound("branch", e.BranchID)
+	}
+	if e.Type == core.EndpointReadWrite {
+		for id, o := range tx.st.endpoints {
+			if o.BranchID == e.BranchID && o.Type == core.EndpointReadWrite && !tx.st.endpDel[id] {
+				return exists("read_write endpoint on branch %s", e.BranchID)
+			}
+		}
+	}
+	tx.st.endpoints[e.ID] = *e
+	return nil
+}
+
+// GetEndpoint implements core.Tx.
+func (tx *Tx) GetEndpoint(_ context.Context, id string) (core.Endpoint, error) {
+	e, ok := tx.st.endpoints[id]
+	if !ok || tx.st.endpDel[id] {
+		return core.Endpoint{}, notFound("endpoint", id)
+	}
+	return e, nil
+}
+
+// ListEndpoints implements core.Tx.
+func (tx *Tx) ListEndpoints(_ context.Context, projectID, branchID string) ([]core.Endpoint, error) {
+	return sortedByID(tx.st.endpoints,
+		func(e core.Endpoint) bool {
+			return e.ProjectID == projectID && (branchID == "" || e.BranchID == branchID) && !tx.st.endpDel[e.ID]
+		},
+		func(e core.Endpoint) string { return e.ID }), nil
+}
+
+// UpdateEndpointSettings implements core.Tx.
+func (tx *Tx) UpdateEndpointSettings(_ context.Context, e *core.Endpoint) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	cur, ok := tx.st.endpoints[e.ID]
+	if !ok || tx.st.endpDel[e.ID] {
+		return notFound("endpoint", e.ID)
+	}
+	cur.Bounds, cur.SuspendTimeoutSeconds, cur.UpdatedAt = e.Bounds, e.SuspendTimeoutSeconds, e.UpdatedAt
+	tx.st.endpoints[e.ID] = cur
+	return nil
+}
+
+// SoftDeleteEndpoint implements core.Tx.
+func (tx *Tx) SoftDeleteEndpoint(_ context.Context, id string, _ time.Time) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	if _, ok := tx.st.endpoints[id]; !ok || tx.st.endpDel[id] {
+		return notFound("endpoint", id)
+	}
+	tx.st.endpDel[id] = true
+	return nil
+}
+
+// CreateOperation implements core.Tx.
+func (tx *Tx) CreateOperation(_ context.Context, op *core.Operation) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	if op.Status != core.OperationScheduling {
+		return fmt.Errorf("controltest: new operation in status %s", op.Status)
+	}
+	if _, ok := tx.st.operations[op.ID]; ok {
+		return exists("operation %s", op.ID)
+	}
+	if _, ok := tx.st.projects[op.ProjectID]; !ok {
+		return notFound("project", op.ProjectID)
+	}
+	tx.st.operations[op.ID] = *op
+	return nil
+}
+
+// GetOperation implements core.Tx.
+func (tx *Tx) GetOperation(_ context.Context, projectID, id string) (core.Operation, error) {
+	op, ok := tx.st.operations[id]
+	if !ok || op.ProjectID != projectID {
+		return core.Operation{}, notFound("operation", id)
+	}
+	return op, nil
+}
+
+// ListOperations implements core.Tx.
+func (tx *Tx) ListOperations(_ context.Context, projectID, beforeID string, limit int) ([]core.Operation, error) {
+	out := sortedByID(tx.st.operations,
+		func(op core.Operation) bool { return op.ProjectID == projectID && (beforeID == "" || op.ID < beforeID) },
+		func(op core.Operation) string { return op.ID })
+	slices.Reverse(out)
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// ListUnfinishedOperations implements core.Tx.
+func (tx *Tx) ListUnfinishedOperations(_ context.Context, projectID string) ([]core.Operation, error) {
+	return sortedByID(tx.st.operations,
+		func(op core.Operation) bool { return op.ProjectID == projectID && !op.Status.IsTerminal() },
+		func(op core.Operation) string { return op.ID }), nil
+}
+
+// GetIdempotencyRecord implements core.Tx.
+func (tx *Tx) GetIdempotencyRecord(_ context.Context, principal, key string, now time.Time) (core.IdempotencyRecord, error) {
+	r, ok := tx.st.idem[idemKey{principal, key}]
+	if !ok || !r.ExpiresAt.After(now) {
+		return core.IdempotencyRecord{}, notFound("idempotency key", key)
+	}
+	r.RequestHash, r.Response = bytes.Clone(r.RequestHash), bytes.Clone(r.Response)
+	return r, nil
+}
+
+// PutIdempotencyRecord implements core.Tx.
+func (tx *Tx) PutIdempotencyRecord(_ context.Context, r *core.IdempotencyRecord) (bool, error) {
+	if err := tx.write(); err != nil {
+		return false, err
+	}
+	k := idemKey{r.Principal, r.Key}
+	if cur, ok := tx.st.idem[k]; ok && cur.ExpiresAt.After(r.CreatedAt) {
+		return false, nil
+	}
+	c := *r
+	c.RequestHash, c.Response = bytes.Clone(r.RequestHash), bytes.Clone(r.Response)
+	tx.st.idem[k] = c
+	return true, nil
+}

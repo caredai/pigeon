@@ -1,0 +1,131 @@
+// Package control holds Pigeon's application services: the Project, Branch
+// and Endpoint lifecycles over the core ports, the Operation model with its
+// resource locks and conflict matrix, and Idempotency-Key handling
+// (architecture §4.3). It depends only on core, computeplan and pgident;
+// apps/server wires the concrete Store and Jobs in.
+//
+// Every mutating method runs in one Store transaction that writes the
+// business rows, creates the Operations the change needs, enqueues one job
+// per Operation, and stores the idempotency record.
+package control
+
+import (
+	"crypto/rand"
+	"encoding/base32"
+	"fmt"
+	"strings"
+	"time"
+	"uuid"
+
+	"github.com/caredai/pigeon/libs/computeplan"
+	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/pgident"
+)
+
+// Config holds the region-wide settings of the services.
+type Config struct {
+	// RegionID is stamped on every new project.
+	RegionID string
+	// ComputeLimits are the technical CU rules; zero means
+	// computeplan.DefaultLimits.
+	ComputeLimits computeplan.Limits
+	// AllowBaselinePgVersion lets projects use the internal v17 baseline.
+	AllowBaselinePgVersion bool
+	// DefaultBranchName names a new project's root branch; default "main".
+	DefaultBranchName string
+	// IdempotencyTTL is how long a stored response is replayed; default
+	// DefaultIdempotencyTTL.
+	IdempotencyTTL time.Duration
+}
+
+// DefaultIdempotencyTTL keeps idempotency records for a day.
+const DefaultIdempotencyTTL = 24 * time.Hour
+
+// Default page sizes for list methods.
+const (
+	DefaultPageSize = 100
+	MaxPageSize     = 1000
+)
+
+// Service implements the control-plane use cases. It is safe for concurrent
+// use; concurrency control lives in the Store (project row locks) and the
+// Operation conflict matrix.
+type Service struct {
+	store core.Store
+	jobs  core.Jobs
+	cfg   Config
+}
+
+// New returns a Service over store and jobs.
+func New(store core.Store, jobs core.Jobs, cfg Config) *Service {
+	if cfg.ComputeLimits == (computeplan.Limits{}) {
+		cfg.ComputeLimits = computeplan.DefaultLimits
+	}
+	if cfg.DefaultBranchName == "" {
+		cfg.DefaultBranchName = "main"
+	}
+	if cfg.IdempotencyTTL <= 0 {
+		cfg.IdempotencyTTL = DefaultIdempotencyTTL
+	}
+	return &Service{store: store, jobs: jobs, cfg: cfg}
+}
+
+// now is the service clock, truncated to the metadata store's microsecond
+// precision so a stored and a fresh value compare equal.
+func now() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+
+// newID returns a UUIDv7 string.
+func newID() string { return uuid.NewV7().String() }
+
+var lowerBase32 = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
+
+// randomSuffix returns n random characters from [a-z2-7].
+func randomSuffix(n int) string {
+	b := make([]byte, (n*5+7)/8)
+	_, _ = rand.Read(b)
+	return lowerBase32.EncodeToString(b)[:n]
+}
+
+// newEndpointID returns "ep-" and 16 random characters.
+func newEndpointID() string { return "ep-" + randomSuffix(16) }
+
+// newBranchName names a branch created without a name.
+func newBranchName() string { return "br-" + randomSuffix(12) }
+
+func invalidf(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", core.ErrInvalidArgument, fmt.Sprintf(format, args...))
+}
+
+func limitf(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", core.ErrLimitExceeded, fmt.Sprintf(format, args...))
+}
+
+func notFoundf(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", core.ErrNotFound, fmt.Sprintf(format, args...))
+}
+
+func pageSize(n int) int {
+	switch {
+	case n <= 0:
+		return DefaultPageSize
+	case n > MaxPageSize:
+		return MaxPageSize
+	}
+	return n
+}
+
+// validateEndpointID returns ErrInvalidArgument for a malformed ID.
+func validateEndpointID(id string) error {
+	if err := pgident.ValidateEndpointID(id); err != nil {
+		return fmt.Errorf("%w: %w", core.ErrInvalidArgument, err)
+	}
+	return nil
+}
+
+// validateName checks a display name's length in characters.
+func validateName(kind, name string, maxLen int) error {
+	if n := len([]rune(name)); n == 0 || n > maxLen || strings.TrimSpace(name) == "" {
+		return invalidf("%s name must be 1–%d characters", kind, maxLen)
+	}
+	return nil
+}

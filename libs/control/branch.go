@@ -1,0 +1,299 @@
+package control
+
+import (
+	"context"
+	"time"
+
+	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/pgident"
+)
+
+// CreateBranchInput describes a child branch.
+type CreateBranchInput struct {
+	ProjectID string
+	// Name defaults to a generated "br-…" name.
+	Name string
+	// ParentID defaults to the project's default branch.
+	ParentID string
+	// ParentLsn is the branch point; zero means the parent's head, which
+	// the create_timeline job resolves and records.
+	ParentLsn pgident.Lsn
+	Protected bool
+	// ExpiresIn makes the branch expire; zero means never.
+	ExpiresIn time.Duration
+	// Endpoint, if set, also creates a read_write endpoint on the branch.
+	Endpoint *ComputeSettings
+}
+
+// BranchResult is a branch, its endpoints, and the Operations a change
+// triggered.
+type BranchResult struct {
+	Branch     core.Branch
+	Endpoints  []core.Endpoint
+	Operations []core.Operation
+}
+
+// CreateBranch creates a copy-on-write child of a branch with the parent's
+// roles and databases. It schedules create_timeline and, with an endpoint,
+// start_compute.
+func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateBranchInput) (BranchResult, error) {
+	if in.Name != "" {
+		if err := validateName("branch", in.Name, core.MaxBranchNameLen); err != nil {
+			return BranchResult{}, err
+		}
+	}
+	return mutate(s, ctx, idem, "CreateBranch", in, func(tx core.Tx, at time.Time) (BranchResult, error) {
+		p, err := lockLiveProject(ctx, tx, in.ProjectID)
+		if err != nil {
+			return BranchResult{}, err
+		}
+		if in.Endpoint != nil && p.Limits.Suspended {
+			return BranchResult{}, limitf("project %s is suspended", p.ID)
+		}
+		parent, err := s.parentBranch(ctx, tx, &p, in.ParentID)
+		if err != nil {
+			return BranchResult{}, err
+		}
+		if err := parent.CanBeParent(); err != nil {
+			return BranchResult{}, err
+		}
+		if err := checkBranchCounts(ctx, tx, &p); err != nil {
+			return BranchResult{}, err
+		}
+
+		name := in.Name
+		if name == "" {
+			name = newBranchName()
+		}
+		tl := core.Timeline{
+			ID:                 pgident.NewTimelineID(),
+			ProjectID:          p.ID,
+			AncestorTimelineID: parent.CurrentTimelineID,
+			AncestorLsn:        in.ParentLsn,
+			CreatedAt:          at,
+		}
+		b := core.Branch{
+			ID:                newID(),
+			ProjectID:         p.ID,
+			Name:              name,
+			Kind:              core.BranchStandard,
+			ParentID:          parent.ID,
+			CurrentTimelineID: tl.ID,
+			Protected:         in.Protected,
+			CreatedAt:         at,
+			UpdatedAt:         at,
+		}
+		if err := b.SetExpiry(in.ExpiresIn, at, false); err != nil {
+			return BranchResult{}, err
+		}
+		ops := []pendingOp{newOp(at, p.ID, b.ID, "", core.ActionCreateTimeline).withParent(parent.ID)}
+		var eps []core.Endpoint
+		if in.Endpoint != nil {
+			ep, err := s.planEndpoint(&p, &b, core.EndpointReadWrite, *in.Endpoint, at)
+			if err != nil {
+				return BranchResult{}, err
+			}
+			eps = append(eps, ep)
+			ops = append(ops, newOp(at, p.ID, b.ID, ep.ID, core.ActionStartCompute))
+		}
+		if err := tx.CreateTimeline(ctx, &tl); err != nil {
+			return BranchResult{}, err
+		}
+		if err := tx.CreateBranch(ctx, &b); err != nil {
+			return BranchResult{}, err
+		}
+		if err := tx.CopyBranchAccess(ctx, parent.ID, b.ID, at); err != nil {
+			return BranchResult{}, err
+		}
+		for i := range eps {
+			if err := tx.CreateEndpoint(ctx, &eps[i]); err != nil {
+				return BranchResult{}, err
+			}
+		}
+		created, err := s.schedule(ctx, tx, p.ID, ops...)
+		if err != nil {
+			return BranchResult{}, err
+		}
+		return BranchResult{Branch: b, Endpoints: eps, Operations: created}, nil
+	})
+}
+
+// parentBranch returns the named branch of p, or p's default branch.
+func (s *Service) parentBranch(ctx context.Context, tx core.Tx, p *core.Project, id string) (core.Branch, error) {
+	if id != "" {
+		return projectBranch(ctx, tx, p.ID, id)
+	}
+	branches, err := tx.ListBranches(ctx, p.ID)
+	if err != nil {
+		return core.Branch{}, err
+	}
+	for _, b := range branches {
+		if b.Default {
+			return b, nil
+		}
+	}
+	return core.Branch{}, notFoundf("project %s has no default branch", p.ID)
+}
+
+// checkBranchCounts checks that one more unarchived child branch fits the
+// project's limits.
+func checkBranchCounts(ctx context.Context, tx core.Tx, p *core.Project) error {
+	l := p.Limits
+	if l.MaxBranches == 0 && l.MaxUnarchivedBranches == 0 {
+		return nil
+	}
+	c, err := tx.CountBranches(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	if l.MaxBranches > 0 && c.Total >= l.MaxBranches {
+		return limitf("project %s already has %d branches", p.ID, c.Total)
+	}
+	if l.MaxUnarchivedBranches > 0 && c.Unarchived >= l.MaxUnarchivedBranches {
+		return limitf("project %s already has %d unarchived branches", p.ID, c.Unarchived)
+	}
+	return nil
+}
+
+// projectBranch returns a live branch and checks that it belongs to the
+// project.
+func projectBranch(ctx context.Context, tx core.Tx, projectID, id string) (core.Branch, error) {
+	b, err := tx.GetBranch(ctx, id)
+	if err != nil {
+		return core.Branch{}, err
+	}
+	if b.ProjectID != projectID {
+		return core.Branch{}, notFoundf("branch %s", id)
+	}
+	return b, nil
+}
+
+// GetBranch returns a branch of a live project with its endpoints.
+func (s *Service) GetBranch(ctx context.Context, projectID, id string) (BranchResult, error) {
+	return read(s, ctx, func(tx core.Tx) (BranchResult, error) {
+		if _, err := liveProject(ctx, tx, projectID); err != nil {
+			return BranchResult{}, err
+		}
+		b, err := projectBranch(ctx, tx, projectID, id)
+		if err != nil {
+			return BranchResult{}, err
+		}
+		eps, err := tx.ListEndpoints(ctx, projectID, b.ID)
+		if err != nil {
+			return BranchResult{}, err
+		}
+		return BranchResult{Branch: b, Endpoints: eps}, nil
+	})
+}
+
+// ListBranches returns the branches of a live project.
+func (s *Service) ListBranches(ctx context.Context, projectID string) ([]core.Branch, error) {
+	return read(s, ctx, func(tx core.Tx) ([]core.Branch, error) {
+		if _, err := liveProject(ctx, tx, projectID); err != nil {
+			return nil, err
+		}
+		return tx.ListBranches(ctx, projectID)
+	})
+}
+
+// UpdateBranchInput changes a branch. Nil fields stay unchanged.
+type UpdateBranchInput struct {
+	ProjectID string
+	BranchID  string
+	Name      *string
+	Protected *bool
+	// ExpiresIn sets the expiry relative to now; zero clears it.
+	ExpiresIn *time.Duration
+}
+
+// UpdateBranch renames a branch or changes its protection or expiry. These
+// are metadata only and schedule no Operation.
+func (s *Service) UpdateBranch(ctx context.Context, idem Idempotency, in UpdateBranchInput) (BranchResult, error) {
+	if in.Name != nil {
+		if err := validateName("branch", *in.Name, core.MaxBranchNameLen); err != nil {
+			return BranchResult{}, err
+		}
+	}
+	return mutate(s, ctx, idem, "UpdateBranch", in, func(tx core.Tx, at time.Time) (BranchResult, error) {
+		if _, err := lockLiveProject(ctx, tx, in.ProjectID); err != nil {
+			return BranchResult{}, err
+		}
+		b, err := projectBranch(ctx, tx, in.ProjectID, in.BranchID)
+		if err != nil {
+			return BranchResult{}, err
+		}
+		if in.Name != nil {
+			b.Name = *in.Name
+		}
+		if in.Protected != nil {
+			b.Protected = *in.Protected
+		}
+		if in.ExpiresIn != nil {
+			hasChildren, err := tx.HasChildBranches(ctx, b.ID)
+			if err != nil {
+				return BranchResult{}, err
+			}
+			if err := b.SetExpiry(*in.ExpiresIn, at, hasChildren); err != nil {
+				return BranchResult{}, err
+			}
+		}
+		if b.Protected && b.IsExpiring() {
+			return BranchResult{}, invalidf("protected branches cannot expire")
+		}
+		b.UpdatedAt = at
+		if err := tx.UpdateBranch(ctx, &b); err != nil {
+			return BranchResult{}, err
+		}
+		eps, err := tx.ListEndpoints(ctx, in.ProjectID, b.ID)
+		if err != nil {
+			return BranchResult{}, err
+		}
+		return BranchResult{Branch: b, Endpoints: eps}, nil
+	})
+}
+
+// DeleteBranch soft-deletes a branch and its endpoints. It schedules
+// suspend_compute for every endpoint (skipped by the job if the compute is
+// not running) and then delete_timeline.
+func (s *Service) DeleteBranch(ctx context.Context, idem Idempotency, projectID, branchID string) (BranchResult, error) {
+	in := struct{ ProjectID, BranchID string }{projectID, branchID}
+	return mutate(s, ctx, idem, "DeleteBranch", in, func(tx core.Tx, at time.Time) (BranchResult, error) {
+		if _, err := lockLiveProject(ctx, tx, projectID); err != nil {
+			return BranchResult{}, err
+		}
+		b, err := projectBranch(ctx, tx, projectID, branchID)
+		if err != nil {
+			return BranchResult{}, err
+		}
+		hasChildren, err := tx.HasChildBranches(ctx, b.ID)
+		if err != nil {
+			return BranchResult{}, err
+		}
+		if err := b.CanDelete(hasChildren); err != nil {
+			return BranchResult{}, err
+		}
+		eps, err := tx.ListEndpoints(ctx, projectID, b.ID)
+		if err != nil {
+			return BranchResult{}, err
+		}
+		var ops []pendingOp
+		for _, ep := range eps {
+			ops = append(ops, newOp(at, projectID, b.ID, ep.ID, core.ActionSuspendCompute))
+		}
+		ops = append(ops, newOp(at, projectID, b.ID, "", core.ActionDeleteTimeline))
+		created, err := s.schedule(ctx, tx, projectID, ops...)
+		if err != nil {
+			return BranchResult{}, err
+		}
+		for _, ep := range eps {
+			if err := tx.SoftDeleteEndpoint(ctx, ep.ID, at); err != nil {
+				return BranchResult{}, err
+			}
+		}
+		if err := tx.SoftDeleteBranch(ctx, b.ID, at); err != nil {
+			return BranchResult{}, err
+		}
+		b.UpdatedAt = at
+		return BranchResult{Branch: b, Endpoints: eps, Operations: created}, nil
+	})
+}

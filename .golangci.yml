@@ -38,13 +38,15 @@ linters:
             - $gostd
             - github.com/caredai/pigeon/libs/computeplan
             - github.com/caredai/pigeon/libs/pgident
-        # control: application services over core ports.
+        # control: application services over core ports. It may import
+        # itself (controltest, external test packages).
         control:
           files:
             - "**/libs/control/**"
           list-mode: strict
           allow:
             - $gostd
+            - github.com/caredai/pigeon/libs/control
             - github.com/caredai/pigeon/libs/core
             - github.com/caredai/pigeon/libs/computeplan
             - github.com/caredai/pigeon/libs/pgident

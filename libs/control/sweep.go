@@ -1,0 +1,257 @@
+package control
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/caredai/pigeon/libs/computeplan"
+	"github.com/caredai/pigeon/libs/core"
+)
+
+// ComputeActivity returns when a running compute was last in use:
+// compute_ctl's /status last_active, or its start time if it has seen no
+// activity yet (compute_tools/src/monitor.rs refreshes it every 500 ms,
+// exempting idle connections only).
+type ComputeActivity func(ctx context.Context, c core.ComputeInstance) (time.Time, error)
+
+// SweeperConfig configures a Sweeper.
+type SweeperConfig struct {
+	// Activity reports compute activity; nil disables scale-to-zero.
+	Activity ComputeActivity
+	// StaleAfter is how long an endpoint may stay starting, restarting or
+	// suspending before the reaper looks at it; default 5 min. It must
+	// exceed the wake timeout, so a wake-up in flight is left alone.
+	StaleAfter time.Duration
+	// BatchSize caps the endpoints one sweep reads per state set; default
+	// 10000.
+	BatchSize int
+	// Log defaults to slog.Default().
+	Log *slog.Logger
+	// Now defaults to the wall clock; tests override it.
+	Now func() time.Time
+}
+
+// Sweeper runs the compute lifecycle sweeps the worker schedules
+// periodically: scale-to-zero (SuspendIdle) and the reaper (Reap). Both
+// change endpoints only through suspend_compute Operations scheduled with
+// the conflict check, so they never race an Operation on the same endpoint.
+type Sweeper struct {
+	svc     *Service
+	runtime core.ComputeRuntime
+	cfg     SweeperConfig
+}
+
+// NewSweeper returns a Sweeper that schedules through svc and resolves
+// suspend timeouts with svc's compute limits.
+func NewSweeper(svc *Service, runtime core.ComputeRuntime, cfg SweeperConfig) *Sweeper {
+	if cfg.StaleAfter <= 0 {
+		cfg.StaleAfter = 5 * time.Minute
+	}
+	if cfg.BatchSize <= 0 {
+		cfg.BatchSize = 10000
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	if cfg.Now == nil {
+		cfg.Now = now
+	}
+	return &Sweeper{svc: svc, runtime: runtime, cfg: cfg}
+}
+
+func (s *Sweeper) list(ctx context.Context, states ...core.ComputeState) ([]core.Endpoint, error) {
+	var eps []core.Endpoint
+	err := s.svc.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		eps, err = tx.ListEndpointsByState(ctx, states, s.cfg.BatchSize)
+		return err
+	})
+	return eps, err
+}
+
+// SuspendIdle schedules suspend_compute for every active endpoint whose
+// compute has been idle at least its suspend timeout (architecture §4.4:
+// compute_ctl never suspends itself). It returns how many it scheduled.
+func (s *Sweeper) SuspendIdle(ctx context.Context) (int, error) {
+	if s.cfg.Activity == nil {
+		return 0, nil
+	}
+	eps, err := s.list(ctx, core.ComputeActive)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	for _, ep := range eps {
+		policy, err := computeplan.ResolveSuspendTimeout(ep.SuspendTimeoutSeconds, ep.Bounds, s.svc.cfg.ComputeLimits)
+		if err != nil || !policy.Enabled {
+			continue
+		}
+		inst, err := s.runtime.InspectCompute(ctx, ep.ID)
+		if err != nil || inst.ComputeID != ep.ComputeID || inst.Phase != core.ComputePhaseRunning {
+			continue // the reaper's business
+		}
+		last, err := s.cfg.Activity(ctx, inst)
+		if err != nil {
+			s.cfg.Log.Debug("compute activity", "endpoint_id", ep.ID, "compute_id", ep.ComputeID, "err", err)
+			continue
+		}
+		if s.cfg.Now().Sub(last) < policy.After {
+			continue
+		}
+		ok, err := s.svc.scheduleSuspend(ctx, ep)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if ok {
+			n++
+			s.cfg.Log.Info("suspending idle compute", "endpoint_id", ep.ID, "compute_id", ep.ComputeID, "last_active", last)
+		}
+	}
+	return n, errors.Join(errs...)
+}
+
+// Reap cleans up after computes that died: it marks running endpoints whose
+// compute is gone or exited failed, and schedules suspend_compute for failed
+// endpoints and for ones stuck suspending, which takes them to idle so the
+// next wake-up starts a fresh compute (architecture §4.4). Computes the
+// runtime still runs for deleted endpoints are stopped. It returns how many
+// Operations it scheduled.
+func (s *Sweeper) Reap(ctx context.Context) (int, error) {
+	eps, err := s.list(ctx, core.ComputeStarting, core.ComputeActive, core.ComputeRestarting, core.ComputeSuspending, core.ComputeFailed)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	at := s.cfg.Now()
+	for _, ep := range eps {
+		stale := at.Sub(ep.UpdatedAt) >= s.cfg.StaleAfter
+		switch ep.State {
+		case core.ComputeSuspending:
+			// Its suspend_compute gave up; a new one resumes it.
+			if !stale {
+				continue
+			}
+		case core.ComputeStarting, core.ComputeRestarting, core.ComputeActive:
+			if ep.State != core.ComputeActive && !stale {
+				continue // a wake-up may still be in flight
+			}
+			gone, err := s.computeGone(ctx, ep)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if !gone {
+				continue
+			}
+			s.cfg.Log.Warn("compute gone; reaping", "endpoint_id", ep.ID, "compute_id", ep.ComputeID, "state", ep.State)
+		}
+		ok, err := s.svc.scheduleSuspend(ctx, ep)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if ok {
+			n++
+		}
+	}
+	if err := s.stopOrphans(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	return n, errors.Join(errs...)
+}
+
+// computeGone reports whether ep's compute no longer runs: the runtime has
+// none, another compute ID, or one that exited.
+func (s *Sweeper) computeGone(ctx context.Context, ep core.Endpoint) (bool, error) {
+	inst, err := s.runtime.InspectCompute(ctx, ep.ID)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return true, nil
+	case err != nil:
+		return false, fmt.Errorf("control: inspect %s: %w", ep.ID, err)
+	}
+	return inst.ComputeID != ep.ComputeID || inst.Phase == core.ComputePhaseFailed || inst.Phase == core.ComputePhaseSucceeded, nil
+}
+
+// stopOrphans stops computes whose endpoint is deleted or unknown. Live
+// endpoints are left alone: a wake-up may be replacing their compute.
+func (s *Sweeper) stopOrphans(ctx context.Context) error {
+	insts, err := s.runtime.ListComputes(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, inst := range insts {
+		err := s.svc.store.ReadTx(ctx, func(tx core.Tx) error {
+			_, err := tx.GetEndpoint(ctx, inst.EndpointID)
+			return err
+		})
+		switch {
+		case errors.Is(err, core.ErrNotFound):
+			s.cfg.Log.Info("stopping orphaned compute", "endpoint_id", inst.EndpointID, "compute_id", inst.ComputeID)
+			if err := s.runtime.StopCompute(ctx, inst.EndpointID); err != nil {
+				errs = append(errs, err)
+			}
+		case err != nil:
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// scheduleSuspend schedules suspend_compute for ep if it is unchanged since
+// the caller read it, and moves it to suspending in the same transaction,
+// so a wake-up cannot restart it in between (it answers "busy" until the
+// Operation brings it to idle). It reports false, without error, when the
+// endpoint changed or a conflicting Operation is unfinished; the next sweep
+// looks again.
+func (s *Service) scheduleSuspend(ctx context.Context, ep core.Endpoint) (bool, error) {
+	ok := false
+	err := s.store.InTx(ctx, func(tx core.Tx) error {
+		if _, err := tx.LockProject(ctx, ep.ProjectID); err != nil {
+			return err
+		}
+		cur, err := tx.GetEndpoint(ctx, ep.ID)
+		if err != nil {
+			return err
+		}
+		if cur.Generation != ep.Generation {
+			return nil
+		}
+		at := now()
+		if _, err := s.schedule(ctx, tx, cur.ProjectID, newOp(at, cur.ProjectID, cur.BranchID, cur.ID, core.ActionSuspendCompute)); err != nil {
+			return err
+		}
+		if cur.State != core.ComputeSuspending {
+			from := cur.Generation
+			if _, err := cur.Transition(core.ComputeSuspending, cur.ComputeID, at); err != nil {
+				return err
+			}
+			moved, err := tx.TransitionEndpoint(ctx, &cur, from)
+			if err != nil {
+				return err
+			}
+			if !moved {
+				return errLostRace
+			}
+		}
+		ok = true
+		return nil
+	})
+	switch {
+	case errors.Is(err, ErrLocked), errors.Is(err, core.ErrNotFound), errors.Is(err, errLostRace):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return ok, nil
+}
+
+// errLostRace rolls back a transaction whose compare-and-set lost.
+var errLostRace = errors.New("endpoint changed concurrently")

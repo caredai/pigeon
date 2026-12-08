@@ -9,12 +9,12 @@ import (
 )
 
 // OperationHandlers returns the handlers Computes implements, for the job
-// runner (libs/jobs). Actions without a handler fail when they run; the
-// rest arrive with the storage and compute_ctl integrations.
+// runner (libs/jobs). Actions without a handler fail when they run.
 func (c *Computes) OperationHandlers() map[core.OperationAction]core.OperationHandler {
 	return map[core.OperationAction]core.OperationHandler{
 		core.ActionStartCompute:   core.OperationHandlerFunc(c.handleStartCompute),
 		core.ActionSuspendCompute: core.OperationHandlerFunc(c.handleSuspendCompute),
+		core.ActionSuspendProject: core.OperationHandlerFunc(c.handleSuspendProject),
 	}
 }
 
@@ -58,7 +58,13 @@ func (c *Computes) handleSuspendCompute(ctx context.Context, op core.Operation) 
 	if err != nil {
 		return err
 	}
+	return c.suspend(ctx, ep)
+}
 
+// suspend moves ep through suspending to idle; init and idle endpoints are
+// skipped. Losing a compare-and-set to a concurrent writer returns a
+// retryable error.
+func (c *Computes) suspend(ctx context.Context, ep core.Endpoint) error {
 	switch ep.State {
 	case core.ComputeInit, core.ComputeIdle:
 		return fmt.Errorf("%w: endpoint %s is %s", core.ErrOperationSkipped, ep.ID, ep.State)
@@ -110,4 +116,53 @@ func (c *Computes) casEndpoint(ctx context.Context, ep *core.Endpoint, from uint
 		return err
 	})
 	return ok, err
+}
+
+// handleSuspendProject suspends every compute of a suspended or deleted
+// project (architecture §5.2 item 3): wake-ups and access-control lookups
+// already refuse it, so a suspended compute stays suspended. Computes the
+// runtime still runs for endpoints deleted since are stopped too. A project
+// that is neither suspended nor deleted any more is skipped.
+func (c *Computes) handleSuspendProject(ctx context.Context, op core.Operation) error {
+	var (
+		p   core.Project
+		eps []core.Endpoint
+	)
+	err := c.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		if p, err = tx.GetProject(ctx, op.ProjectID); err != nil {
+			return err
+		}
+		eps, err = tx.ListEndpoints(ctx, p.ID, "")
+		return err
+	})
+	if errors.Is(err, core.ErrNotFound) {
+		return core.FailOperation(fmt.Errorf("control: suspend_project %s: %w", op.ID, err))
+	}
+	if err != nil {
+		return err
+	}
+	if !p.IsDeleted() && !p.Limits.Suspended {
+		return fmt.Errorf("%w: project %s is active", core.ErrOperationSkipped, p.ID)
+	}
+	var errs []error
+	live := map[string]bool{}
+	for _, ep := range eps {
+		live[ep.ID] = true
+		if err := c.suspend(ctx, ep); err != nil && !errors.Is(err, core.ErrOperationSkipped) {
+			errs = append(errs, err)
+		}
+	}
+	insts, err := c.runtime.ListComputes(ctx)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, inst := range insts {
+		if inst.ProjectID == p.ID && !live[inst.EndpointID] {
+			if err := c.runtime.StopCompute(ctx, inst.EndpointID); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }

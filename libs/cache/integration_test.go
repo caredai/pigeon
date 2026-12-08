@@ -2,7 +2,6 @@ package cache
 
 import (
 	"context"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/valkey-io/valkey-go"
 
 	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/dockertest"
 )
 
 // replicas checks that an invalidation published through an Invalidator on
@@ -45,10 +45,7 @@ func replicas(t *testing.T, a, b Bus) {
 }
 
 func TestIntegrationValkey(t *testing.T) {
-	url := os.Getenv("PIGEON_TEST_VALKEY_URL")
-	if url == "" {
-		t.Skip("PIGEON_TEST_VALKEY_URL not set")
-	}
+	url := dockertest.Valkey(t)
 	a, err := NewValkeyBus(url)
 	if err != nil {
 		t.Fatal(err)
@@ -103,10 +100,7 @@ func TestIntegrationValkey(t *testing.T) {
 }
 
 func TestIntegrationPostgres(t *testing.T) {
-	url := os.Getenv("PIGEON_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PIGEON_TEST_DATABASE_URL not set")
-	}
+	url := dockertest.Postgres(t)
 	pool, err := pgxpool.New(context.Background(), url)
 	if err != nil {
 		t.Fatal(err)

@@ -7,6 +7,7 @@ use (
 	./libs/control
 	./libs/core
 	./libs/crypto
+	./libs/dockertest
 	./libs/jobs
 	./libs/neon
 	./libs/pgident

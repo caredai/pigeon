@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -14,17 +13,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/dockertest"
 )
 
-// newPool connects to PIGEON_TEST_DATABASE_URL and migrates River into a
-// fresh schema, dropped when the test ends. It returns the pool and the
-// schema.
+// newPool connects to the test database (libs/dockertest) and migrates
+// River into a fresh schema, dropped when the test ends. It returns the
+// pool and the schema.
 func newPool(t *testing.T) (*pgxpool.Pool, string) {
 	t.Helper()
-	url := os.Getenv("PIGEON_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PIGEON_TEST_DATABASE_URL not set")
-	}
+	url := dockertest.Postgres(t)
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {

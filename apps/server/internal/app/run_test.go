@@ -19,18 +19,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/caredai/pigeon/apps/server/internal/hook"
+	"github.com/caredai/pigeon/libs/dockertest"
 	"github.com/caredai/pigeon/libs/store"
 )
 
-// TestAssembleAndServe wires a whole process against a real database:
-// PIGEON_TEST_DATABASE_URL must point at a PostgreSQL 17/18 database the
-// test may write to. It does not touch Docker: the Docker client connects
-// only when a compute starts.
+// TestAssembleAndServe wires a whole process against a real PostgreSQL
+// 17/18 database from libs/dockertest, and Valkey when
+// PIGEON_TEST_VALKEY_URL is set. The compute runtime does not touch
+// Docker: its client connects only when a compute starts.
 func TestAssembleAndServe(t *testing.T) {
-	url := os.Getenv("PIGEON_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PIGEON_TEST_DATABASE_URL not set")
-	}
+	url := dockertest.Postgres(t)
 	ctx := context.Background()
 	suffix := fmt.Sprintf("%x", time.Now().UnixNano())
 	schema, riverSchema := "t_app_"+suffix, "t_jobs_"+suffix
@@ -57,7 +55,7 @@ func TestAssembleAndServe(t *testing.T) {
 	storconCalls := make(chan string, 16)
 	storconSrv := fakeStorcon(t, storconCalls)
 	cfg.Storage.ControllerURL = storconSrv.URL
-	cfg.Cache = CacheConfig{Size: 100, TTL: time.Minute, ValkeyURL: os.Getenv("PIGEON_TEST_VALKEY_URL")}
+	cfg.Cache = CacheConfig{Size: 100, TTL: time.Minute, ValkeyURL: os.Getenv(dockertest.EnvValkeyURL)}
 	cfg.ScaleToZeroInterval, cfg.ReaperInterval, cfg.ComputeStaleAfter = time.Second, time.Second, 2*cfg.WakeTimeout
 
 	// The schema exists, but Atlas has not recorded it: startup refuses.

@@ -29,6 +29,14 @@ linters:
           deny:
             - pkg: github.com/caredai/pigeon
               desc: computeplan and pgident are pure libraries and import no other Pigeon module
+        # dockertest: a leaf test helper over the Docker Engine API.
+        dockertest:
+          files:
+            - "**/libs/dockertest/**"
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/caredai/pigeon/libs/dockertest
         # core: domain models and ports; no infrastructure.
         core:
           files:

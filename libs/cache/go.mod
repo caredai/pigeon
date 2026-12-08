@@ -4,6 +4,7 @@ go 1.27
 
 require (
 	github.com/caredai/pigeon/libs/core v0.0.0-00010101000000-000000000000
+	github.com/caredai/pigeon/libs/dockertest v0.0.0-00010101000000-000000000000
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/valkey-io/valkey-go v1.0.79
 )
@@ -22,5 +23,6 @@ require (
 replace (
 	github.com/caredai/pigeon/libs/computeplan => ../computeplan
 	github.com/caredai/pigeon/libs/core => ../core
+	github.com/caredai/pigeon/libs/dockertest => ../dockertest
 	github.com/caredai/pigeon/libs/pgident => ../pgident
 )

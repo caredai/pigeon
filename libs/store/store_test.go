@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
 	"time"
 
@@ -12,18 +11,16 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/caredai/pigeon/libs/dockertest"
 	"github.com/caredai/pigeon/libs/store"
 	"github.com/caredai/pigeon/libs/store/db"
 )
 
-// newStore connects to PIGEON_TEST_DATABASE_URL (an empty database the test
-// may own), applies the migrations in a fresh schema, and returns a Store.
+// newStore connects to the test database (libs/dockertest), applies the
+// migrations in a fresh schema, and returns a Store.
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
-	url := os.Getenv("PIGEON_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PIGEON_TEST_DATABASE_URL not set")
-	}
+	url := dockertest.Postgres(t)
 	ctx := context.Background()
 	schema := "t_" + uuid.NewString()[:8]
 	admin, err := pgx.Connect(ctx, url)

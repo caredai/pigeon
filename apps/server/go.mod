@@ -10,6 +10,7 @@ require (
 	github.com/caredai/pigeon/libs/control v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/core v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/crypto v0.0.0-00010101000000-000000000000
+	github.com/caredai/pigeon/libs/dockertest v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/jobs v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/neon v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/pgident v0.0.0-00010101000000-000000000000
@@ -76,6 +77,7 @@ replace (
 	github.com/caredai/pigeon/libs/control => ../../libs/control
 	github.com/caredai/pigeon/libs/core => ../../libs/core
 	github.com/caredai/pigeon/libs/crypto => ../../libs/crypto
+	github.com/caredai/pigeon/libs/dockertest => ../../libs/dockertest
 	github.com/caredai/pigeon/libs/jobs => ../../libs/jobs
 	github.com/caredai/pigeon/libs/neon => ../../libs/neon
 	github.com/caredai/pigeon/libs/pgident => ../../libs/pgident

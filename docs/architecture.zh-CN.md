@@ -231,7 +231,7 @@ Project (1:1 Neon Tenant, pg_version 创建后不可变且当前只接受 19, re
 | 缓存 | ≤ 16 CU：LFC 上限由 ComputeSpec 中 `neon.max_file_cache_size` 给出，实际大小由 vm-monitor 随扩缩容设置为 `min(0.75 × 内存, (内存 − 256 MiB) / 1.1)`；≥ 18 CU 固定规格：关闭 LFC（`disable_lfc_resizing`），`shared_buffers` = 75% 内存并使用大页。 |
 | 临时盘 | `max(20 GiB, 15 GiB × max_cu)`，用于 NeonVM 磁盘规格。 |
 | 只读副本 | `max_connections`、`max_prepared_transactions`、`max_locks_per_transaction`、`max_wal_senders`、`max_worker_processes` 不得低于主节点；副本启动时从主节点同步（`computeplan.ApplyReplicaFloor`，只升不降），主节点变更改动其中任一参数时副本重启（2026-12-08）。 |
-| 逻辑复制 | `max_wal_senders=10`、`max_replication_slots=10`、`wal_sender_timeout=10s`、`wal_receiver_timeout=1m`（运维可调）。 |
+| 逻辑复制 | `max_wal_senders=10`、`max_replication_slots=10`、`wal_sender_timeout=10s`、`wal_receiver_timeout=1m`（运维可调）。`idle_replication_slot_timeout=40h`（PG 18+，由 Pigeon 的 v19 默认参数设置，2026-12-08）：检查点会使 40 小时无消费者的复制槽失效。与 Neon 的规则（`flush_lsn` 无进展）不同，已连接却从不确认的消费者会保住其槽，且 Compute 重启会重置计时（`RestoreSlotFromDisk` 把 `inactive_since` 设为加载时刻，`neon-postgres` @ `87813545662`），因此在挂起间隔短于 40 小时的 Compute 上，空闲的槽不会失效。 |
 
 `computeplan` 需显式区分“可 `SIGHUP` 热加载”与“需重启”的参数：后者变更时由 `control` 生成一个滚动重启 Operation（主节点 `max_cu` 变化时同时重启其只读副本）。
 

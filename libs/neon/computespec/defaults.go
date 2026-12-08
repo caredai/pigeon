@@ -70,6 +70,8 @@ var perVersion = map[int]versionSettings{
 		common: map[string]string{
 			"io_combine_limit":        "1",
 			"output_plugin_libraries": "pgoutput, test_decoding, wal2json",
+			// Invalidate replication slots idle for 40 hours (PG 18+).
+			"idle_replication_slot_timeout": "144000",
 		},
 		replica: map[string]string{"recovery_prefetch": "off"},
 	},

@@ -185,6 +185,9 @@ func TestDefaultSettingsPerVersion(t *testing.T) {
 			t.Errorf("v%d mode %d: io_combine_limit %q recovery_prefetch %q listen_addresses %q",
 				tc.version, tc.mode, got["io_combine_limit"], got["recovery_prefetch"], got["listen_addresses"])
 		}
+		if slotTimeout := got["idle_replication_slot_timeout"]; (tc.version >= 19) != (slotTimeout == "144000") {
+			t.Errorf("v%d: idle_replication_slot_timeout %q", tc.version, slotTimeout)
+		}
 		if got["output_plugin_libraries"] != tc.plugins {
 			t.Errorf("v%d: output_plugin_libraries %q, want %q", tc.version, got["output_plugin_libraries"], tc.plugins)
 		}

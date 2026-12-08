@@ -1,0 +1,41 @@
+// Package e2e holds the end-to-end test of the Phase 1a loop (roadmap
+// Phase 1a exit criteria) against the deploy/compose stack: create a
+// project, connect through the Neon proxy (which wakes a compute) and run
+// SQL, create a branch with its own compute and query it, let the compute
+// suspend on idle, and wake it again. It also measures branch creation,
+// excluding compute start, and checks its p95.
+//
+// The test runs only with PIGEON_TEST_E2E=1, and skips when the Neon
+// storage image or the compute image is not present locally. It never
+// starts, stops or pulls anything: it talks to a running stack. From the
+// repository root:
+//
+//	# Images, once (see the header of deploy/compose/compose.yaml):
+//	#   neon:local and pigeon/compute-node-v19:local
+//	mkdir -p deploy/compose/secrets
+//	test -s deploy/compose/secrets/signing-key.pem ||
+//	  openssl genpkey -algorithm ed25519 -out deploy/compose/secrets/signing-key.pem
+//	docker compose -f deploy/compose/compose.yaml up -d --pull never --build
+//	cd apps/server && PIGEON_TEST_E2E=1 go test -count=1 -v -timeout 30m ./e2e/
+//	docker compose -f deploy/compose/compose.yaml down -v
+//
+// The test waits up to two minutes for Pigeon's /readyz, so it can run
+// right after `up`. The variables of compose.yaml (NEON_IMAGE, PROXY_IMAGE, COMPUTE_TAG,
+// COMPUTE_IMAGE, PIGEON_API_TOKEN, PIGEON_PORT, PROXY_PORT, ...) select
+// the images the test checks and the addresses it uses, with the same
+// defaults. The test reads:
+//
+//	PIGEON_TEST_E2E            1 to run
+//	PIGEON_E2E_API_URL         API base URL (http://127.0.0.1:$PIGEON_PORT, port 8080)
+//	PIGEON_API_TOKEN           API key (dev-api-token)
+//	PROXY_PORT                 proxy port on 127.0.0.1 (5432)
+//	PIGEON_E2E_PG_VERSION      project pg_version (19; 17 with a baseline image
+//	                           and PIGEON_ALLOW_BASELINE=true on the stack)
+//	PIGEON_E2E_BRANCH_RUNS     branch creations to measure (20)
+//	PIGEON_E2E_BRANCH_P95      p95 the measurement must stay under (1s)
+//	PIGEON_E2E_SUSPEND_WAIT    how long to wait for the idle suspend beyond the
+//	                           60 s suspend timeout (5m)
+//
+// The connection URIs use <endpoint_id>.localtest.me, a public name for
+// 127.0.0.1; a host proxy tool with fake-IP DNS breaks it (AGENTS.md).
+package e2e

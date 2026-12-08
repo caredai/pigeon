@@ -1,0 +1,407 @@
+package e2e
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/caredai/pigeon/libs/dockertest"
+	"github.com/caredai/pigeon/libs/pgident"
+	branchv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1"
+	"github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1/branchv1connect"
+	endpointv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/endpoint/v1"
+	"github.com/caredai/pigeon/libs/proto/gen/pigeon/endpoint/v1/endpointv1connect"
+	operationv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/operation/v1"
+	"github.com/caredai/pigeon/libs/proto/gen/pigeon/operation/v1/operationv1connect"
+	projectv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1"
+	"github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1/projectv1connect"
+)
+
+// EnvE2E opts in to the end-to-end test.
+const EnvE2E = "PIGEON_TEST_E2E"
+
+// suspendTimeout is the shortest suspend timeout Pigeon accepts
+// (computeplan.MinSuspendSeconds).
+const suspendTimeout = 60 * time.Second
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+// images returns the locally built images the stack needs, resolved like
+// deploy/compose/compose.yaml resolves them.
+func images() []string {
+	neon := env("NEON_IMAGE", "neon:local")
+	out := []string{env("COMPUTE_IMAGE", "pigeon/compute-node-v19:"+env("COMPUTE_TAG", "local"))}
+	for _, k := range []string{"STORAGE_BROKER_IMAGE", "STORAGE_CONTROLLER_IMAGE", "PAGESERVER_IMAGE", "SAFEKEEPER_IMAGE", "PROXY_IMAGE"} {
+		if img := env(k, neon); !slices.Contains(out, img) {
+			out = append(out, img)
+		}
+	}
+	return out
+}
+
+func duration(t *testing.T, key string, def time.Duration) time.Duration {
+	t.Helper()
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		t.Fatalf("%s: %v", key, err)
+	}
+	return d
+}
+
+func integer(t *testing.T, key string, def int) int {
+	t.Helper()
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		t.Fatalf("%s=%q: want a positive integer", key, v)
+	}
+	return n
+}
+
+// stack is the API of a running deploy/compose stack.
+type stack struct {
+	api       string
+	proxyPort string
+	projects  projectv1connect.ProjectServiceClient
+	branches  branchv1connect.BranchServiceClient
+	endpoints endpointv1connect.EndpointServiceClient
+	ops       operationv1connect.OperationServiceClient
+}
+
+func newStack(t *testing.T) *stack {
+	t.Helper()
+	if os.Getenv(EnvE2E) != "1" {
+		t.Skipf("set %s=1 to run against deploy/compose (see the package comment)", EnvE2E)
+	}
+	ctx := context.Background()
+	missing, err := dockertest.MissingImages(ctx, images()...)
+	if err != nil {
+		t.Skipf("cannot check the images: %v", err)
+	}
+	if len(missing) > 0 {
+		t.Skipf("images not built locally: %s (see deploy/compose/compose.yaml)", strings.Join(missing, ", "))
+	}
+
+	s := &stack{
+		api:       strings.TrimSuffix(env("PIGEON_E2E_API_URL", "http://127.0.0.1:"+env("PIGEON_PORT", "8080")), "/"),
+		proxyPort: env("PROXY_PORT", "5432"),
+	}
+	s.waitReady(t)
+	token := env("PIGEON_API_TOKEN", "dev-api-token")
+	auth := connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			req.Header().Set("Authorization", "Bearer "+token)
+			return next(ctx, req)
+		}
+	}))
+	hc := &http.Client{Timeout: time.Minute}
+	s.projects = projectv1connect.NewProjectServiceClient(hc, s.api, auth)
+	s.branches = branchv1connect.NewBranchServiceClient(hc, s.api, auth)
+	s.endpoints = endpointv1connect.NewEndpointServiceClient(hc, s.api, auth)
+	s.ops = operationv1connect.NewOperationServiceClient(hc, s.api, auth)
+	return s
+}
+
+// waitReady waits for Pigeon's /readyz.
+func (s *stack) waitReady(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		resp, err := http.Get(s.api + "/readyz")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return
+			}
+			err = fmt.Errorf("status %d", resp.StatusCode)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Pigeon at %s is not ready (%v); start the stack: docker compose -f deploy/compose/compose.yaml up -d --pull never --build", s.api, err)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// wait polls ops until each is terminal and fails unless all finished or
+// were skipped.
+func (s *stack) wait(ctx context.Context, projectID string, ops []*operationv1.Operation, poll time.Duration) error {
+	for _, op := range ops {
+		for {
+			res, err := s.ops.GetOperation(ctx, operationv1.GetOperationRequest_builder{
+				ProjectId: proto.String(projectID), OperationId: proto.String(op.GetId()),
+			}.Build())
+			if err != nil {
+				return err
+			}
+			cur := res.GetOperation()
+			switch cur.GetStatus() {
+			case operationv1.Status_STATUS_FINISHED, operationv1.Status_STATUS_SKIPPED:
+			case operationv1.Status_STATUS_FAILED, operationv1.Status_STATUS_ERROR, operationv1.Status_STATUS_CANCELLED:
+				return fmt.Errorf("operation %s (%s) ended %s: %s", cur.GetId(), cur.GetAction(), cur.GetStatus(), cur.GetError())
+			default:
+				select {
+				case <-ctx.Done():
+					return fmt.Errorf("operation %s (%s) still %s: %w", cur.GetId(), cur.GetAction(), cur.GetStatus(), ctx.Err())
+				case <-time.After(poll):
+				}
+				continue
+			}
+			break
+		}
+	}
+	return nil
+}
+
+func (s *stack) endpointState(ctx context.Context, projectID, endpointID string) (endpointv1.ComputeState, error) {
+	res, err := s.endpoints.GetEndpoint(ctx, endpointv1.GetEndpointRequest_builder{
+		ProjectId: proto.String(projectID), EndpointId: proto.String(endpointID),
+	}.Build())
+	if err != nil {
+		return 0, err
+	}
+	return res.GetEndpoint().GetState(), nil
+}
+
+// conn connects through the proxy, which wakes the endpoint's compute, and
+// reports how long the connection took.
+func (s *stack) conn(ctx context.Context, t *testing.T, uri string) (*pgx.Conn, time.Duration) {
+	t.Helper()
+	u, err := url.Parse(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Host = net.JoinHostPort(u.Hostname(), s.proxyPort)
+	cfg, err := pgx.ParseConfig(u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	start := time.Now()
+	c, err := pgx.ConnectConfig(cctx, cfg)
+	if err != nil {
+		t.Fatalf("connect to %s: %v", u.Hostname(), err)
+	}
+	return c, time.Since(start)
+}
+
+func exec(ctx context.Context, t *testing.T, c *pgx.Conn, sql string, args ...any) {
+	t.Helper()
+	if _, err := c.Exec(ctx, sql, args...); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+func count(ctx context.Context, t *testing.T, c *pgx.Conn) int {
+	t.Helper()
+	var n int
+	if err := c.QueryRow(ctx, "SELECT count(*) FROM e2e").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// p95 returns the nearest-rank 95th percentile.
+func p95(ds []time.Duration) time.Duration {
+	s := slices.Clone(ds)
+	slices.Sort(s)
+	return s[int(math.Ceil(0.95*float64(len(s))))-1]
+}
+
+func TestP95(t *testing.T) {
+	var ds []time.Duration
+	for i := 1; i <= 20; i++ {
+		ds = append(ds, time.Duration(21-i)*time.Millisecond)
+	}
+	if got := p95(ds); got != 19*time.Millisecond {
+		t.Errorf("p95 = %v", got)
+	}
+	if got := p95([]time.Duration{time.Second}); got != time.Second {
+		t.Errorf("p95 of one = %v", got)
+	}
+}
+
+// TestLoop runs the Phase 1a loop. See the package comment.
+func TestLoop(t *testing.T) {
+	s := newStack(t)
+	ctx := context.Background()
+	runs := integer(t, "PIGEON_E2E_BRANCH_RUNS", 20)
+	pgVersion := integer(t, "PIGEON_E2E_PG_VERSION", 19)
+	branchP95 := duration(t, "PIGEON_E2E_BRANCH_P95", time.Second)
+	suspendWait := duration(t, "PIGEON_E2E_SUSPEND_WAIT", 5*time.Minute)
+
+	// 1. A project whose computes suspend after the shortest timeout.
+	created, err := s.projects.CreateProject(ctx, projectv1.CreateProjectRequest_builder{
+		Name:      proto.String(fmt.Sprintf("e2e-%d", time.Now().Unix())),
+		PgVersion: proto.Int32(int32(pgVersion)),
+		Limits: projectv1.ProjectLimits_builder{
+			MaxCu: proto.Float64(2), MaxBranches: proto.Int32(int32(runs + 5)),
+		}.Build(),
+		Defaults: projectv1.ProjectDefaults_builder{
+			MinCu: proto.Float64(0.25), MaxCu: proto.Float64(1),
+			SuspendTimeoutSeconds: proto.Int64(int64(suspendTimeout / time.Second)),
+		}.Build(),
+	}.Build())
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	projectID, epID := created.GetProject().GetId(), created.GetEndpoint().GetId()
+	t.Cleanup(func() {
+		_, err := s.projects.DeleteProject(context.Background(), projectv1.DeleteProjectRequest_builder{ProjectId: proto.String(projectID)}.Build())
+		if err != nil {
+			t.Errorf("delete project %s: %v", projectID, err)
+		}
+	})
+	t.Logf("project %s, endpoint %s", projectID, epID)
+	octx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	err = s.wait(octx, projectID, created.GetOperations(), 200*time.Millisecond)
+	cancel()
+	if err != nil {
+		t.Fatalf("project operations: %v", err)
+	}
+	var uri string
+	for _, u := range created.GetConnectionUris() {
+		if !u.GetPooled() {
+			uri = u.GetUri()
+		}
+	}
+	if uri == "" || created.GetPassword() == "" {
+		t.Fatal("CreateProject returned no connection URI or password (is PIGEON_PROXY_DOMAIN set?)")
+	}
+	pu, err := url.Parse(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain := strings.TrimPrefix(pu.Hostname(), epID+".")
+
+	// 2. Connect through the proxy (waking the compute) and run SQL.
+	c, took := s.conn(ctx, t, uri)
+	t.Logf("first connection (wake-up) took %v", took)
+	exec(ctx, t, c, "CREATE TABLE e2e (id int PRIMARY KEY, note text)")
+	exec(ctx, t, c, "INSERT INTO e2e SELECT g, 'parent' FROM generate_series(1, 100) g")
+	var version string
+	if err := c.QueryRow(ctx, "SHOW server_version_num").Scan(&version); err != nil || !strings.HasPrefix(version, strconv.Itoa(pgVersion)) {
+		t.Errorf("server_version_num %q (%v), want %d", version, err, pgVersion)
+	}
+	_ = c.Close(ctx)
+
+	// 3. A branch with its own compute sees the parent's data, and its
+	// writes stay on the branch.
+	br, err := s.branches.CreateBranch(ctx, branchv1.CreateBranchRequest_builder{
+		ProjectId: proto.String(projectID),
+		Endpoint: endpointv1.ComputeSettings_builder{
+			SuspendTimeoutSeconds: proto.Int64(int64(suspendTimeout / time.Second)),
+		}.Build(),
+	}.Build())
+	if err != nil {
+		t.Fatalf("create branch: %v", err)
+	}
+	if len(br.GetEndpoints()) != 1 {
+		t.Fatalf("branch endpoints: %d", len(br.GetEndpoints()))
+	}
+	octx, cancel = context.WithTimeout(ctx, 5*time.Minute)
+	err = s.wait(octx, projectID, br.GetOperations(), 200*time.Millisecond)
+	cancel()
+	if err != nil {
+		t.Fatalf("branch operations: %v", err)
+	}
+	brURI := pgident.ConnString(created.GetRole().GetName(), created.GetPassword(), br.GetEndpoints()[0].GetId(),
+		domain, created.GetDatabase().GetName(), false)
+	bc, _ := s.conn(ctx, t, brURI)
+	if n := count(ctx, t, bc); n != 100 {
+		t.Errorf("branch sees %d rows, want 100", n)
+	}
+	exec(ctx, t, bc, "INSERT INTO e2e VALUES (101, 'branch')")
+	_ = bc.Close(ctx)
+
+	// 4. Branch creation latency, compute start excluded: CreateBranch
+	// without an endpoint until its Operations finished.
+	var ds []time.Duration
+	for i := range runs {
+		start := time.Now()
+		res, err := s.branches.CreateBranch(ctx, branchv1.CreateBranchRequest_builder{
+			ProjectId: proto.String(projectID), Name: proto.String(fmt.Sprintf("latency-%d", i)),
+		}.Build())
+		if err == nil {
+			octx, cancel = context.WithTimeout(ctx, time.Minute)
+			err = s.wait(octx, projectID, res.GetOperations(), 10*time.Millisecond)
+			cancel()
+		}
+		if err != nil {
+			t.Fatalf("branch %d: %v", i, err)
+		}
+		ds = append(ds, time.Since(start))
+		del, err := s.branches.DeleteBranch(ctx, branchv1.DeleteBranchRequest_builder{
+			ProjectId: proto.String(projectID), BranchId: proto.String(res.GetBranch().GetId()),
+		}.Build())
+		if err == nil {
+			octx, cancel = context.WithTimeout(ctx, time.Minute)
+			err = s.wait(octx, projectID, del.GetOperations(), 50*time.Millisecond)
+			cancel()
+		}
+		if err != nil {
+			t.Fatalf("delete branch %d: %v", i, err)
+		}
+	}
+	got := p95(ds)
+	t.Logf("branch creation over %d runs: p95 %v, min %v, max %v", runs, got, slices.Min(ds), slices.Max(ds))
+	if got >= branchP95 {
+		t.Errorf("branch creation p95 %v, want < %v", got, branchP95)
+	}
+
+	// 5. With no connections left, the compute suspends after its timeout
+	// (plus a scale-to-zero sweep).
+	deadline := time.Now().Add(suspendTimeout + suspendWait)
+	for {
+		st, err := s.endpointState(ctx, projectID, epID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st == endpointv1.ComputeState_COMPUTE_STATE_IDLE {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("endpoint %s still %s after %v", epID, st, suspendTimeout+suspendWait)
+		}
+		time.Sleep(5 * time.Second)
+	}
+	t.Logf("endpoint %s suspended", epID)
+
+	// 6. The next connection wakes it, and the data is there; the
+	// branch's write did not reach the parent.
+	c, took = s.conn(ctx, t, uri)
+	defer func() { _ = c.Close(ctx) }()
+	t.Logf("connection after suspend (cold wake-up) took %v", took)
+	if n := count(ctx, t, c); n != 100 {
+		t.Errorf("parent has %d rows after wake-up, want 100", n)
+	}
+	st, err := s.endpointState(ctx, projectID, epID)
+	if err != nil || st != endpointv1.ComputeState_COMPUTE_STATE_ACTIVE {
+		t.Errorf("endpoint after wake-up: %s %v", st, err)
+	}
+}

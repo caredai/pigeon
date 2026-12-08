@@ -363,6 +363,11 @@ func (s *Service) SetIPAllowlist(ctx context.Context, idem Idempotency, projectI
 		if _, err := lockLiveProject(ctx, tx, projectID); err != nil {
 			return nil, err
 		}
+		if len(rules) > 0 {
+			if err := checkNoDataAPI(ctx, tx, projectID); err != nil {
+				return nil, err
+			}
+		}
 		if err := tx.ReplaceIPAllowRules(ctx, projectID, rules, at); err != nil {
 			return nil, err
 		}

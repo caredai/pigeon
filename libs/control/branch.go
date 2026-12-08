@@ -425,6 +425,10 @@ func (s *Service) deleteBranch(ctx context.Context, tx core.Tx, b core.Branch, a
 	if err := tx.ReplaceBackupSchedules(ctx, b.ID, nil); err != nil {
 		return BranchResult{}, err
 	}
+	// So does its Data API; the reaper stops its PostgREST.
+	if err := tx.DeleteDataAPI(ctx, b.ID); err != nil {
+		return BranchResult{}, err
+	}
 	b.UpdatedAt = at
 	return BranchResult{Branch: b, Endpoints: eps, Operations: created}, nil
 }

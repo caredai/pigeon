@@ -50,6 +50,10 @@ type Config struct {
 	// have no headers. AllowInsecureTelemetry accepts http export URLs.
 	Secrets                core.SecretBox
 	AllowInsecureTelemetry bool
+	// DataAPIURL is the base URL of the Data API gateway, which REST URLs
+	// start with; empty refuses EnableDataAPI (it also needs Secrets and
+	// RoleSecret).
+	DataAPIURL string
 }
 
 // DefaultIdempotencyTTL keeps idempotency records for a day.

@@ -101,6 +101,8 @@ type ComputesConfig struct {
 	// (host:port); the computes of projects whose telemetry export has
 	// logs on forward their Postgres logs there. Empty: never.
 	LogsExportHost string
+	// DataAPI runs the branches' Data APIs (apply_data_api).
+	DataAPI DataAPIConfig
 }
 
 // Computes serves the synchronous data-plane paths: the proxy's
@@ -192,6 +194,16 @@ func (c *Computes) AccessControl(ctx context.Context, endpointID, role string) (
 			out.RoleSecret = r.SCRAMVerifier
 		case !errors.Is(err, core.ErrNotFound):
 			return err
+		case role == core.DataAPIAuthenticatorRole:
+			// The PostgREST of the branch's Data API; no user role has
+			// this name (it is reserved).
+			d, err := tx.GetDataAPI(ctx, b.ID)
+			switch {
+			case err == nil && d.Enabled():
+				out.RoleSecret = d.AuthenticatorVerifier
+			case err != nil && !errors.Is(err, core.ErrNotFound):
+				return err
+			}
 		}
 		return nil
 	})
@@ -236,6 +248,9 @@ type ComputeConfig struct {
 	// PreloadLibraries are added to shared_preload_libraries: anon on
 	// the computes of an anonymized branch.
 	PreloadLibraries []string
+	// DataAPI is set while the branch has a Data API: the login roles the
+	// spec creates for it.
+	DataAPI *DataAPIRoles
 }
 
 // ComputeConfig returns the configuration of the compute with computeID.
@@ -340,6 +355,9 @@ func (c *Computes) loadConfig(ctx context.Context, tx core.Tx, ep core.Endpoint)
 		return ComputeConfig{}, err
 	}
 	if err := applyAnonymized(ctx, tx, &out); err != nil {
+		return ComputeConfig{}, err
+	}
+	if err := applyDataAPI(ctx, tx, &out); err != nil {
 		return ComputeConfig{}, err
 	}
 	return out, nil

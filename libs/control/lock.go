@@ -108,7 +108,9 @@ func (l Lock) Conflicts(o Lock) bool {
 //	create_snapshot, delete_snapshot       S branch (the snapshot's source)
 //	start/suspend/restart_compute,
 //	apply_config                           X endpoint
-//	tenant_config                          S project
+//	apply_data_api                         X read_write endpoint, or
+//	                                       S branch without one
+//	tenant_config                         S project
 //	delete_tenant, suspend_project         X project
 //
 // Unknown actions lock the whole project exclusively.
@@ -136,6 +138,14 @@ func LocksFor(op core.Operation, parentID string) []Lock {
 		}
 	case core.ActionTenantConfig:
 		return []Lock{{Mode: Shared}}
+	case core.ActionApplyDataAPI:
+		// It wakes and reconfigures the read_write endpoint's compute.
+		switch {
+		case op.BranchID != "" && op.EndpointID != "":
+			return []Lock{{BranchID: op.BranchID, EndpointID: op.EndpointID, Mode: Exclusive}}
+		case op.BranchID != "":
+			return []Lock{{BranchID: op.BranchID, Mode: Shared}}
+		}
 	}
 	return []Lock{{Mode: Exclusive}}
 }

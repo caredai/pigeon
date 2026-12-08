@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/caredai/pigeon/libs/computeplan"
 )
@@ -146,6 +147,9 @@ func TestBranchRestoreRules(t *testing.T) {
 	}
 	if got := BackupBranchName("main", t0); got != "main_old_2026-12-07T12:00:00Z" {
 		t.Fatal(got)
+	}
+	if got := BackupBranchName(strings.Repeat("é", MaxBranchNameLen), t0); utf8.RuneCountInString(got) != MaxBranchNameLen || !strings.HasSuffix(got, "_old_2026-12-07T12:00:00Z") {
+		t.Errorf("long backup name: %d characters: %q", utf8.RuneCountInString(got), got)
 	}
 }
 

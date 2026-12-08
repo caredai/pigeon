@@ -103,10 +103,18 @@ func RestoreNeedsPreserveName(target *Branch, sourceBranchID string, hasChildren
 	return sourceBranchID == target.ID || hasChildren
 }
 
+// MaxBranchNameLen is the longest branch name, in characters.
+const MaxBranchNameLen = 256
+
 // BackupBranchName is the default name of the branch that keeps a restored
-// branch's old data: "{name}_old_{head time}".
+// branch's old data: "{name}_old_{head time}". name is cut at a character
+// boundary so the result stays within MaxBranchNameLen.
 func BackupBranchName(name string, head time.Time) string {
-	return name + "_old_" + head.UTC().Format(time.RFC3339)
+	suffix := "_old_" + head.UTC().Format(time.RFC3339)
+	if r := []rune(name); len(r) > MaxBranchNameLen-len(suffix) {
+		name = string(r[:MaxBranchNameLen-len(suffix)])
+	}
+	return name + suffix
 }
 
 // Timeline is an immutable storage object. Branch mode timelines have an

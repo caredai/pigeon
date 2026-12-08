@@ -28,7 +28,12 @@ type Storage struct {
 	// LsnAt, if set, answers LsnByTimestamp; by default every time is
 	// present at Head.
 	LsnAt func(timeline pgident.TimelineID, ts time.Time) core.LsnAtTime
-	calls []string
+	// Safekeepers, if set, answers the safekeepers a created timeline is
+	// placed on, on every successful CreateTimeline (a repeat too), as
+	// storage_controller with --timelines-onto-safekeepers does; nil
+	// leaves core.StorageTimeline.Safekeepers nil.
+	Safekeepers func(tenant pgident.TenantID, timeline pgident.TimelineID) *core.TimelineSafekeepers
+	calls       []string
 }
 
 // NewStorage returns an empty Storage with Head at 0/1000000.
@@ -151,7 +156,7 @@ func (s *Storage) CreateTimeline(_ context.Context, tenant pgident.TenantID, t c
 		if !same {
 			return core.StorageTimeline{}, fmt.Errorf("%w: timeline %s exists", core.ErrStorageRejected, t.ID)
 		}
-		return core.StorageTimeline{ID: t.ID, AncestorLsn: s.branchLsn[t.ID], LastRecordLsn: s.Head}, nil
+		return s.created(tenant, t.ID, s.branchLsn[t.ID]), nil
 	}
 	var lsn pgident.Lsn
 	if !t.AncestorTimelineID.IsZero() {
@@ -167,7 +172,15 @@ func (s *Storage) CreateTimeline(_ context.Context, tenant pgident.TenantID, t c
 		}
 	}
 	tls[t.ID], s.branchLsn[t.ID] = t, lsn
-	return core.StorageTimeline{ID: t.ID, AncestorLsn: lsn, LastRecordLsn: s.Head}, nil
+	return s.created(tenant, t.ID, lsn), nil
+}
+
+func (s *Storage) created(tenant pgident.TenantID, id pgident.TimelineID, lsn pgident.Lsn) core.StorageTimeline {
+	st := core.StorageTimeline{ID: id, AncestorLsn: lsn, LastRecordLsn: s.Head}
+	if s.Safekeepers != nil {
+		st.Safekeepers = s.Safekeepers(tenant, id)
+	}
+	return st
 }
 
 // DeleteTimeline implements core.Storage.

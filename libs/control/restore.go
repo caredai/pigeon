@@ -333,9 +333,8 @@ func (s *StorageOps) handleRestoreBranch(ctx context.Context, op core.Operation)
 			}
 			return err
 		}
-		if err := s.store.InTx(ctx, func(tx core.Tx) error {
-			return tx.MarkTimelineReady(ctx, tl.ID, got.AncestorLsn)
-		}); err != nil {
+		got.ID = tl.ID
+		if _, err := markTimelineReady(ctx, s.store, p.ID, got); err != nil {
 			return err
 		}
 	}

@@ -246,10 +246,18 @@ func TestRestoreBranchOwnHistory(t *testing.T) {
 	if got := actions(res.Operations); !slices.Equal(got, []core.OperationAction{core.ActionRestoreBranch, core.ActionRestartCompute}) {
 		t.Fatalf("operations %v", got)
 	}
+	// Storage places the new timeline on safekeepers.
+	e.st.Safekeepers = func(tenant pgident.TenantID, tl pgident.TimelineID) *core.TimelineSafekeepers {
+		ts := safekeepers(tenant, tl, 1, 1, 2, 3)
+		return &ts
+	}
 	if err := runStorageOp(t, e.ops, res.Operations[0]); err != nil {
 		t.Fatal(err)
 	}
 	got := e.get(t, dev.Branch.ID)
+	if sks, err := control.NewPlacements(e.store).TimelineSafekeepers(ctx, got.CurrentTimelineID); err != nil || sks.Generation != 1 || len(sks.Safekeepers) != 3 {
+		t.Fatalf("safekeepers %+v %v", sks, err)
+	}
 	bs, _ := e.svc.ListBranches(ctx, pid)
 	i := slices.IndexFunc(bs, func(b core.Branch) bool { return b.Name == "dev_old" })
 	if i < 0 {

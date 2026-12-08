@@ -113,14 +113,13 @@ func (s *StorageOps) handleCreateTimeline(ctx context.Context, op core.Operation
 	if err != nil {
 		return permanent(fmt.Errorf("control: create timeline %s: %w", tl.ID, err))
 	}
-	err = s.store.InTx(ctx, func(tx core.Tx) error {
-		return tx.MarkTimelineReady(ctx, tl.ID, got.AncestorLsn)
-	})
+	got.ID = tl.ID
+	recorded, err := markTimelineReady(ctx, s.store, p.ID, got)
 	if err != nil {
 		return err
 	}
 	s.cfg.Log.InfoContext(ctx, "timeline created", "project_id", p.ID, "branch_id", b.ID,
-		"timeline_id", tl.ID.String(), "ancestor_lsn", got.AncestorLsn.String())
+		"timeline_id", tl.ID.String(), "ancestor_lsn", got.AncestorLsn.String(), "safekeepers_recorded", recorded)
 	return nil
 }
 

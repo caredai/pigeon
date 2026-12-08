@@ -142,17 +142,7 @@ func (s *Service) NotifySafekeepers(ctx context.Context, ts core.TimelineSafekee
 				return err
 			}
 		}
-		old, err := tx.GetTimelineSafekeepers(ctx, ts.TimelineID)
-		switch {
-		case err == nil:
-			if old.Generation >= ts.Generation {
-				return nil
-			}
-		case !errors.Is(err, core.ErrNotFound):
-			return err
-		}
-		out.Changed = true
-		if err := tx.PutTimelineSafekeepers(ctx, &ts); err != nil {
+		if out.Changed, err = putNewerSafekeepers(ctx, tx, &ts); err != nil || !out.Changed {
 			return err
 		}
 		if p.ID == "" || p.IsDeleted() {
@@ -187,8 +177,60 @@ func (s *Service) NotifySafekeepers(ctx context.Context, ts core.TimelineSafekee
 	return out, nil
 }
 
+// putNewerSafekeepers stores a timeline's safekeeper set unless the stored
+// one has the same or a newer generation, and reports whether it did. The
+// caller has validated ts and holds the project lock, which orders the
+// read and the write against other writers: notify-safekeepers and the
+// Operations that create the timeline.
+func putNewerSafekeepers(ctx context.Context, tx core.Tx, ts *core.TimelineSafekeepers) (bool, error) {
+	old, err := tx.GetTimelineSafekeepers(ctx, ts.TimelineID)
+	switch {
+	case err == nil:
+		if old.Generation >= ts.Generation {
+			return false, nil
+		}
+	case !errors.Is(err, core.ErrNotFound):
+		return false, err
+	}
+	return true, tx.PutTimelineSafekeepers(ctx, ts)
+}
+
+// markTimelineReady records that storage created a timeline, at the
+// branch point storage reports, together with the safekeepers storage
+// placed it on (core.StorageTimeline.Safekeepers), under the newer-
+// generation rule of NotifySafekeepers: a notify-safekeepers that already
+// recorded a later membership wins over the creation answer. A timeline
+// without such safekeepers keeps the statically configured ones.
+func markTimelineReady(ctx context.Context, store core.Store, projectID string, got core.StorageTimeline) (recorded bool, err error) {
+	sks := got.Safekeepers
+	if sks != nil {
+		sks.UpdatedAt = now()
+		if err := sks.Validate(); err != nil {
+			// Storage answered with a set Pigeon cannot use; ask again.
+			return false, fmt.Errorf("control: timeline %s: safekeepers: %s", got.ID, err.Error())
+		}
+	}
+	err = store.InTx(ctx, func(tx core.Tx) error {
+		if sks != nil {
+			if _, err := tx.LockProject(ctx, projectID); err != nil {
+				return err
+			}
+		}
+		if err := tx.MarkTimelineReady(ctx, got.ID, got.AncestorLsn); err != nil {
+			return err
+		}
+		if sks == nil {
+			return nil
+		}
+		recorded, err = putNewerSafekeepers(ctx, tx, sks)
+		return err
+	})
+	return recorded, err
+}
+
 // Placements reads the tenant placements NotifyAttach recorded and the
-// timeline safekeepers NotifySafekeepers recorded; compute specs take
+// timeline safekeepers recorded at timeline creation or by
+// NotifySafekeepers; compute specs take
 // their pageservers and safekeepers from them.
 type Placements struct{ store core.Store }
 

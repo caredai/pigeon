@@ -38,7 +38,7 @@
 - 核实并锁定 Connect-Go 的大版本与模块路径；评估“多模块 + Nx”与“单模块 + `internal` 包”的维护成本并定案。
 - 2026-12-07 状态：以上三项已完成。选定多模块 + Nx；Connect-Go 锁定为 `connectrpc.com/connect` v1.21.1；`libs/computeplan`、`libs/pgident` 以及 `libs/core` 中的 `Operation` 状态机已提前落地，`apps/server` 提供 `/healthz` 与 `/readyz`。`pnpm nx run-many` 下所有目标通过。
 - 搭建 `libs/dockertest` 与 `deploy/compose/`，本地一键拉起 `pigeon + neon`（`pageserver`、`safekeeper`、`storage_controller`、`proxy`、Valkey、MinIO）测试栈。
-  - 2026-12-08 状态：`libs/dockertest`（只用标准库，基于 Docker Engine API）为受门控的集成测试提供 PostgreSQL 与 Valkey：取自 `PIGEON_TEST_*_URL`，或在 `PIGEON_TEST_DOCKER=1` 时由本地镜像启动容器；从不拉取镜像。`apps/server/Dockerfile` 构建静态（`CGO_ENABLED=0`）的 `pigeon`，基于 `scratch`，以 UID 65532 运行。`deploy/compose/compose.yaml` 编排 Pigeon（Docker Compute 运行时）、元数据 PostgreSQL、Valkey、MinIO、Atlas 迁移、`storage_broker`、`storage_controller`（`--dev`）、一个 pageserver、一个 safekeeper 与 Proxy（`*.localtest.me` 自签名 TLS）。已用 `docker compose config` 校验，并用本地镜像启动了其中的 PostgreSQL、Valkey、MinIO 与 Pigeon 服务；Neon 服务需要从 `../neon` 构建的 `neon` 镜像与 Compute 镜像（均未发布），因此端到端闭环尚未跑通。
+  - 2026-12-08 状态：`libs/dockertest`（只用标准库，基于 Docker Engine API）为受门控的集成测试提供 PostgreSQL 与 Valkey：取自 `PIGEON_TEST_*_URL`，或在 `PIGEON_TEST_DOCKER=1` 时由本地镜像启动容器；从不拉取镜像。`apps/server/Dockerfile` 构建静态（`CGO_ENABLED=0`）的 `pigeon`，基于 `scratch`，以 UID 65532 运行。`deploy/compose/compose.yaml` 编排 Pigeon（Docker Compute 运行时）、元数据 PostgreSQL、Valkey、MinIO、Atlas 迁移、`storage_broker`、`storage_controller`（`--dev`）、一个 pageserver、一个 safekeeper 与 Proxy（`*.localtest.me` 自签名 TLS）。已用 `docker compose config` 校验，并用本地镜像启动了其中的 PostgreSQL、Valkey、MinIO 与 Pigeon 服务；Neon 服务需要从 `../neon` 构建的 `neon` 镜像与 Compute 镜像（均未发布），因此端到端闭环尚未跑通。每个镜像都由变量选择（`NEON_IMAGE`、各服务的 `*_IMAGE`、`COMPUTE_IMAGE` / `COMPUTE_TAG`、`PIGEON_IMAGE`），`compose.yaml` 头部给出从 `../neon` 构建 `neon` 镜像与 v19 Compute 镜像的 `docker build` 命令，环境以 `--pull never` 启动。`apps/server/e2e`（由 `PIGEON_TEST_E2E=1` 门控；本地缺少镜像时跳过，用 `dockertest.MissingImages` 检查）在运行中的环境上执行 Phase 1a 闭环：创建项目，经 Proxy 连接并执行 SQL，创建分支并查询，测量分支创建 p95，等待缩容到零，再次唤醒。运行命令见其包注释；它可编译、通过 lint 并会跳过，但尚未实际运行。
 - 锁定 Neon 兼容基线（`neon` @ `fa504217c`、`neon-autoscaling` @ `a4bce09e`，见架构 §5.1），录制 `cplane-v1`、storcon 回调、ComputeSpec 拉取与三路计量推送的请求/响应样例作为契约测试夹具；此前标为“待确认”的 Proxy 缓存失效、计量载荷、按时间戳查 LSN 三项已对照源码核实。
 - 建立 PostgreSQL 内核分支工作流（[内核分支文档](postgres-fork.zh-CN.md) §3）：为 `neon-postgres` 添加 `upstream-pg` 远端、建立补丁台账；开发与 CI 暂以 v17 为基线（不对外提供），PG 19 移植作为并行工作流推进（见下文）。
 
@@ -62,11 +62,11 @@
   - Scale-to-Zero 周期任务（轮询 `/status.last_active`、`/terminate?mode=fast`、generation/`compute_id` 防竞态）。
   - 2026-12-08 状态：项目删除已端到端打通。`DeleteProject` 立即挂起 Compute；7 天窗口过后，周期任务 `project_purge` 依次调度 `suspend_project` 与 `delete_tenant`，后者删除租户（重试时 storcon 返回 `404` 视为完成）并保留墓碑（架构 §4.1）。周期任务 `stuck_operations` 把 30 分钟未变化且 River 任务已消失或已结束的 Operation 置为失败，使其释放锁（架构 §4.3）。`RecoverProject` 在 7 天内且清理之前撤销项目删除，不恢复其 Compute；`RestartEndpoint` 按请求调度 `restart_compute`；`UpdateEndpoint` 在需重启的参数变化时已自动调度它（架构 §4.1、§4.2、§4.4）。周期任务 `branch_expiry` 经 `DeleteBranch` 路径删除过期分支，并跳过已删除的项目（架构 §4.1）。
 - `apps/server`：单二进制（`all`/`api`/`worker`）、Connect-Go + Vanguard REST、API Key 鉴权与 OpenTelemetry 装配。
-  - 2026-12-08 状态：三种角色的单二进制、Connect-Go（Connect、gRPC、gRPC-Web）、按 `google.api.http` 路径提供的 Vanguard REST 与静态 API Key 已完成（架构 §5.2）。OpenTelemetry 的 trace 与 metric 已装配，包括数据面 hook（架构 §4.6）；日志与 OpenAPI 文档尚未完成。
+  - 2026-12-08 状态：三种角色的单二进制、Connect-Go（Connect、gRPC、gRPC-Web）、按 `google.api.http` 路径提供的 Vanguard REST 与静态 API Key 已完成（架构 §5.2）。OpenTelemetry 的 trace 与 metric 已装配，包括数据面 hook（架构 §4.6）；OpenAPI 文档已生成并有漂移检查（`buf-gen-check`）；日志尚未完成。
 
 **退出标准**：compose 环境下端到端测试通过；分支创建 p95 < 1 s（不含 Compute 启动）；唤醒并发压测无重复启动；挂起/唤醒竞态用 `testing/synctest` 覆盖。
 
-2026-12-08 状态：四条退出标准中已有两条由测试覆盖（架构 §4.4）。无重复启动：`TestConcurrentWakeAcrossReplicas` 向三个共享同一数据库与缓存总线的 `api` 副本成批并发发出 60 个 `wake_compute` 调用，运行时每批只创建一个 Compute；这是基于假运行时的正确性测试，不是在 compose 上的压测。挂起/唤醒竞态：`libs/control` 中的 `testing/synctest` 测试覆盖缩容到零与被替换的 Compute、挂起期间的唤醒、重启与唤醒竞争，以及 terminate 的 `compute_id` 不一致。它们发现 `restart_compute` 期间的唤醒会在旧 Compute 终止前启动新 Compute，现已修复。compose 上的端到端测试与分支创建 p95 尚未完成。
+2026-12-08 状态：四条退出标准中已有两条由测试覆盖（架构 §4.4）。无重复启动：`TestConcurrentWakeAcrossReplicas` 向三个共享同一数据库与缓存总线的 `api` 副本成批并发发出 60 个 `wake_compute` 调用，运行时每批只创建一个 Compute；这是基于假运行时的正确性测试，不是在 compose 上的压测。挂起/唤醒竞态：`libs/control` 中的 `testing/synctest` 测试覆盖缩容到零与被替换的 Compute、挂起期间的唤醒、重启与唤醒竞争，以及 terminate 的 `compute_id` 不一致。它们发现 `restart_compute` 期间的唤醒会在旧 Compute 终止前启动新 Compute，现已修复。compose 上的端到端测试与分支创建 p95 尚未完成：`apps/server/e2e` 覆盖这两项（p95 取 `PIGEON_E2E_BRANCH_RUNS` 个不带 Endpoint 的分支，从 `CreateBranch` 到其 Operation 完成），正等待 v19 Compute 镜像。
 
 ### Phase 1b — 生产运行时与部署
 

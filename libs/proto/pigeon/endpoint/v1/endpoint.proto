@@ -1,0 +1,180 @@
+edition = "2023";
+
+package pigeon.endpoint.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+import "pigeon/operation/v1/operation.proto";
+
+// An Endpoint is a branch's compute: one read_write endpoint per branch
+// and any number of read_only replicas, each with a stable ID that is also
+// its host name label.
+message Endpoint {
+  // "ep-" and 16 characters of [a-z2-7].
+  string id = 1;
+  string project_id = 2;
+  string branch_id = 3;
+  Type type = 4;
+  ComputeBounds bounds = 5;
+  // 0 = default (300 s), -1 = never suspend, else 60–604800.
+  int64 suspend_timeout_seconds = 6;
+  ComputeState state = 7;
+  google.protobuf.Timestamp create_time = 8;
+  google.protobuf.Timestamp update_time = 9;
+}
+
+enum Type {
+  TYPE_UNSPECIFIED = 0;
+  TYPE_READ_WRITE = 1;
+  TYPE_READ_ONLY = 2;
+}
+
+// The compute's lifecycle state (architecture §4.4).
+enum ComputeState {
+  COMPUTE_STATE_UNSPECIFIED = 0;
+  COMPUTE_STATE_INIT = 1;
+  COMPUTE_STATE_STARTING = 2;
+  COMPUTE_STATE_ACTIVE = 3;
+  COMPUTE_STATE_SUSPENDING = 4;
+  COMPUTE_STATE_IDLE = 5;
+  COMPUTE_STATE_RESTARTING = 6;
+  COMPUTE_STATE_FAILED = 7;
+}
+
+// Autoscaling range in CU. min_cu == max_cu is a fixed-size compute.
+message ComputeBounds {
+  double min_cu = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).double.gt = 0
+  ];
+  double max_cu = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).double.gt = 0
+  ];
+
+  option (buf.validate.message).cel = {
+    id: "compute_bounds.range"
+    message: "min_cu must not exceed max_cu"
+    expression: "this.min_cu <= this.max_cu"
+  };
+}
+
+// Settings of a new compute; unset fields take the project defaults.
+message ComputeSettings {
+  ComputeBounds bounds = 1;
+  // 0 = default (300 s), -1 = never suspend, else 60–604800.
+  int64 suspend_timeout_seconds = 2 [(buf.validate.field).int64.gte = -1];
+}
+
+service EndpointService {
+  // Creates an endpoint and starts its compute (start_compute).
+  rpc CreateEndpoint(CreateEndpointRequest) returns (CreateEndpointResponse) {
+    option (google.api.http) = {
+      post: "/v1/projects/{project_id}/endpoints"
+      body: "*"
+    };
+  }
+  rpc GetEndpoint(GetEndpointRequest) returns (GetEndpointResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/endpoints/{endpoint_id}"};
+  }
+  rpc ListEndpoints(ListEndpointsRequest) returns (ListEndpointsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/endpoints"};
+  }
+  // Changes compute settings. A change that needs a restart schedules
+  // restart_compute, otherwise apply_config.
+  rpc UpdateEndpoint(UpdateEndpointRequest) returns (UpdateEndpointResponse) {
+    option (google.api.http) = {
+      patch: "/v1/projects/{project_id}/endpoints/{endpoint_id}"
+      body: "*"
+    };
+  }
+  // Deletes the endpoint and suspends its compute.
+  rpc DeleteEndpoint(DeleteEndpointRequest) returns (DeleteEndpointResponse) {
+    option (google.api.http) = {delete: "/v1/projects/{project_id}/endpoints/{endpoint_id}"};
+  }
+}
+
+message CreateEndpointRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  // Default TYPE_READ_WRITE.
+  Type type = 3 [(buf.validate.field).enum.defined_only = true];
+  ComputeSettings settings = 4;
+}
+
+message CreateEndpointResponse {
+  Endpoint endpoint = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}
+
+message GetEndpointRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string endpoint_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.pattern = "^ep-[a-z0-9-]+$"
+  ];
+}
+
+message GetEndpointResponse {
+  Endpoint endpoint = 1;
+}
+
+message ListEndpointsRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  // Only the endpoints of this branch, if set.
+  string branch_id = 2 [(buf.validate.field).string.uuid = true];
+}
+
+message ListEndpointsResponse {
+  repeated Endpoint endpoints = 1;
+}
+
+message UpdateEndpointRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string endpoint_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.pattern = "^ep-[a-z0-9-]+$"
+  ];
+  // Unset fields stay unchanged.
+  ComputeBounds bounds = 3;
+  int64 suspend_timeout_seconds = 4 [(buf.validate.field).int64.gte = -1];
+}
+
+message UpdateEndpointResponse {
+  Endpoint endpoint = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}
+
+message DeleteEndpointRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string endpoint_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.pattern = "^ep-[a-z0-9-]+$"
+  ];
+}
+
+message DeleteEndpointResponse {
+  Endpoint endpoint = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}

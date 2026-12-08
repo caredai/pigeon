@@ -42,9 +42,9 @@ const (
 	// ProjectServiceListProjectsProcedure is the fully-qualified name of the ProjectService's
 	// ListProjects RPC.
 	ProjectServiceListProjectsProcedure = "/pigeon.project.v1.ProjectService/ListProjects"
-	// ProjectServiceUpdateProjectLimitsProcedure is the fully-qualified name of the ProjectService's
-	// UpdateProjectLimits RPC.
-	ProjectServiceUpdateProjectLimitsProcedure = "/pigeon.project.v1.ProjectService/UpdateProjectLimits"
+	// ProjectServiceUpdateProjectProcedure is the fully-qualified name of the ProjectService's
+	// UpdateProject RPC.
+	ProjectServiceUpdateProjectProcedure = "/pigeon.project.v1.ProjectService/UpdateProject"
 	// ProjectServiceDeleteProjectProcedure is the fully-qualified name of the ProjectService's
 	// DeleteProject RPC.
 	ProjectServiceDeleteProjectProcedure = "/pigeon.project.v1.ProjectService/DeleteProject"
@@ -52,11 +52,17 @@ const (
 
 // ProjectServiceClient is a client for the pigeon.project.v1.ProjectService service.
 type ProjectServiceClient interface {
+	// Creates a project with a root default branch and a read_write
+	// endpoint on it (create_timeline, start_compute).
 	CreateProject(context.Context, *v1.CreateProjectRequest) (*v1.CreateProjectResponse, error)
 	GetProject(context.Context, *v1.GetProjectRequest) (*v1.GetProjectResponse, error)
 	ListProjects(context.Context, *v1.ListProjectsRequest) (*v1.ListProjectsResponse, error)
-	UpdateProjectLimits(context.Context, *v1.UpdateProjectLimitsRequest) (*v1.UpdateProjectLimitsResponse, error)
-	// Soft delete: the project stays recoverable for 7 days.
+	// Changes a project. New limits replace the old ones as a whole; setting
+	// limits.suspended schedules suspend_project, a new history retention
+	// tenant_config.
+	UpdateProject(context.Context, *v1.UpdateProjectRequest) (*v1.UpdateProjectResponse, error)
+	// Soft delete: the project stays recoverable for 7 days. Fails with
+	// ABORTED while an Operation of the project is unfinished.
 	DeleteProject(context.Context, *v1.DeleteProjectRequest) (*v1.DeleteProjectResponse, error)
 }
 
@@ -91,10 +97,10 @@ func NewProjectServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
-		updateProjectLimits: connect.NewClient[v1.UpdateProjectLimitsRequest, v1.UpdateProjectLimitsResponse](
+		updateProject: connect.NewClient[v1.UpdateProjectRequest, v1.UpdateProjectResponse](
 			httpClient,
-			baseURL+ProjectServiceUpdateProjectLimitsProcedure,
-			connect.WithSchema(projectServiceMethods.ByName("UpdateProjectLimits")),
+			baseURL+ProjectServiceUpdateProjectProcedure,
+			connect.WithSchema(projectServiceMethods.ByName("UpdateProject")),
 			connect.WithClientOptions(opts...),
 		),
 		deleteProject: connect.NewClient[v1.DeleteProjectRequest, v1.DeleteProjectResponse](
@@ -108,11 +114,11 @@ func NewProjectServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 
 // projectServiceClient implements ProjectServiceClient.
 type projectServiceClient struct {
-	createProject       *connect.Client[v1.CreateProjectRequest, v1.CreateProjectResponse]
-	getProject          *connect.Client[v1.GetProjectRequest, v1.GetProjectResponse]
-	listProjects        *connect.Client[v1.ListProjectsRequest, v1.ListProjectsResponse]
-	updateProjectLimits *connect.Client[v1.UpdateProjectLimitsRequest, v1.UpdateProjectLimitsResponse]
-	deleteProject       *connect.Client[v1.DeleteProjectRequest, v1.DeleteProjectResponse]
+	createProject *connect.Client[v1.CreateProjectRequest, v1.CreateProjectResponse]
+	getProject    *connect.Client[v1.GetProjectRequest, v1.GetProjectResponse]
+	listProjects  *connect.Client[v1.ListProjectsRequest, v1.ListProjectsResponse]
+	updateProject *connect.Client[v1.UpdateProjectRequest, v1.UpdateProjectResponse]
+	deleteProject *connect.Client[v1.DeleteProjectRequest, v1.DeleteProjectResponse]
 }
 
 // CreateProject calls pigeon.project.v1.ProjectService.CreateProject.
@@ -142,9 +148,9 @@ func (c *projectServiceClient) ListProjects(ctx context.Context, req *v1.ListPro
 	return nil, err
 }
 
-// UpdateProjectLimits calls pigeon.project.v1.ProjectService.UpdateProjectLimits.
-func (c *projectServiceClient) UpdateProjectLimits(ctx context.Context, req *v1.UpdateProjectLimitsRequest) (*v1.UpdateProjectLimitsResponse, error) {
-	response, err := c.updateProjectLimits.CallUnary(ctx, connect.NewRequest(req))
+// UpdateProject calls pigeon.project.v1.ProjectService.UpdateProject.
+func (c *projectServiceClient) UpdateProject(ctx context.Context, req *v1.UpdateProjectRequest) (*v1.UpdateProjectResponse, error) {
+	response, err := c.updateProject.CallUnary(ctx, connect.NewRequest(req))
 	if response != nil {
 		return response.Msg, err
 	}
@@ -162,11 +168,17 @@ func (c *projectServiceClient) DeleteProject(ctx context.Context, req *v1.Delete
 
 // ProjectServiceHandler is an implementation of the pigeon.project.v1.ProjectService service.
 type ProjectServiceHandler interface {
+	// Creates a project with a root default branch and a read_write
+	// endpoint on it (create_timeline, start_compute).
 	CreateProject(context.Context, *v1.CreateProjectRequest) (*v1.CreateProjectResponse, error)
 	GetProject(context.Context, *v1.GetProjectRequest) (*v1.GetProjectResponse, error)
 	ListProjects(context.Context, *v1.ListProjectsRequest) (*v1.ListProjectsResponse, error)
-	UpdateProjectLimits(context.Context, *v1.UpdateProjectLimitsRequest) (*v1.UpdateProjectLimitsResponse, error)
-	// Soft delete: the project stays recoverable for 7 days.
+	// Changes a project. New limits replace the old ones as a whole; setting
+	// limits.suspended schedules suspend_project, a new history retention
+	// tenant_config.
+	UpdateProject(context.Context, *v1.UpdateProjectRequest) (*v1.UpdateProjectResponse, error)
+	// Soft delete: the project stays recoverable for 7 days. Fails with
+	// ABORTED while an Operation of the project is unfinished.
 	DeleteProject(context.Context, *v1.DeleteProjectRequest) (*v1.DeleteProjectResponse, error)
 }
 
@@ -197,10 +209,10 @@ func NewProjectServiceHandler(svc ProjectServiceHandler, opts ...connect.Handler
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
-	projectServiceUpdateProjectLimitsHandler := connect.NewUnaryHandlerSimple(
-		ProjectServiceUpdateProjectLimitsProcedure,
-		svc.UpdateProjectLimits,
-		connect.WithSchema(projectServiceMethods.ByName("UpdateProjectLimits")),
+	projectServiceUpdateProjectHandler := connect.NewUnaryHandlerSimple(
+		ProjectServiceUpdateProjectProcedure,
+		svc.UpdateProject,
+		connect.WithSchema(projectServiceMethods.ByName("UpdateProject")),
 		connect.WithHandlerOptions(opts...),
 	)
 	projectServiceDeleteProjectHandler := connect.NewUnaryHandlerSimple(
@@ -217,8 +229,8 @@ func NewProjectServiceHandler(svc ProjectServiceHandler, opts ...connect.Handler
 			projectServiceGetProjectHandler.ServeHTTP(w, r)
 		case ProjectServiceListProjectsProcedure:
 			projectServiceListProjectsHandler.ServeHTTP(w, r)
-		case ProjectServiceUpdateProjectLimitsProcedure:
-			projectServiceUpdateProjectLimitsHandler.ServeHTTP(w, r)
+		case ProjectServiceUpdateProjectProcedure:
+			projectServiceUpdateProjectHandler.ServeHTTP(w, r)
 		case ProjectServiceDeleteProjectProcedure:
 			projectServiceDeleteProjectHandler.ServeHTTP(w, r)
 		default:
@@ -242,8 +254,8 @@ func (UnimplementedProjectServiceHandler) ListProjects(context.Context, *v1.List
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.project.v1.ProjectService.ListProjects is not implemented"))
 }
 
-func (UnimplementedProjectServiceHandler) UpdateProjectLimits(context.Context, *v1.UpdateProjectLimitsRequest) (*v1.UpdateProjectLimitsResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.project.v1.ProjectService.UpdateProjectLimits is not implemented"))
+func (UnimplementedProjectServiceHandler) UpdateProject(context.Context, *v1.UpdateProjectRequest) (*v1.UpdateProjectResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.project.v1.ProjectService.UpdateProject is not implemented"))
 }
 
 func (UnimplementedProjectServiceHandler) DeleteProject(context.Context, *v1.DeleteProjectRequest) (*v1.DeleteProjectResponse, error) {

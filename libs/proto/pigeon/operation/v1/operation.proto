@@ -70,8 +70,14 @@ service OperationService {
 }
 
 message GetOperationRequest {
-  string project_id = 1 [(buf.validate.field).required = true];
-  string operation_id = 2 [(buf.validate.field).string.uuid = true];
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string operation_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
 }
 
 message GetOperationResponse {
@@ -79,7 +85,10 @@ message GetOperationResponse {
 }
 
 message ListOperationsRequest {
-  string project_id = 1 [(buf.validate.field).required = true];
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
   // At most 1000; 0 means the server default.
   int32 page_size = 2 [(buf.validate.field).int32 = {
     gte: 0

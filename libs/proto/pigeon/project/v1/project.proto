@@ -5,6 +5,8 @@ package pigeon.project.v1;
 import "buf/validate/validate.proto";
 import "google/api/annotations.proto";
 import "google/protobuf/timestamp.proto";
+import "pigeon/branch/v1/branch.proto";
+import "pigeon/endpoint/v1/endpoint.proto";
 import "pigeon/operation/v1/operation.proto";
 
 // A Project maps 1:1 to a Neon tenant in this region. Its PostgreSQL major
@@ -65,6 +67,8 @@ message ProjectDefaults {
 }
 
 service ProjectService {
+  // Creates a project with a root default branch and a read_write
+  // endpoint on it (create_timeline, start_compute).
   rpc CreateProject(CreateProjectRequest) returns (CreateProjectResponse) {
     option (google.api.http) = {
       post: "/v1/projects"
@@ -79,23 +83,31 @@ service ProjectService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/projects"};
   }
-  rpc UpdateProjectLimits(UpdateProjectLimitsRequest) returns (UpdateProjectLimitsResponse) {
+  // Changes a project. New limits replace the old ones as a whole; setting
+  // limits.suspended schedules suspend_project, a new history retention
+  // tenant_config.
+  rpc UpdateProject(UpdateProjectRequest) returns (UpdateProjectResponse) {
     option (google.api.http) = {
-      put: "/v1/projects/{project_id}/limits"
-      body: "limits"
+      patch: "/v1/projects/{project_id}"
+      body: "*"
     };
   }
-  // Soft delete: the project stays recoverable for 7 days.
+  // Soft delete: the project stays recoverable for 7 days. Fails with
+  // ABORTED while an Operation of the project is unfinished.
   rpc DeleteProject(DeleteProjectRequest) returns (DeleteProjectResponse) {
     option (google.api.http) = {delete: "/v1/projects/{project_id}"};
   }
 }
 
 message CreateProjectRequest {
-  string name = 1 [(buf.validate.field).string = {
-    min_len: 1
-    max_len: 64
-  }];
+  string name = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 64
+    }
+  ];
+  // Default 19.
   int32 pg_version = 2 [(buf.validate.field).int32 = {
     in: [
       17,
@@ -104,16 +116,27 @@ message CreateProjectRequest {
   }];
   int64 history_retention_seconds = 3 [(buf.validate.field).int64.gte = 0];
   ProjectLimits limits = 4 [(buf.validate.field).required = true];
+  // Unset compute bounds default to 0.25–2 CU clamped to the limits.
   ProjectDefaults defaults = 5;
+  // Name of the default branch; default "main".
+  string branch_name = 6 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 256
+  }];
 }
 
 message CreateProjectResponse {
   Project project = 1;
-  repeated pigeon.operation.v1.Operation operations = 2;
+  pigeon.branch.v1.Branch branch = 2;
+  pigeon.endpoint.v1.Endpoint endpoint = 3;
+  repeated pigeon.operation.v1.Operation operations = 4;
 }
 
 message GetProjectRequest {
-  string project_id = 1 [(buf.validate.field).required = true];
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
 }
 
 message GetProjectResponse {
@@ -135,18 +158,32 @@ message ListProjectsResponse {
   string next_page_token = 2;
 }
 
-message UpdateProjectLimitsRequest {
-  string project_id = 1 [(buf.validate.field).required = true];
-  ProjectLimits limits = 2 [(buf.validate.field).required = true];
+message UpdateProjectRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  // Unset fields stay unchanged.
+  string name = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
+  }];
+  int64 history_retention_seconds = 3 [(buf.validate.field).int64.gte = 0];
+  // Apply to computes created afterwards only.
+  ProjectDefaults defaults = 4;
+  ProjectLimits limits = 5;
 }
 
-message UpdateProjectLimitsResponse {
+message UpdateProjectResponse {
   Project project = 1;
   repeated pigeon.operation.v1.Operation operations = 2;
 }
 
 message DeleteProjectRequest {
-  string project_id = 1 [(buf.validate.field).required = true];
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
 }
 
 message DeleteProjectResponse {

@@ -17,6 +17,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivermigrate"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/caredai/pigeon/libs/core"
 )
@@ -67,7 +68,11 @@ type Config struct {
 	// JobTimeout bounds one attempt, and one periodic run; a negative
 	// value disables it.
 	JobTimeout time.Duration
-	Logger     *slog.Logger
+	// Plugins are River hooks and middleware installed on the client, for
+	// example the OpenTelemetry instrumentation apps/server adds. River
+	// runs them around every insert and every job.
+	Plugins []rivertype.Plugin
+	Logger  *slog.Logger
 	// Now returns the time written to Operations; tests override it.
 	Now func() time.Time
 }
@@ -130,6 +135,7 @@ func New(pool *pgxpool.Pool, store core.Store, cfg Config) (*Client, error) {
 		Logger:      cfg.Logger,
 		MaxAttempts: cfg.MaxAttempts,
 		JobTimeout:  cfg.JobTimeout,
+		Plugins:     cfg.Plugins,
 	}
 	workers := river.NewWorkers()
 	queues := map[string]river.QueueConfig{}

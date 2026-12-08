@@ -38,6 +38,7 @@
 - 核实并锁定 Connect-Go 的大版本与模块路径；评估“多模块 + Nx”与“单模块 + `internal` 包”的维护成本并定案。
 - 2026-12-07 状态：以上三项已完成。选定多模块 + Nx；Connect-Go 锁定为 `connectrpc.com/connect` v1.21.1；`libs/computeplan`、`libs/pgident` 以及 `libs/core` 中的 `Operation` 状态机已提前落地，`apps/server` 提供 `/healthz` 与 `/readyz`。`pnpm nx run-many` 下所有目标通过。
 - 搭建 `libs/dockertest` 与 `deploy/compose/`，本地一键拉起 `pigeon + neon`（`pageserver`、`safekeeper`、`storage_controller`、`proxy`、Valkey、MinIO）测试栈。
+  - 2026-12-08 状态：`libs/dockertest`（只用标准库，基于 Docker Engine API）为受门控的集成测试提供 PostgreSQL 与 Valkey：取自 `PIGEON_TEST_*_URL`，或在 `PIGEON_TEST_DOCKER=1` 时由本地镜像启动容器；从不拉取镜像。`apps/server/Dockerfile` 构建静态（`CGO_ENABLED=0`）的 `pigeon`，基于 `scratch`，以 UID 65532 运行。`deploy/compose/compose.yaml` 编排 Pigeon（Docker Compute 运行时）、元数据 PostgreSQL、Valkey、MinIO、Atlas 迁移、`storage_broker`、`storage_controller`（`--dev`）、一个 pageserver、一个 safekeeper 与 Proxy（`*.localtest.me` 自签名 TLS）。已用 `docker compose config` 校验，并用本地镜像启动了其中的 PostgreSQL、Valkey、MinIO 与 Pigeon 服务；Neon 服务需要从 `../neon` 构建的 `neon` 镜像与 Compute 镜像（均未发布），因此端到端闭环尚未跑通。
 - 锁定 Neon 兼容基线（`neon` @ `fa504217c`、`neon-autoscaling` @ `a4bce09e`，见架构 §5.1），录制 `cplane-v1`、storcon 回调、ComputeSpec 拉取与三路计量推送的请求/响应样例作为契约测试夹具；此前标为“待确认”的 Proxy 缓存失效、计量载荷、按时间戳查 LSN 三项已对照源码核实。
 - 建立 PostgreSQL 内核分支工作流（[内核分支文档](postgres-fork.zh-CN.md) §3）：为 `neon-postgres` 添加 `upstream-pg` 远端、建立补丁台账；开发与 CI 暂以 v17 为基线（不对外提供），PG 19 移植作为并行工作流推进（见下文）。
 

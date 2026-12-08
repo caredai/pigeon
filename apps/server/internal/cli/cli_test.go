@@ -65,6 +65,9 @@ func TestServeFlagsAndEnv(t *testing.T) {
 	if cfg.PurgeInterval != time.Hour || cfg.BranchExpiryInterval != time.Minute || cfg.StuckOperationInterval != 5*time.Minute || cfg.StuckOperationAfter != 30*time.Minute {
 		t.Errorf("purge, branch-expiry and stuck-operation defaults: %+v", cfg)
 	}
+	if cfg.TimelineReapInterval != time.Hour || cfg.TimelineGrace != time.Hour {
+		t.Errorf("timeline reaper defaults: %+v", cfg)
+	}
 	if cfg.Cache.Size != 10000 || cfg.Cache.TTL != time.Minute || cfg.Cache.ValkeyURL != "" || cfg.Cache.Bus != "" {
 		t.Errorf("cache defaults: %+v", cfg.Cache)
 	}

@@ -69,6 +69,13 @@ type Config struct {
 	// BranchExpiryInterval is how often the worker deletes branches whose
 	// expiry has passed (control.Sweeper.ExpireBranches); 0 disables it.
 	BranchExpiryInterval time.Duration
+	// TimelineReapInterval is how often the worker deletes orphaned
+	// timelines from storage (control.Sweeper.ReapTimelines); 0 disables
+	// it.
+	TimelineReapInterval time.Duration
+	// TimelineGrace is how old an orphaned timeline must be before that
+	// sweep deletes it.
+	TimelineGrace time.Duration
 	// StuckOperationInterval is how often the worker fails Operations
 	// whose job is gone (jobs.Client.FailStuckOperations); 0 disables it.
 	StuckOperationInterval time.Duration
@@ -210,13 +217,16 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))
 	}
 	if c.Role.runsWorkers() {
-		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.BranchExpiryInterval, c.StuckOperationInterval} {
+		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.BranchExpiryInterval, c.TimelineReapInterval, c.StuckOperationInterval} {
 			if d != 0 && d < jobs.MinPeriodicInterval {
 				errs = append(errs, fmt.Errorf("sweep interval %s must be 0 (off) or at least %s", d, jobs.MinPeriodicInterval))
 			}
 		}
 		if c.ReaperInterval != 0 && c.ComputeStaleAfter <= c.WakeTimeout {
 			errs = append(errs, fmt.Errorf("compute stale-after %s must exceed the wake timeout %s", c.ComputeStaleAfter, c.WakeTimeout))
+		}
+		if c.TimelineReapInterval != 0 && c.TimelineGrace <= 0 {
+			errs = append(errs, fmt.Errorf("orphaned-timeline grace period %s must be positive", c.TimelineGrace))
 		}
 		if c.StuckOperationInterval != 0 && c.StuckOperationAfter <= 0 {
 			errs = append(errs, fmt.Errorf("stuck-operation threshold %s must be positive", c.StuckOperationAfter))

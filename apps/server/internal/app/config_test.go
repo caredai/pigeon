@@ -112,6 +112,8 @@ func TestConfigValidate(t *testing.T) {
 		"short sweep":            {func(c *Config) { c.ScaleToZeroInterval = 10 * time.Millisecond }, "sweep interval"},
 		"short purge":            {func(c *Config) { c.PurgeInterval = time.Millisecond }, "sweep interval"},
 		"short branch expiry":    {func(c *Config) { c.BranchExpiryInterval = time.Millisecond }, "sweep interval"},
+		"short timeline reaper":  {func(c *Config) { c.TimelineReapInterval = time.Millisecond }, "sweep interval"},
+		"no timeline grace":      {func(c *Config) { c.TimelineReapInterval, c.TimelineGrace = time.Hour, 0 }, "grace period"},
 		"no stuck threshold": {func(c *Config) {
 			c.StuckOperationInterval, c.StuckOperationAfter = time.Minute, 0
 		}, "stuck-operation threshold"},

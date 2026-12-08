@@ -254,6 +254,7 @@ func endpointToProto(e *core.Endpoint) *endpointv1.Endpoint {
 	if !e.LastStartedAt.IsZero() {
 		out.SetLastStartTime(timestamp(e.LastStartedAt))
 	}
+	out.SetPgSettings(e.PgSettings)
 	return out
 }
 
@@ -275,6 +276,9 @@ func settingsFromProto(s *endpointv1.ComputeSettings) control.ComputeSettings {
 	if s.HasSuspendTimeoutSeconds() {
 		v := s.GetSuspendTimeoutSeconds()
 		out.SuspendTimeoutSeconds = &v
+	}
+	if s.HasPgSettings() {
+		out.PgSettings = s.GetPgSettings().GetValues()
 	}
 	return out
 }

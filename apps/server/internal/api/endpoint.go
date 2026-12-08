@@ -56,6 +56,13 @@ func (s endpointServer) UpdateEndpoint(ctx context.Context, req *endpointv1.Upda
 		v := req.GetSuspendTimeoutSeconds()
 		in.SuspendTimeoutSeconds = &v
 	}
+	if req.HasPgSettings() {
+		v := req.GetPgSettings().GetValues()
+		if v == nil {
+			v = map[string]string{}
+		}
+		in.PgSettings = &v
+	}
 	res, err := s.svc.UpdateEndpoint(ctx, idempotency(ctx), in)
 	if err != nil {
 		return nil, err

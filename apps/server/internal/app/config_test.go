@@ -37,7 +37,10 @@ func validConfig(t *testing.T, role Role) Config {
 		SpecTokenTTL:  time.Hour,
 		WakeTimeout:   time.Minute,
 		Docker:        DockerConfig{Image: "compute-node-v19:local"},
-		Storage:       StorageConfig{PageserverURL: "postgresql://pageserver:6400", PageserverID: 1, Safekeepers: []string{"sk:5454"}},
+		Storage: StorageConfig{
+			ControllerURL: "http://storcon:1234",
+			PageserverURL: "postgresql://pageserver:6400", PageserverID: 1, Safekeepers: []string{"sk:5454"},
+		},
 	}
 }
 
@@ -48,11 +51,17 @@ func TestConfigValidate(t *testing.T) {
 			t.Errorf("%s: %v", role, err)
 		}
 	}
-	// A worker needs neither the proxy token nor the storage topology.
+	// A worker needs neither the proxy token nor the storage topology, an
+	// api process no storage controller.
 	w := validConfig(t, RoleWorker)
-	w.ProxyToken, w.APIToken, w.RegionID, w.Storage = "", "", "", StorageConfig{}
+	w.ProxyToken, w.APIToken, w.RegionID, w.Storage = "", "", "", StorageConfig{ControllerURL: "http://storcon:1234"}
 	if err := w.Validate(); err != nil {
 		t.Errorf("worker: %v", err)
+	}
+	a := validConfig(t, RoleAPI)
+	a.Storage.ControllerURL = ""
+	if err := a.Validate(); err != nil {
+		t.Errorf("api: %v", err)
 	}
 	for name, tc := range map[string]struct {
 		mutate func(*Config)
@@ -68,6 +77,8 @@ func TestConfigValidate(t *testing.T) {
 		"no API token":      {func(c *Config) { c.APIToken = "" }, "API token"},
 		"no region":         {func(c *Config) { c.RegionID = "" }, "region ID"},
 		"no pageserver":     {func(c *Config) { c.Storage.PageserverURL = "" }, "pageserver URL"},
+		"no storcon":        {func(c *Config) { c.Storage.ControllerURL = "" }, "storage controller URL"},
+		"bad storcon":       {func(c *Config) { c.Storage.ControllerURL = "storcon:1234" }, "storage controller URL"},
 		"no safekeepers":    {func(c *Config) { c.Storage.Safekeepers = nil }, "safekeepers"},
 		"zero wake timeout": {func(c *Config) { c.WakeTimeout = 0 }, "must be positive"},
 	} {

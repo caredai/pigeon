@@ -38,6 +38,7 @@ func TestServeFlagsAndEnv(t *testing.T) {
 		"PIGEON_ROLE":                 "worker",
 		"PIGEON_API_TOKEN":            "api-secret",
 		"PIGEON_DOCKER_PUBLISH_PORTS": "true",
+		"PIGEON_STORCON_URL":          "http://storcon:1234",
 	}
 	cfg, err := run(t, env, "serve", "--spec-url", "http://flag:8080", "--role", "api")
 	if err != nil {
@@ -46,7 +47,7 @@ func TestServeFlagsAndEnv(t *testing.T) {
 	if cfg.DatabaseURL != "postgres://env" || cfg.SpecURL != "http://flag:8080" || cfg.Role != app.RoleAPI {
 		t.Errorf("flag/env precedence: %+v", cfg)
 	}
-	if !slices.Equal(cfg.Storage.Safekeepers, []string{"sk1:5454", "sk2:5454"}) || cfg.WakeTimeout != 5*time.Second || !cfg.Docker.PublishPorts {
+	if !slices.Equal(cfg.Storage.Safekeepers, []string{"sk1:5454", "sk2:5454"}) || cfg.Storage.ControllerURL != "http://storcon:1234" || cfg.WakeTimeout != 5*time.Second || !cfg.Docker.PublishPorts {
 		t.Errorf("env values: %+v", cfg)
 	}
 	if cfg.SigningKeyPEM != "PEM" || cfg.ProxyToken != "secret" || cfg.APIToken != "api-secret" || cfg.Version != Version {

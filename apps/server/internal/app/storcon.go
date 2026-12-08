@@ -1,0 +1,35 @@
+package app
+
+import (
+	"context"
+	"time"
+
+	"github.com/caredai/pigeon/libs/crypto"
+	"github.com/caredai/pigeon/libs/neon/storcon"
+)
+
+const (
+	// storconTimeout bounds one storage_controller request. Timeline
+	// deletion waits up to about 25 s inside the controller before it
+	// answers 409 (storage_controller/src/http.rs deletion_wrapper).
+	storconTimeout = 2 * time.Minute
+	// storconTokenTTL is the lifetime of a token minted per request.
+	storconTokenTTL = 5 * time.Minute
+)
+
+// StorconTokens returns a storcon.TokenSource that mints a short-lived
+// {"scope": …} EdDSA token per request with signer. The storage controller
+// verifies it with its --public-key (or PUBLIC_KEY), which must be the
+// signing key's public half (storage_controller/src/main.rs,
+// libs/utils/src/auth.rs).
+func StorconTokens(signer *crypto.Signer) storcon.TokenSource {
+	return tokenFunc(func(_ context.Context, scope storcon.Scope) (string, error) {
+		return signer.StorageToken(string(scope), time.Now(), storconTokenTTL)
+	})
+}
+
+type tokenFunc func(ctx context.Context, scope storcon.Scope) (string, error)
+
+func (f tokenFunc) Token(ctx context.Context, scope storcon.Scope) (string, error) {
+	return f(ctx, scope)
+}

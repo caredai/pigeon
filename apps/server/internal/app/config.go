@@ -63,9 +63,14 @@ type DockerConfig struct {
 	EnforceLimits bool
 }
 
-// StorageConfig is the static storage topology served in compute specs
-// until storage_controller's notify hooks are persisted.
+// StorageConfig locates the storage layer: the storage_controller the
+// worker creates tenants and timelines through, and the static topology
+// served in compute specs until storage_controller's notify hooks are
+// persisted.
 type StorageConfig struct {
+	// ControllerURL is the storage_controller's HTTP API,
+	// http://host:port. Its auth public key must be the signing key's.
+	ControllerURL string
 	// PageserverURL is the pageserver's libpq address,
 	// postgresql://host:port.
 	PageserverURL string
@@ -95,6 +100,12 @@ func (c *Config) Validate() error {
 	}
 	if c.SpecTokenTTL <= 0 || c.WakeTimeout <= 0 {
 		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))
+	}
+	if c.Role.runsWorkers() {
+		if u, err := url.Parse(c.Storage.ControllerURL); c.Storage.ControllerURL == "" || err != nil ||
+			(u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, fmt.Errorf("storage controller URL (--storcon-url) %q must be an http(s) URL", c.Storage.ControllerURL))
+		}
 	}
 	if c.Role.servesAPI() {
 		need(c.ProxyToken != "", "proxy token (PIGEON_PROXY_TOKEN)")

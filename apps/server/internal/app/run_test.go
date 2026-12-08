@@ -2,18 +2,21 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/caredai/pigeon/apps/server/internal/hook"
 	"github.com/caredai/pigeon/libs/store"
@@ -51,6 +54,9 @@ func TestAssembleAndServe(t *testing.T) {
 	cfg := validConfig(t, RoleAll)
 	cfg.DatabaseURL = url + sep + "search_path=" + schema
 	cfg.RiverSchema = riverSchema
+	storconCalls := make(chan string, 16)
+	storconSrv := fakeStorcon(t, storconCalls)
+	cfg.Storage.ControllerURL = storconSrv.URL
 
 	// The schema exists, but Atlas has not recorded it: startup refuses.
 	pool, err := openPool(ctx, cfg.DatabaseURL)
@@ -136,11 +142,86 @@ func TestAssembleAndServe(t *testing.T) {
 			if role.servesAPI() {
 				checkAPI(t, base, cfg.APIToken, role == RoleAPI)
 			}
+			if role == RoleAll {
+				checkStorage(t, base, cfg.APIToken, pool, storconCalls)
+			}
 			cancel()
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// fakeStorcon answers tenant and timeline creation like the storage
+// controller and reports each call as "METHOD path".
+func fakeStorcon(t *testing.T, calls chan<- string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls <- r.Method + " " + r.URL.Path
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		if len(parts) == 4 && parts[3] == "timeline" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tenant_id": parts[2], "timeline_id": body["new_timeline_id"],
+				"last_record_lsn": "0/14EE2C8", "pg_version": body["pg_version"],
+			})
+			return
+		}
+		_, _ = io.WriteString(w, `{"shards":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// checkStorage creates a suspended project (so no compute starts) and waits
+// for the worker's create_timeline to create the tenant and the root
+// timeline through the storage controller and mark the timeline ready.
+func checkStorage(t *testing.T, base, token string, pool *pgxpool.Pool, calls <-chan string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, base+"/pigeon.project.v1.ProjectService/CreateProject",
+		strings.NewReader(`{"name":"stored","historyRetentionSeconds":"3600","limits":{"maxCu":4,"suspended":true}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("create: %d %s", resp.StatusCode, b)
+	}
+	var got []string
+	timeout := time.After(15 * time.Second)
+	for len(got) < 2 {
+		select {
+		case c := <-calls:
+			got = append(got, c)
+		case <-timeout:
+			t.Fatalf("storage calls: %v", got)
+		}
+	}
+	if got[0] != "POST /v1/tenant" || !strings.HasSuffix(got[1], "/timeline") {
+		t.Fatalf("storage calls: %v", got)
+	}
+	for {
+		var state string
+		err := pool.QueryRow(context.Background(), `SELECT t.state FROM timelines t JOIN projects p ON p.id = t.project_id WHERE p.name = 'stored'`).Scan(&state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state == "ready" {
+			return
+		}
+		select {
+		case <-timeout:
+			t.Fatalf("timeline state %s", state)
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 }
 

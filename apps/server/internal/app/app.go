@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/jobs"
 	"github.com/caredai/pigeon/libs/neon/computespec"
+	"github.com/caredai/pigeon/libs/neon/storcon"
 	"github.com/caredai/pigeon/libs/runtime/docker"
 	"github.com/caredai/pigeon/libs/store"
 )
@@ -137,9 +139,16 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 		if err := jobs.Migrate(ctx, pool, cfg.RiverSchema); err != nil {
 			return nil, err
 		}
+		storage := storcon.NewStorage(&storcon.Client{
+			BaseURL: cfg.Storage.ControllerURL,
+			HTTP:    &http.Client{Timeout: storconTimeout},
+			Tokens:  StorconTokens(signer),
+		})
+		handlers := computes.OperationHandlers()
+		maps.Copy(handlers, control.NewStorageOps(coreStore, storage, control.StorageOpsConfig{Log: log}).OperationHandlers())
 		p.jobs, err = jobs.New(pool, coreStore, jobs.Config{
 			Schema:     cfg.RiverSchema,
-			Handlers:   computes.OperationHandlers(),
+			Handlers:   handlers,
 			MaxWorkers: cfg.MaxWorkers,
 			Logger:     log,
 		})

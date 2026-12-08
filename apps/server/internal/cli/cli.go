@@ -108,6 +108,7 @@ bearer token of the public API).`,
 	f.StringVar(&cfg.Docker.HostIP, "docker-host-ip", "127.0.0.1", "host IP published compute ports bind to")
 	f.StringVar(&cfg.Docker.Instance, "docker-instance", "default", "label that tells apart Pigeon instances sharing a Docker daemon")
 	f.BoolVar(&cfg.Docker.EnforceLimits, "docker-enforce-limits", false, "cap compute CPU and memory at the endpoint's maximum CU")
+	f.StringVar(&cfg.Storage.ControllerURL, "storcon-url", "", "storage_controller HTTP API, http://host:port (worker)")
 	f.StringVar(&cfg.Storage.PageserverURL, "pageserver-url", "", "pageserver libpq address, postgresql://host:port")
 	f.Uint64Var(&cfg.Storage.PageserverID, "pageserver-id", 1, "pageserver node ID")
 	f.StringSliceVar(&cfg.Storage.Safekeepers, "safekeepers", nil, "safekeeper host:port list, comma-separated")

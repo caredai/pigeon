@@ -1,0 +1,96 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/caredai/pigeon/libs/computeplan"
+)
+
+// ComputeRuntime materializes endpoint computes: NeonVM in production
+// (libs/runtime/neonvm), Docker for local development and CI
+// (libs/runtime/docker). A runtime runs compute_ctl, which pulls its
+// ComputeSpec from Pigeon (GET /compute/api/v2/computes/{compute_id}/spec,
+// architecture §5.1 item 4); the runtime itself knows nothing about the
+// spec. Readiness is not the runtime's concern: callers poll compute_ctl's
+// /status on HTTPAddr. Each endpoint has at most one compute.
+type ComputeRuntime interface {
+	// StartCompute ensures a compute for c.EndpointID runs with
+	// c.ComputeID. It is idempotent for the same ComputeID; a compute of
+	// the endpoint with another ComputeID, or one that has exited, is
+	// replaced. It returns once the compute is scheduled, not when
+	// Postgres accepts connections.
+	StartCompute(ctx context.Context, c ComputeLaunch) (ComputeInstance, error)
+	// StopCompute deletes the endpoint's compute. Stopping an endpoint
+	// without a compute is not an error. Suspend calls compute_ctl's
+	// /terminate before this so the final LSN is known.
+	StopCompute(ctx context.Context, endpointID string) error
+	// InspectCompute returns the endpoint's compute, or ErrNotFound.
+	InspectCompute(ctx context.Context, endpointID string) (ComputeInstance, error)
+	// ListComputes returns every compute the runtime manages, so
+	// reapers can find computes whose endpoint is idle or gone.
+	ListComputes(ctx context.Context) ([]ComputeInstance, error)
+}
+
+// ComputeLaunch is what a runtime needs to start a compute.
+type ComputeLaunch struct {
+	EndpointID string
+	ProjectID  string
+	BranchID   string
+	// ComputeID is fresh for every start; compute_ctl presents it when it
+	// pulls the spec.
+	ComputeID string
+	Bounds    computeplan.Bounds
+	// SpecURL is the control-plane base URL compute_ctl pulls its spec
+	// from (compute_ctl --control-plane-uri), as reachable from the
+	// compute.
+	SpecURL string
+	// SpecToken is the bearer token for the spec pull
+	// (NEON_CONTROL_PLANE_TOKEN in the compute's environment).
+	SpecToken string
+	// Image overrides the runtime's default compute image; empty uses the
+	// default.
+	Image string
+}
+
+// ErrComputeUnavailable is wrapped by StartCompute when the compute cannot be
+// started for a reason retrying will not fix soon, such as a missing image.
+var ErrComputeUnavailable = errors.New("compute unavailable")
+
+// ComputePhase is the runtime's view of a compute, after NeonVM's
+// VirtualMachine phases.
+type ComputePhase string
+
+const (
+	// ComputePhasePending: created, not running yet.
+	ComputePhasePending ComputePhase = "pending"
+	// ComputePhaseRunning: compute_ctl is running; Postgres may still be
+	// starting.
+	ComputePhaseRunning ComputePhase = "running"
+	// ComputePhaseSucceeded: exited cleanly, e.g. after /terminate.
+	ComputePhaseSucceeded ComputePhase = "succeeded"
+	// ComputePhaseFailed: exited with an error or was killed.
+	ComputePhaseFailed ComputePhase = "failed"
+)
+
+// ComputeInstance is a compute as a runtime reports it. Addresses are
+// "host:port" strings reachable by the proxy and Pigeon; they are empty
+// until the compute has one, and PoolerAddr is empty when the runtime runs
+// no PgBouncer.
+type ComputeInstance struct {
+	EndpointID string
+	ProjectID  string
+	BranchID   string
+	ComputeID  string
+	Phase      ComputePhase
+	// PostgresAddr is Postgres (:5432), PoolerAddr PgBouncer (:6432),
+	// HTTPAddr compute_ctl's external server (:3080).
+	PostgresAddr string
+	PoolerAddr   string
+	HTTPAddr     string
+	Image        string
+	StartedAt    time.Time
+	// Error describes a failed compute.
+	Error string
+}

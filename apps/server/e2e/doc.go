@@ -18,7 +18,12 @@
 // of a root branch, writes more, restores it to a new branch
 // (detach_ancestor makes that timeline a root in storage) and onto the
 // root branch, checks that the backup branch keeps the later writes, and
-// deletes the snapshot.
+// deletes the snapshot. TestAnonymize creates a table of personal data
+// and one that references it, creates an anonymized branch with masking
+// rules (the compute image's anon extension, which Pigeon preloads on the
+// branch's computes), and checks that the values are masked, that the foreign key still holds
+// and is validated, that the internal role is gone, and that the parent is
+// unchanged; then it replaces the rules and masks the branch again.
 //
 // The test runs only with PIGEON_TEST_E2E=1, and skips when the Neon
 // storage image or the compute image is not present locally. It never

@@ -111,6 +111,8 @@ type stack struct {
 	endpoints endpointv1connect.EndpointServiceClient
 	ops       operationv1connect.OperationServiceClient
 	snapshots snapshotv1connect.SnapshotServiceClient
+	// anonymization manages anonymized branches.
+	anonymization branchv1connect.AnonymizationServiceClient
 }
 
 // storconTokens mints a short-lived token per storage controller call,
@@ -177,6 +179,7 @@ func newStack(t *testing.T) *stack {
 	s.endpoints = endpointv1connect.NewEndpointServiceClient(hc, s.api, auth)
 	s.ops = operationv1connect.NewOperationServiceClient(hc, s.api, auth)
 	s.snapshots = snapshotv1connect.NewSnapshotServiceClient(hc, s.api, auth)
+	s.anonymization = branchv1connect.NewAnonymizationServiceClient(hc, s.api, auth)
 	return s
 }
 

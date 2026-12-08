@@ -55,7 +55,11 @@ type Querier interface {
 	// All of a project's live endpoints, or only one branch's.
 	ListEndpoints(ctx context.Context, arg ListEndpointsParams) ([]Endpoint, error)
 	ListEndpointsByState(ctx context.Context, arg ListEndpointsByStateParams) ([]Endpoint, error)
-	ListExpiredBranches(ctx context.Context, arg ListExpiredBranchesParams) ([]ListExpiredBranchesRow, error)
+	// The branch-expiry sweep: live branches of live projects whose expiry
+	// passed, without live children. The schema already keeps expires_at off
+	// default and protected branches; the filter repeats it so such a row can
+	// never block the batch.
+	ListExpiredBranches(ctx context.Context, arg ListExpiredBranchesParams) ([]Branch, error)
 	ListIPAllowRules(ctx context.Context, projectID uuid.UUID) ([]IpAllowRule, error)
 	// Newest first. Pass the last id of the previous page, or the max UUID.
 	ListOperations(ctx context.Context, arg ListOperationsParams) ([]Operation, error)

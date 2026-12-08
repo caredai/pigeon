@@ -593,6 +593,32 @@ func (tx *Tx) CountBranches(_ context.Context, projectID string) (core.BranchCou
 	return c, nil
 }
 
+// ListExpiredBranches implements core.Tx.
+func (tx *Tx) ListExpiredBranches(ctx context.Context, now time.Time, limit int) ([]core.Branch, error) {
+	var out []core.Branch
+	for id, b := range tx.st.branches {
+		p, ok := tx.st.projects[b.ProjectID]
+		if tx.st.branchDel[id] || !ok || p.DeletedAt != nil || b.Default || b.Protected ||
+			b.ExpiresAt == nil || b.ExpiresAt.After(now) {
+			continue
+		}
+		if has, _ := tx.HasChildBranches(ctx, id); has {
+			continue
+		}
+		out = append(out, b)
+	}
+	slices.SortFunc(out, func(a, b core.Branch) int {
+		if c := a.ExpiresAt.Compare(*b.ExpiresAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // HasChildBranches implements core.Tx.
 func (tx *Tx) HasChildBranches(_ context.Context, id string) (bool, error) {
 	for bid, b := range tx.st.branches {

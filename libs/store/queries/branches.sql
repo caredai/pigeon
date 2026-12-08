@@ -51,9 +51,18 @@ WHERE id = @id AND current_timeline_id = @old_timeline_id AND deleted_at IS NULL
 -- name: SoftDeleteBranch :execrows
 UPDATE branches SET deleted_at = @deleted_at, updated_at = @deleted_at WHERE id = @id AND deleted_at IS NULL;
 
+-- The branch-expiry sweep: live branches of live projects whose expiry
+-- passed, without live children. The schema already keeps expires_at off
+-- default and protected branches; the filter repeats it so such a row can
+-- never block the batch.
 -- name: ListExpiredBranches :many
-SELECT id, project_id FROM branches
-WHERE expires_at <= @now AND deleted_at IS NULL ORDER BY expires_at LIMIT @batch;
+SELECT * FROM branches b
+WHERE b.expires_at <= @now AND b.deleted_at IS NULL
+  AND NOT b.is_default AND NOT b.protected
+  AND EXISTS (SELECT 1 FROM projects p WHERE p.id = b.project_id AND p.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM branches c WHERE c.parent_id = b.id AND c.deleted_at IS NULL)
+ORDER BY b.expires_at, b.id
+LIMIT @batch;
 
 -- name: UpdateBranch :execrows
 UPDATE branches

@@ -215,8 +215,13 @@ func (q *Queries) ListBranches(ctx context.Context, projectID uuid.UUID) ([]Bran
 }
 
 const listExpiredBranches = `-- name: ListExpiredBranches :many
-SELECT id, project_id FROM branches
-WHERE expires_at <= $1 AND deleted_at IS NULL ORDER BY expires_at LIMIT $2
+SELECT id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, archived, expires_at, ttl_seconds, created_at, updated_at, deleted_at FROM branches b
+WHERE b.expires_at <= $1 AND b.deleted_at IS NULL
+  AND NOT b.is_default AND NOT b.protected
+  AND EXISTS (SELECT 1 FROM projects p WHERE p.id = b.project_id AND p.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM branches c WHERE c.parent_id = b.id AND c.deleted_at IS NULL)
+ORDER BY b.expires_at, b.id
+LIMIT $2
 `
 
 type ListExpiredBranchesParams struct {
@@ -224,21 +229,35 @@ type ListExpiredBranchesParams struct {
 	Batch int32
 }
 
-type ListExpiredBranchesRow struct {
-	ID        uuid.UUID
-	ProjectID uuid.UUID
-}
-
-func (q *Queries) ListExpiredBranches(ctx context.Context, arg ListExpiredBranchesParams) ([]ListExpiredBranchesRow, error) {
+// The branch-expiry sweep: live branches of live projects whose expiry
+// passed, without live children. The schema already keeps expires_at off
+// default and protected branches; the filter repeats it so such a row can
+// never block the batch.
+func (q *Queries) ListExpiredBranches(ctx context.Context, arg ListExpiredBranchesParams) ([]Branch, error) {
 	rows, err := q.db.Query(ctx, listExpiredBranches, arg.Now, arg.Batch)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListExpiredBranchesRow{}
+	items := []Branch{}
 	for rows.Next() {
-		var i ListExpiredBranchesRow
-		if err := rows.Scan(&i.ID, &i.ProjectID); err != nil {
+		var i Branch
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Name,
+			&i.Kind,
+			&i.ParentID,
+			&i.CurrentTimelineID,
+			&i.IsDefault,
+			&i.Protected,
+			&i.Archived,
+			&i.ExpiresAt,
+			&i.TtlSeconds,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -969,5 +970,82 @@ func TestCoreStoreRecoverProject(t *testing.T) {
 	}
 	if err := in(func(tx core.Tx) error { return tx.RecoverProject(ctx, p.ID, later) }); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("recover a purged project: %v", err)
+	}
+}
+
+func TestCoreStoreExpiredBranches(t *testing.T) {
+	s := newCoreStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	p := core.Project{
+		ID: uuid.Must(uuid.NewV7()).String(), Name: "x", RegionID: "local", TenantID: pgident.NewTenantID(),
+		PgVersion: 19, CreatedAt: now, UpdatedAt: now,
+	}
+	branch := func(name, parent string, ttl time.Duration) core.Branch {
+		b := core.Branch{
+			ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: name, Kind: core.BranchStandard,
+			ParentID: parent, CurrentTimelineID: pgident.NewTimelineID(), Default: parent == "", CreatedAt: now, UpdatedAt: now,
+		}
+		if err := b.SetExpiry(ttl, now, false); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	main := branch("main", "", 0)
+	a := branch("a", main.ID, time.Hour)
+	b := branch("b", main.ID, time.Hour)
+	c := branch("c", b.ID, 0) // makes b a parent, which the sweep skips
+	d := branch("d", main.ID, 3*time.Hour)
+	in := func(fn func(tx core.Tx) error) error { return s.InTx(ctx, fn) }
+	err := in(func(tx core.Tx) error {
+		if err := tx.CreateProject(ctx, &p); err != nil {
+			return err
+		}
+		for _, br := range []*core.Branch{&main, &a, &b, &c, &d} {
+			tl := core.Timeline{ID: br.CurrentTimelineID, ProjectID: p.ID, CreatedAt: now}
+			if err := tx.CreateTimeline(ctx, &tl); err != nil {
+				return err
+			}
+			if err := tx.CreateBranch(ctx, br); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired := func(limit int) []string {
+		t.Helper()
+		var ids []string
+		err := in(func(tx core.Tx) error {
+			bs, err := tx.ListExpiredBranches(ctx, now.Add(2*time.Hour), limit)
+			for _, br := range bs {
+				ids = append(ids, br.ID)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	if got := expired(10); !slices.Equal(got, []string{a.ID}) {
+		t.Errorf("with a child: %v", got)
+	}
+	if err := in(func(tx core.Tx) error { return tx.SoftDeleteBranch(ctx, c.ID, now) }); err != nil {
+		t.Fatal(err)
+	}
+	if got := expired(10); !slices.Equal(got, []string{a.ID, b.ID}) {
+		t.Errorf("without the child: %v", got)
+	}
+	if got := expired(1); !slices.Equal(got, []string{a.ID}) {
+		t.Errorf("limit: %v", got)
+	}
+	if err := in(func(tx core.Tx) error { return tx.SoftDeleteProject(ctx, p.ID, now) }); err != nil {
+		t.Fatal(err)
+	}
+	if got := expired(10); len(got) != 0 {
+		t.Errorf("deleted project: %v", got)
 	}
 }

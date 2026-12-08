@@ -587,6 +587,23 @@ func (t *Tx) HasChildBranches(ctx context.Context, id string) (bool, error) {
 	return ok, mapErr(err, "children of branch %s", id)
 }
 
+// ListExpiredBranches implements core.Tx.
+func (t *Tx) ListExpiredBranches(ctx context.Context, now time.Time, limit int) ([]core.Branch, error) {
+	rows, err := t.q.ListExpiredBranches(ctx, db.ListExpiredBranchesParams{Now: &now, Batch: int32(min(limit, 1<<20))})
+	if err != nil {
+		return nil, mapErr(err, "list expired branches")
+	}
+	out := make([]core.Branch, 0, len(rows))
+	for _, r := range rows {
+		b, err := toBranch(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
 // UpdateBranch implements core.Tx.
 func (t *Tx) UpdateBranch(ctx context.Context, b *core.Branch) error {
 	id, err := parseID("branch", b.ID)

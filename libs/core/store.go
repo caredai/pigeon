@@ -109,6 +109,11 @@ type Tx interface {
 	CountBranches(ctx context.Context, projectID string) (BranchCounts, error)
 	// HasChildBranches reports whether a branch has live children.
 	HasChildBranches(ctx context.Context, id string) (bool, error)
+	// ListExpiredBranches returns up to limit live branches of live
+	// projects whose ExpiresAt is not after now and that are neither
+	// default nor protected and have no live children, earliest expiry
+	// first.
+	ListExpiredBranches(ctx context.Context, now time.Time, limit int) ([]Branch, error)
 	// UpdateBranch writes the mutable fields of a live branch: Name,
 	// Protected, ExpiresAt, TTL and UpdatedAt.
 	UpdateBranch(ctx context.Context, b *Branch) error

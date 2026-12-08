@@ -82,6 +82,7 @@
 - **Kubernetes 版本风险**：neon-autoscaling 基线锁定 1.31，已超出上游社区支持期，生产集群只能依赖托管云厂商的延长支持。Phase 1b 内需定案：等待上游 autoscaling 升级，或在 fork 中按其 `UPDATING-K8S.md` 自行升级（`go.mod`、调度器插件、cluster-autoscaler 补丁），并为升级建立 kind/k3d 回归测试。
 - mTLS/JWKS 鉴权；`ProjectLimits` 全量字段校验。
 - `deploy/helm/pigeon` & `deploy/helm/neon`：生产级 Kubernetes Helm Charts（Kubernetes 版本跟随 neon-autoscaling 基线，当前 1.31；含 Valkey 高可用、`neonvm-vxlan-controller` + Multus、`generic-device-plugin`、出站 NAT IP 规划）。
+  - 状态 2026-12-08：两个 Chart 都已完成（architecture §6）。`deploy/helm/pigeon` 把 `api`/`worker` 部署为两个独立的 Deployment，包含 pre-upgrade 迁移 Job（先 Atlas 后 River）、API/hooks/metering 三个 Service、metering 的 NetworkPolicy、NeonVM RBAC，ServiceMonitor 可选。它已安装到 k3d 集群（Kubernetes 1.31.6）上，验证了迁移 Job、探针、令牌鉴权、NetworkPolicy（由 Cilium 执行）和 RBAC。`deploy/helm/neon` 包含 storage controller、按可用区划分的 pageserver 和 safekeeper、proxy、broker、`endpoint_storage` 和 autoscaler-agent 的 ConfigMap；它在同一集群上用本地镜像成功注册了一个 pageserver 和三个 safekeeper（本地镜像不含 `endpoint_storage`，因此没有运行它）。NeonVM、Multus、`neonvm-vxlan-controller` 和 `generic-device-plugin` 仍直接使用 neon-autoscaling 的渲染清单，出站 NAT IP 规划写在 neon Chart 的 README 中。高可用 Valkey 只按 URL 引用，没有打包进 Chart。未完成：没有通过这两个 Chart 启动 Compute；ServiceMonitor 只做了渲染，没有应用（测试集群没有 Prometheus Operator）；storage controller 和 broker 都只有一个副本。
 
 **退出标准**：冷启动唤醒 p99 达到数百毫秒级目标（Phase 1b 内定具体值）；控制面 `api` 副本滚动升级期间 Proxy 鉴权不中断；冻结后 Proxy 鉴权在秒级内全部拒绝。
 

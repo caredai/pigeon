@@ -24,6 +24,8 @@ require (
 	github.com/caredai/pigeon/libs/webhooks v0.0.0-00010101000000-000000000000
 	github.com/exaring/otelpgx v0.14.0
 	github.com/jackc/pgx/v5 v5.13.0
+	github.com/prometheus/client_model v0.6.3
+	github.com/prometheus/common v0.74.0
 	github.com/riverqueue/river/rivertype v0.51.2
 	github.com/riverqueue/rivercontrib/otelriver v0.12.0
 	github.com/spf13/cobra v1.10.2
@@ -38,6 +40,7 @@ require (
 	go.opentelemetry.io/otel/sdk/log v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
+	go.opentelemetry.io/proto/otlp v1.11.1
 	google.golang.org/protobuf v1.36.12
 )
 
@@ -87,8 +90,6 @@ require (
 	github.com/pandatix/go-abnf v0.5.5 // indirect
 	github.com/pmezard/go-difflib v1.0.0 // indirect
 	github.com/prometheus/client_golang v1.25.0 // indirect
-	github.com/prometheus/client_model v0.6.3 // indirect
-	github.com/prometheus/common v0.74.0 // indirect
 	github.com/prometheus/otlptranslator v1.0.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/riverqueue/river v0.51.2 // indirect
@@ -114,7 +115,6 @@ require (
 	go.opentelemetry.io/otel/exporters/stdout/stdoutlog v1.48.0 // indirect
 	go.opentelemetry.io/otel/exporters/stdout/stdoutmetric v1.48.0 // indirect
 	go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.48.0 // indirect
-	go.opentelemetry.io/proto/otlp v1.11.1 // indirect
 	go.opentelemetry.io/proto/slim/otlp v1.11.1 // indirect
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect

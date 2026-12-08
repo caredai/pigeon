@@ -236,3 +236,40 @@ func TestEndpointPgSettings(t *testing.T) {
 		t.Fatalf("settings after clear: %v", cc.Settings)
 	}
 }
+
+func TestTelemetryTargets(t *testing.T) {
+	e := newTelemetryEnv(t, false, fakeBox{})
+	ctx := context.Background()
+	a, b := e.newProject(t), e.newProject(t)
+	if _, err := e.cpu.WakeCompute(ctx, a.Endpoint.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{a.Project.ID, b.Project.ID} {
+		if _, err := e.svc.SetTelemetryExport(ctx, noIdem, control.SetTelemetryExportInput{
+			ProjectID: p, OTLPEndpoint: "https://otel.example.com", Metrics: true, Headers: map[string]string{"X-Key": p},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ts, err := e.svc.TelemetryTargets(ctx)
+	if err != nil || len(ts) != 2 {
+		t.Fatalf("targets: %v %v", ts, err)
+	}
+	for _, tt := range ts {
+		if tt.Err != nil || tt.Headers["X-Key"] != tt.Export.ProjectID || tt.Export.SealedHeaders != nil {
+			t.Errorf("target %s: %+v", tt.Export.ProjectID, tt)
+		}
+		want := 0
+		if tt.Export.ProjectID == a.Project.ID {
+			want = 1
+		}
+		if len(tt.Endpoints) != want {
+			t.Errorf("target %s: endpoints %v", tt.Export.ProjectID, tt.Endpoints)
+		}
+	}
+	// A server without the key cannot open the headers.
+	nokey := control.New(e.store, e.jobs, control.Config{RegionID: "local", RoleSecret: controltest.RoleSecret()})
+	if ts, err := nokey.TelemetryTargets(ctx); err != nil || len(ts) != 2 || ts[0].Err == nil {
+		t.Fatalf("without key: %v %v", ts, err)
+	}
+}

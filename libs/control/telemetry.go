@@ -194,6 +194,65 @@ func (s *Service) DeleteTelemetryExport(ctx context.Context, idem Idempotency, p
 	})
 }
 
+// TelemetryTarget is what the tenant telemetry pipeline needs of one
+// project: its export with the header values, and its endpoints.
+type TelemetryTarget struct {
+	Export  core.TelemetryExport
+	Headers map[string]string
+	// Endpoints are the project's endpoints whose compute may be running
+	// (starting, active, restarting or suspending).
+	Endpoints []core.Endpoint
+	// Err is set when the headers cannot be opened (for example, the
+	// secrets key changed); the project should not be exported to.
+	Err error
+}
+
+// telemetryPage is how many exports TelemetryTargets reads per
+// transaction.
+const telemetryPage = 200
+
+// TelemetryTargets returns the telemetry export of every live project,
+// in project ID order. It reads them in pages, each in its own
+// transaction.
+func (s *Service) TelemetryTargets(ctx context.Context) ([]TelemetryTarget, error) {
+	var out []TelemetryTarget
+	after := ""
+	for {
+		page, err := read(s, ctx, func(tx core.Tx) ([]TelemetryTarget, error) {
+			es, err := tx.ListTelemetryExports(ctx, after, telemetryPage)
+			if err != nil {
+				return nil, err
+			}
+			page := make([]TelemetryTarget, 0, len(es))
+			for _, e := range es {
+				eps, err := tx.ListEndpoints(ctx, e.ProjectID, "")
+				if err != nil {
+					return nil, err
+				}
+				t := TelemetryTarget{Export: e}
+				for _, ep := range eps {
+					switch ep.State {
+					case core.ComputeStarting, core.ComputeActive, core.ComputeRestarting, core.ComputeSuspending:
+						t.Endpoints = append(t.Endpoints, ep)
+					}
+				}
+				t.Headers, t.Err = OpenTelemetryHeaders(s.cfg.Secrets, &e)
+				t.Export.SealedHeaders = nil
+				page = append(page, t)
+			}
+			return page, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page...)
+		if len(page) < telemetryPage {
+			return out, nil
+		}
+		after = page[len(page)-1].Export.ProjectID
+	}
+}
+
 // scheduleProjectApplyConfig schedules apply_config for every endpoint of
 // the project whose compute is starting, active or restarting. Idle
 // computes pull the current spec when they start.

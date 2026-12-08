@@ -33,6 +33,8 @@ import (
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/operation/v1/operationv1connect"
 	projectv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1/projectv1connect"
+	snapshotv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/snapshot/v1"
+	"github.com/caredai/pigeon/libs/proto/gen/pigeon/snapshot/v1/snapshotv1connect"
 )
 
 // EnvE2E opts in to the end-to-end test.
@@ -108,6 +110,7 @@ type stack struct {
 	branches  branchv1connect.BranchServiceClient
 	endpoints endpointv1connect.EndpointServiceClient
 	ops       operationv1connect.OperationServiceClient
+	snapshots snapshotv1connect.SnapshotServiceClient
 }
 
 // storconTokens mints a short-lived token per storage controller call,
@@ -173,6 +176,7 @@ func newStack(t *testing.T) *stack {
 	s.branches = branchv1connect.NewBranchServiceClient(hc, s.api, auth)
 	s.endpoints = endpointv1connect.NewEndpointServiceClient(hc, s.api, auth)
 	s.ops = operationv1connect.NewOperationServiceClient(hc, s.api, auth)
+	s.snapshots = snapshotv1connect.NewSnapshotServiceClient(hc, s.api, auth)
 	return s
 }
 
@@ -788,4 +792,160 @@ func TestSchemaOnly(t *testing.T) {
 	if err := bc.QueryRow(ctx, "SELECT count(*) FROM app.sad").Scan(&sad); err != nil || sad != 1 {
 		t.Errorf("view on the schema-only branch: %d %v", sad, err)
 	}
+}
+
+// TestSnapshots takes a snapshot of the root branch, writes more, and
+// restores the snapshot to a new branch and onto the root branch (which
+// keeps a backup branch with the later writes); then deletes the
+// snapshot.
+func TestSnapshots(t *testing.T) {
+	s := newStack(t)
+	ctx := context.Background()
+	pgVersion := integer(t, "PIGEON_E2E_PG_VERSION", 19)
+
+	created, err := s.projects.CreateProject(ctx, projectv1.CreateProjectRequest_builder{
+		Name:      proto.String(fmt.Sprintf("e2e-snapshot-%d", time.Now().Unix())),
+		PgVersion: proto.Int32(int32(pgVersion)),
+		Limits:    projectv1.ProjectLimits_builder{MaxCu: proto.Float64(2), MaxSnapshots: proto.Int32(5)}.Build(),
+		Defaults: projectv1.ProjectDefaults_builder{
+			MinCu: proto.Float64(0.25), MaxCu: proto.Float64(1),
+			SuspendTimeoutSeconds: proto.Int64(int64(suspendTimeout / time.Second)),
+		}.Build(),
+	}.Build())
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	projectID, mainID, epID := created.GetProject().GetId(), created.GetBranch().GetId(), created.GetEndpoint().GetId()
+	t.Cleanup(func() {
+		_, err := s.projects.DeleteProject(context.Background(), projectv1.DeleteProjectRequest_builder{ProjectId: proto.String(projectID)}.Build())
+		if err != nil {
+			t.Errorf("delete project %s: %v", projectID, err)
+		}
+	})
+	waitOps := func(what string, ops []*operationv1.Operation) {
+		t.Helper()
+		start := time.Now()
+		octx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		if err := s.wait(octx, projectID, ops, 200*time.Millisecond); err != nil {
+			t.Fatalf("%s operations: %v", what, err)
+		}
+		t.Logf("%s finished in %v", what, time.Since(start))
+	}
+	waitOps("project", created.GetOperations())
+	var uri string
+	for _, u := range created.GetConnectionUris() {
+		if !u.GetPooled() {
+			uri = u.GetUri()
+		}
+	}
+	pu, err := url.Parse(uri)
+	if err != nil || created.GetPassword() == "" {
+		t.Fatalf("CreateProject returned no usable connection URI (%v)", err)
+	}
+	domain := strings.TrimPrefix(pu.Hostname(), epID+".")
+	open := func(endpointID string) *pgx.Conn {
+		c, _ := s.conn(ctx, t, pgident.ConnString(created.GetRole().GetName(), created.GetPassword(), endpointID,
+			domain, created.GetDatabase().GetName(), false))
+		return c
+	}
+
+	c := open(epID)
+	exec(ctx, t, c, "CREATE TABLE e2e (id int PRIMARY KEY, note text)")
+	exec(ctx, t, c, "INSERT INTO e2e SELECT g, 'before' FROM generate_series(1, 100) g")
+
+	// A snapshot of the head, then more writes.
+	sn, err := s.snapshots.CreateSnapshot(ctx, snapshotv1.CreateSnapshotRequest_builder{
+		ProjectId: proto.String(projectID), BranchId: proto.String(mainID), Name: proto.String("before"),
+	}.Build())
+	if err != nil {
+		t.Fatalf("create snapshot: %v", err)
+	}
+	waitOps("create snapshot", sn.GetOperations())
+	snapshotID := sn.GetSnapshot().GetId()
+	got, err := s.snapshots.GetSnapshot(ctx, snapshotv1.GetSnapshotRequest_builder{
+		ProjectId: proto.String(projectID), SnapshotId: proto.String(snapshotID),
+	}.Build())
+	if err != nil || got.GetSnapshot().GetState() != snapshotv1.State_STATE_READY || got.GetSnapshot().GetLsn() == "" {
+		t.Fatalf("snapshot after create: %v %v", got, err)
+	}
+	t.Logf("snapshot %s at %s", snapshotID, got.GetSnapshot().GetLsn())
+	exec(ctx, t, c, "INSERT INTO e2e SELECT g, 'after' FROM generate_series(101, 150) g")
+	_ = c.Close(ctx)
+
+	// Restore to a new root branch: it sees only the snapshot's rows.
+	rn, err := s.snapshots.RestoreSnapshot(ctx, snapshotv1.RestoreSnapshotRequest_builder{
+		ProjectId: proto.String(projectID), SnapshotId: proto.String(snapshotID), Name: proto.String("restored"),
+		Endpoint: endpointv1.ComputeSettings_builder{
+			SuspendTimeoutSeconds: proto.Int64(int64(suspendTimeout / time.Second)),
+		}.Build(),
+	}.Build())
+	if err != nil {
+		t.Fatalf("restore to a new branch: %v", err)
+	}
+	if rn.GetBranch().GetParentId() != "" || len(rn.GetEndpoints()) != 1 {
+		t.Fatalf("restored branch: %v", rn)
+	}
+	waitOps("restore to a new branch", rn.GetOperations())
+	rc := open(rn.GetEndpoints()[0].GetId())
+	if n := count(ctx, t, rc); n != 100 {
+		t.Errorf("restored branch sees %d rows, want 100", n)
+	}
+	exec(ctx, t, rc, "INSERT INTO e2e VALUES (1000, 'restored')")
+	_ = rc.Close(ctx)
+
+	// Restore onto the root branch: its compute restarts on the
+	// snapshot's data, and the backup branch keeps the later writes.
+	ro, err := s.snapshots.RestoreSnapshot(ctx, snapshotv1.RestoreSnapshotRequest_builder{
+		ProjectId: proto.String(projectID), SnapshotId: proto.String(snapshotID),
+		TargetBranchId: proto.String(mainID), PreserveUnderName: proto.String("main-before-restore"),
+	}.Build())
+	if err != nil {
+		t.Fatalf("restore onto the root branch: %v", err)
+	}
+	waitOps("restore onto the root branch", ro.GetOperations())
+	mc := open(epID)
+	if n := count(ctx, t, mc); n != 100 {
+		t.Errorf("root branch after restore sees %d rows, want 100", n)
+	}
+	_ = mc.Close(ctx)
+	brs, err := s.branches.ListBranches(ctx, branchv1.ListBranchesRequest_builder{ProjectId: proto.String(projectID)}.Build())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := ""
+	for _, b := range brs.GetBranches() {
+		if b.GetName() == "main-before-restore" {
+			backup = b.GetId()
+		}
+	}
+	if backup == "" {
+		t.Fatalf("no backup branch: %v", brs)
+	}
+	be, err := s.endpoints.CreateEndpoint(ctx, endpointv1.CreateEndpointRequest_builder{
+		ProjectId: proto.String(projectID), BranchId: proto.String(backup),
+	}.Build())
+	if err != nil {
+		t.Fatalf("endpoint on the backup branch: %v", err)
+	}
+	waitOps("backup endpoint", be.GetOperations())
+	bc := open(be.GetEndpoint().GetId())
+	if n := count(ctx, t, bc); n != 150 {
+		t.Errorf("backup branch sees %d rows, want 150", n)
+	}
+	_ = bc.Close(ctx)
+
+	// Deleting the snapshot leaves the restored branches working.
+	del, err := s.snapshots.DeleteSnapshot(ctx, snapshotv1.DeleteSnapshotRequest_builder{
+		ProjectId: proto.String(projectID), SnapshotId: proto.String(snapshotID),
+	}.Build())
+	if err != nil {
+		t.Fatalf("delete snapshot: %v", err)
+	}
+	waitOps("delete snapshot", del.GetOperations())
+	rc = open(rn.GetEndpoints()[0].GetId())
+	if n := count(ctx, t, rc); n != 101 {
+		t.Errorf("restored branch after the snapshot's deletion sees %d rows, want 101", n)
+	}
+	_ = rc.Close(ctx)
 }

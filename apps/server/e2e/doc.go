@@ -14,7 +14,11 @@
 // timelines on, with its generation: Pigeon recorded them at timeline
 // creation and the compute spec took them from there. notify-attach is
 // exercised but not asserted: the pageserver address it reports is the
-// same as the fallback (--pageserver-url).
+// same as the fallback (--pageserver-url). TestSnapshots takes a snapshot
+// of a root branch, writes more, restores it to a new branch
+// (detach_ancestor makes that timeline a root in storage) and onto the
+// root branch, checks that the backup branch keeps the later writes, and
+// deletes the snapshot.
 //
 // The test runs only with PIGEON_TEST_E2E=1, and skips when the Neon
 // storage image or the compute image is not present locally. It never

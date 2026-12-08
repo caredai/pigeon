@@ -35,8 +35,9 @@ func ParseLsn(s string) (Lsn, error) {
 	return Lsn(h<<32 | l), nil
 }
 
-// String returns the "X/Y" form, upper-case hex without padding, as
-// pg_current_wal_lsn() prints it.
+// String returns the "X/Y" form in upper-case hex without padding, as Neon
+// prints it (utils::lsn::Lsn) and PostgreSQL up to 18 did. PostgreSQL 19
+// pads the low half to eight digits ("0/014FC6C0"); ParseLsn reads both.
 func (l Lsn) String() string {
 	return fmt.Sprintf("%X/%X", uint64(l)>>32, uint64(l)&0xFFFFFFFF)
 }

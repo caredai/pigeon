@@ -310,3 +310,43 @@ func TestStorageDeleteTimelineWithChildren(t *testing.T) {
 		}
 	}
 }
+
+func TestStorageLeaseLsn(t *testing.T) {
+	// storcon passes the pageserver's 500 through as 409 with the
+	// pageserver's message (service.rs passthrough_api_error).
+	below := `{"msg":"node 1 500 Internal Server Error: 500 Internal Server Error invalid lsn lease request at 0/1000028: tried to request an lsn lease for an lsn below the planned gc cutoff. requested at 0/1000028 planned gc cutoff 0/2000000"}`
+	for name, tc := range map[string]struct {
+		status  int
+		resp    string
+		wantErr error
+	}{
+		"ok":           {200, `null`, nil},
+		"below cutoff": {409, below, core.ErrStorageRejected},
+		"below 500":    {500, below, core.ErrStorageRejected},
+		"404":          {404, `{"msg":"Tenant not found"}`, core.ErrNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, rec := server(t, tc.status, tc.resp)
+			err := NewStorage(c).LeaseLsn(context.Background(), tenant, timeline, 0x1000028)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err %v, want %v", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec.method != "POST" || rec.path != timelinePath(tenant, timeline)+"/lsn_lease" ||
+				rec.body["lsn"] != "0/1000028" || rec.auth != "Bearer tok" {
+				t.Fatalf("%+v", rec)
+			}
+		})
+	}
+	// Anything else, such as a shard that does not answer, is retryable.
+	c, _ := server(t, 503, `{"msg":"node 1 error sending request"}`)
+	err := NewStorage(c).LeaseLsn(context.Background(), tenant, timeline, 0x1000028)
+	if err == nil || errors.Is(err, core.ErrStorageRejected) || errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("503: %v", err)
+	}
+}

@@ -32,6 +32,11 @@ type Storage interface {
 	// still has child timelines, for example while a child's deletion is
 	// under way, with a retryable error.
 	DeleteTimeline(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) error
+	// LeaseLsn holds lsn of timeline against GC on every shard for a few
+	// minutes, so a timeline branched there right after cannot lose its
+	// history; leasing it again extends the lease. An LSN storage no
+	// longer holds wraps ErrStorageRejected.
+	LeaseLsn(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID, lsn pgident.Lsn) error
 }
 
 // TenantConfig is the tenant config Pigeon manages.

@@ -284,6 +284,18 @@ func (c *Client) DetachAncestor(ctx context.Context, tenant pgident.TenantID, ti
 	return c.do(ctx, http.MethodPut, timelinePath(tenant, timeline)+"/detach_ancestor", ScopePageServerAPI, nil, nil)
 }
 
+// LeaseLsn leases lsn on every shard of a timeline (POST
+// /v1/tenant/:tenant_id/timeline/:timeline_id/lsn_lease,
+// storage_controller/src/http.rs handle_tenant_timeline_lsn_lease), so GC
+// keeps the history a branch at lsn needs for lsn_lease_length (default 10
+// minutes, LsnLease::DEFAULT_LENGTH). An existing lease is extended; a new
+// one is refused below the applied or planned GC cutoff
+// (pageserver/src/tenant/timeline.rs make_lsn_lease).
+func (c *Client) LeaseLsn(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID, lsn pgident.Lsn) error {
+	return c.do(ctx, http.MethodPost, timelinePath(tenant, timeline)+"/lsn_lease", ScopePageServerAPI,
+		map[string]string{"lsn": lsn.String()}, nil)
+}
+
 // LsnKind classifies the result of an LSN-by-timestamp lookup.
 type LsnKind string
 

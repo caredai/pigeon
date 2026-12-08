@@ -161,6 +161,24 @@ func hasChildTimelines(err error) bool {
 		strings.Contains(e.Msg, "has child timelines")
 }
 
+// LeaseLsn implements core.Storage. storcon fans the lease out to every
+// shard (service.rs tenant_timeline_lsn_lease) and passes a pageserver
+// refusal through as 409, or 500 when it cannot classify it
+// (passthrough_api_error); the refusal below the GC cutoff wraps
+// core.ErrStorageRejected whatever the status, 404 core.ErrNotFound, and
+// everything else stays retryable.
+func (s *Storage) LeaseLsn(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID, lsn pgident.Lsn) error {
+	err := s.Client.LeaseLsn(ctx, tenant, timeline, lsn)
+	var e *Error
+	if errors.As(err, &e) && strings.Contains(e.Msg, "lsn lease for an lsn below") {
+		return fmt.Errorf("%w: LSN %s of timeline %s is below the GC cutoff: %w", core.ErrStorageRejected, lsn, timeline, err)
+	}
+	if IsNotFound(err) {
+		return mapErr(err)
+	}
+	return err
+}
+
 var _ core.HistoryReader = (*Storage)(nil)
 
 // LsnByTimestamp implements core.HistoryReader through storcon's tenant

@@ -19,6 +19,7 @@ type Storage struct {
 	tenants   map[pgident.TenantID]core.TenantConfig
 	timelines map[pgident.TenantID]map[pgident.TimelineID]core.TimelineSpec
 	branchLsn map[pgident.TimelineID]pgident.Lsn
+	leases    map[pgident.TimelineID]pgident.Lsn
 	// Head is the LSN a branch from the head starts at.
 	Head pgident.Lsn
 	// Err, if set, is called before each call with the method name; a
@@ -178,4 +179,30 @@ func (s *Storage) DeleteTimeline(_ context.Context, tenant pgident.TenantID, tim
 	}
 	delete(s.timelines[tenant], timeline)
 	return nil
+}
+
+// LeaseLsn implements core.Storage: it checks the timeline exists and
+// records the lease.
+func (s *Storage) LeaseLsn(_ context.Context, tenant pgident.TenantID, timeline pgident.TimelineID, lsn pgident.Lsn) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.begin("LeaseLsn"); err != nil {
+		return err
+	}
+	if _, ok := s.timelines[tenant][timeline]; !ok {
+		return fmt.Errorf("%w: timeline %s", core.ErrNotFound, timeline)
+	}
+	if s.leases == nil {
+		s.leases = map[pgident.TimelineID]pgident.Lsn{}
+	}
+	s.leases[timeline] = lsn
+	return nil
+}
+
+// Lease returns the LSN last leased on a timeline and whether there is one.
+func (s *Storage) Lease(timeline pgident.TimelineID) (pgident.Lsn, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lsn, ok := s.leases[timeline]
+	return lsn, ok
 }

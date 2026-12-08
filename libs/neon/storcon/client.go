@@ -344,6 +344,29 @@ type Node struct {
 	ListenHTTPPort     uint16 `json:"listen_http_port"`
 }
 
+// Safekeeper is SafekeeperDescribeResponse
+// (libs/pageserver_api/src/controller_api.rs), the fields Pigeon reads.
+// Port is the libpq port computes connect to: storage_controller hands
+// host:port to computes as the member's pg_port
+// (storage_controller/src/safekeeper.rs get_safekeeper_id).
+type Safekeeper struct {
+	ID                 uint64 `json:"id"`
+	Host               string `json:"host"`
+	Port               int32  `json:"port"`
+	HTTPPort           int32  `json:"http_port"`
+	AvailabilityZoneID string `json:"availability_zone_id"`
+}
+
+// GetSafekeeper describes a safekeeper (GET /control/v1/safekeeper/:id,
+// Infra scope).
+func (c *Client) GetSafekeeper(ctx context.Context, id uint64) (*Safekeeper, error) {
+	var sk Safekeeper
+	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/control/v1/safekeeper/%d", id), ScopeInfra, nil, &sk); err != nil {
+		return nil, err
+	}
+	return &sk, nil
+}
+
 // GetNode describes a pageserver (GET /control/v1/node/:node_id, Infra
 // scope).
 func (c *Client) GetNode(ctx context.Context, id uint64) (*Node, error) {

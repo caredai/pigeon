@@ -177,6 +177,31 @@ func TestGetTimelineAndNode(t *testing.T) {
 	}
 }
 
+func TestGetSafekeeper(t *testing.T) {
+	var scope Scope
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/control/v1/safekeeper/3" {
+			http.NotFound(w, r)
+			return
+		}
+		// SafekeeperDescribeResponse as storage_controller encodes it.
+		_, _ = io.WriteString(w, `{"id":3,"region_id":"local","version":1,"host":"sk-3","port":5454,"http_port":7676,
+			"https_port":null,"availability_zone_id":"az-1","scheduling_policy":"active"}`)
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{BaseURL: srv.URL, Tokens: scopeRecorder{&scope}}
+	sk, err := c.GetSafekeeper(context.Background(), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scope != ScopeInfra || *sk != (Safekeeper{ID: 3, Host: "sk-3", Port: 5454, HTTPPort: 7676, AvailabilityZoneID: "az-1"}) {
+		t.Fatalf("%s %+v", scope, sk)
+	}
+	if _, err := c.GetSafekeeper(context.Background(), 4); err == nil {
+		t.Fatal("unknown safekeeper")
+	}
+}
+
 type scopeRecorder struct{ last *Scope }
 
 func (s scopeRecorder) Token(_ context.Context, scope Scope) (string, error) {

@@ -282,8 +282,8 @@ func cacheFor(cfg Config, pool *pgxpool.Pool, p *process, log *slog.Logger) (*ca
 }
 
 // periodicTasks are the worker's periodic sweeps: the compute sweeps
-// (architecture §4.4), the project purge and the stuck-operation sweep
-// (§4.3). sweeper and client return the Sweeper and the jobs client, which
+// (architecture §4.4), the project purge and the branch expiry (§4.1) and
+// the stuck-operation sweep (§4.3). sweeper and client return the Sweeper and the jobs client, which
 // are built after the task list.
 func periodicTasks(cfg Config, sweeper func() *control.Sweeper, client func() *jobs.Client, log *slog.Logger) []jobs.PeriodicTask {
 	var tasks []jobs.PeriodicTask
@@ -302,6 +302,7 @@ func periodicTasks(cfg Config, sweeper func() *control.Sweeper, client func() *j
 	add("scale_to_zero", cfg.ScaleToZeroInterval, func(ctx context.Context) (int, error) { return sweeper().SuspendIdle(ctx) })
 	add("compute_reaper", cfg.ReaperInterval, func(ctx context.Context) (int, error) { return sweeper().Reap(ctx) })
 	add("project_purge", cfg.PurgeInterval, func(ctx context.Context) (int, error) { return sweeper().Purge(ctx) })
+	add("branch_expiry", cfg.BranchExpiryInterval, func(ctx context.Context) (int, error) { return sweeper().ExpireBranches(ctx) })
 	add("stuck_operations", cfg.StuckOperationInterval, func(ctx context.Context) (int, error) {
 		return client().FailStuckOperations(ctx, cfg.StuckOperationAfter)
 	})

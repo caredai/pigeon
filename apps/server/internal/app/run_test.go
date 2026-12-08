@@ -58,7 +58,8 @@ func TestAssembleAndServe(t *testing.T) {
 	cfg.Storage.ControllerURL = storconSrv.URL
 	cfg.Cache = CacheConfig{Size: 100, TTL: time.Minute, ValkeyURL: os.Getenv(dockertest.EnvValkeyURL)}
 	cfg.ScaleToZeroInterval, cfg.ReaperInterval, cfg.ComputeStaleAfter = time.Second, time.Second, 2*cfg.WakeTimeout
-	cfg.PurgeInterval, cfg.StuckOperationInterval, cfg.StuckOperationAfter = time.Second, time.Second, time.Minute
+	cfg.PurgeInterval, cfg.BranchExpiryInterval = time.Second, time.Second
+	cfg.StuckOperationInterval, cfg.StuckOperationAfter = time.Second, time.Minute
 
 	// The schema exists, but Atlas has not recorded it: startup refuses.
 	pool, err := openPool(ctx, cfg.DatabaseURL)
@@ -310,9 +311,9 @@ func checkAPI(t *testing.T, base, token string, create bool) {
 // may fail when no Docker daemon answers the reaper; it still ran.
 func checkSweeps(t *testing.T, pool *pgxpool.Pool, riverSchema string, since time.Time) {
 	t.Helper()
-	// The compute sweeps, the project purge and the stuck-operation sweep,
-	// each completed at least once.
-	const want = 4
+	// The compute sweeps, the project purge, the branch expiry and the
+	// stuck-operation sweep, each completed at least once.
+	const want = 5
 	q := "SELECT count(DISTINCT args->>'task') FROM " + pgx.Identifier{riverSchema, "river_job"}.Sanitize() +
 		" WHERE kind = 'periodic' AND state = 'completed' AND finalized_at > $1"
 	deadline := time.Now().Add(30 * time.Second)

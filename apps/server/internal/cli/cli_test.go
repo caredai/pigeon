@@ -62,8 +62,8 @@ func TestServeFlagsAndEnv(t *testing.T) {
 	if cfg.ScaleToZeroInterval != 15*time.Second || cfg.ReaperInterval != time.Minute || cfg.ComputeStaleAfter != 5*time.Minute {
 		t.Errorf("sweep defaults: %+v", cfg)
 	}
-	if cfg.PurgeInterval != time.Hour || cfg.StuckOperationInterval != 5*time.Minute || cfg.StuckOperationAfter != 30*time.Minute {
-		t.Errorf("purge and stuck-operation defaults: %+v", cfg)
+	if cfg.PurgeInterval != time.Hour || cfg.BranchExpiryInterval != time.Minute || cfg.StuckOperationInterval != 5*time.Minute || cfg.StuckOperationAfter != 30*time.Minute {
+		t.Errorf("purge, branch-expiry and stuck-operation defaults: %+v", cfg)
 	}
 	if cfg.Cache.Size != 10000 || cfg.Cache.TTL != time.Minute || cfg.Cache.ValkeyURL != "" || cfg.Cache.Bus != "" {
 		t.Errorf("cache defaults: %+v", cfg.Cache)

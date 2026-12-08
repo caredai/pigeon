@@ -109,6 +109,7 @@ PIGEON_STORCON_HOOK_TOKEN (storage_controller's --control-plane-jwt-token).`,
 	f.DurationVar(&cfg.ReaperInterval, "reaper-interval", time.Minute, "how often the worker cleans up after failed computes (0: never)")
 	f.DurationVar(&cfg.ComputeStaleAfter, "compute-stale-after", 5*time.Minute, "how long a compute may stay starting or suspending before the reaper takes over; above --wake-timeout")
 	f.DurationVar(&cfg.PurgeInterval, "purge-interval", time.Hour, "how often the worker deletes the tenants of projects deleted more than 7 days ago (0: never)")
+	f.DurationVar(&cfg.BranchExpiryInterval, "branch-expiry-interval", time.Minute, "how often the worker deletes branches whose expiry has passed (0: never)")
 	f.DurationVar(&cfg.StuckOperationInterval, "stuck-operation-interval", 5*time.Minute, "how often the worker fails Operations whose job is gone (0: never)")
 	f.DurationVar(&cfg.StuckOperationAfter, "stuck-operation-after", 30*time.Minute, "how long an unfinished Operation may stay unchanged before the stuck-operation sweep checks its job")
 	f.IntVar(&cfg.Cache.Size, "access-cache-size", 10000, "access-control answers cached per api process (0: no cache)")

@@ -112,6 +112,8 @@ PIGEON_STORCON_HOOK_TOKEN (storage_controller's --control-plane-jwt-token).`,
 	f.DurationVar(&cfg.BranchExpiryInterval, "branch-expiry-interval", time.Minute, "how often the worker deletes branches whose expiry has passed (0: never)")
 	f.DurationVar(&cfg.TimelineReapInterval, "timeline-reap-interval", time.Hour, "how often the worker deletes orphaned timelines from storage (0: never)")
 	f.DurationVar(&cfg.TimelineGrace, "timeline-grace", time.Hour, "how old an orphaned timeline must be before the worker deletes it")
+	f.DurationVar(&cfg.TimeTravelReapInterval, "time-travel-reap-interval", 15*time.Second, "how often the worker stops idle Time Travel computes (0: never)")
+	f.DurationVar(&cfg.TimeTravelIdle, "time-travel-idle", 30*time.Second, "how long a Time Travel compute may stay idle before the worker stops it")
 	f.DurationVar(&cfg.StuckOperationInterval, "stuck-operation-interval", 5*time.Minute, "how often the worker fails Operations whose job is gone (0: never)")
 	f.DurationVar(&cfg.StuckOperationAfter, "stuck-operation-after", 30*time.Minute, "how long an unfinished Operation may stay unchanged before the stuck-operation sweep checks its job")
 	f.IntVar(&cfg.Cache.Size, "access-cache-size", 10000, "access-control answers cached per api process (0: no cache)")

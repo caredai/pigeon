@@ -137,6 +137,20 @@ type Tx interface {
 	MoveChildBranches(ctx context.Context, fromID, toID string, at time.Time) error
 	// CreateBranchRestore records a restore; its Operation must exist.
 	CreateBranchRestore(ctx context.Context, r *BranchRestore) error
+	// CreateTimeTravelCompute inserts c. Another compute of the same
+	// endpoint, timeline and LSN returns ErrAlreadyExists.
+	CreateTimeTravelCompute(ctx context.Context, c *TimeTravelCompute) error
+	// GetTimeTravelCompute returns the Time Travel compute with computeID.
+	GetTimeTravelCompute(ctx context.Context, computeID string) (TimeTravelCompute, error)
+	// GetTimeTravelComputeAt returns the Time Travel compute of an
+	// endpoint at an LSN of a timeline.
+	GetTimeTravelComputeAt(ctx context.Context, endpointID string, timeline pgident.TimelineID, lsn pgident.Lsn) (TimeTravelCompute, error)
+	// ListTimeTravelComputes returns up to limit Time Travel computes,
+	// oldest first.
+	ListTimeTravelComputes(ctx context.Context, limit int) ([]TimeTravelCompute, error)
+	// DeleteTimeTravelCompute deletes a Time Travel compute; deleting one
+	// that is gone succeeds.
+	DeleteTimeTravelCompute(ctx context.Context, computeID string) error
 	// IsRestoredTimeline reports whether a restore created the timeline.
 	IsRestoredTimeline(ctx context.Context, id pgident.TimelineID) (bool, error)
 	// GetBranchRestore returns the restore of a restore_branch Operation.

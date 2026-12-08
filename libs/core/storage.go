@@ -88,6 +88,10 @@ type HistoryReader interface {
 	// tenant or timeline wraps ErrNotFound; any error that may pass on
 	// retry wraps ErrStorageUnavailable.
 	LsnByTimestamp(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID, ts time.Time) (LsnAtTime, error)
+	// ReadableLsns returns the range of LSNs a compute can read timeline
+	// at: from the oldest storage still holds to the last record. Errors
+	// wrap as for LsnByTimestamp.
+	ReadableLsns(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) (min, last pgident.Lsn, err error)
 }
 
 // LsnKind says where a timestamp fell in a timeline's history

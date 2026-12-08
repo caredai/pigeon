@@ -215,3 +215,32 @@ func TestSpecInputPrewarm(t *testing.T) {
 		t.Fatal("mint failure accepted")
 	}
 }
+
+func TestSpecInputStatic(t *testing.T) {
+	e := newEnv(t, nil, nil)
+	ctx := context.Background()
+	w, err := e.cpu.WakeCompute(ctx, e.proj.Endpoint.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc, err := e.cpu.ComputeConfig(ctx, w.Compute.ComputeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := testTopology.Storage(ctx, cc.Project.TenantID, cc.Branch.CurrentTimelineID)
+	pw := &hook.Prewarm{
+		Addr: "endpoint-storage:9993",
+		Mint: func(pgident.TenantID, pgident.TimelineID, string) (string, error) { return "tok", nil },
+	}
+	cc.StaticLsn, cc.InheritedData = 0x16B5A50, true
+	in, err := hook.SpecInput(&cc, &st, pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.Mode != (computespec.Mode{Kind: computespec.ModeStatic, Lsn: 0x16B5A50}) || in.DropSubscriptions || in.Autoprewarm {
+		t.Fatalf("static: %+v", in)
+	}
+	if _, err := computespec.Build(in); err != nil {
+		t.Fatal(err)
+	}
+}

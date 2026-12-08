@@ -226,6 +226,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		Configure:   configure,
 		Log:         log,
 		WakeTimeout: cfg.WakeTimeout,
+		History:     historyReader(cfg, signer),
 	})
 
 	var (
@@ -265,10 +266,11 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		}
 		svc = control.New(coreStore, p.jobs, serviceConfig(cfg, invalidator, historyReader(cfg, signer)))
 		sweeper = control.NewSweeper(svc, runtime, control.SweeperConfig{
-			Activity:      ComputeCtlActivity(signer, hc),
-			StaleAfter:    cfg.ComputeStaleAfter,
-			TimelineGrace: cfg.TimelineGrace,
-			Log:           log,
+			Activity:       ComputeCtlActivity(signer, hc),
+			StaleAfter:     cfg.ComputeStaleAfter,
+			TimelineGrace:  cfg.TimelineGrace,
+			TimeTravelIdle: cfg.TimeTravelIdle,
+			Log:            log,
 		})
 	}
 	if cfg.Role.servesAPI() {
@@ -403,6 +405,7 @@ func periodicTasks(cfg Config, sweeper func() *control.Sweeper, client func() *j
 	add("project_purge", cfg.PurgeInterval, func(ctx context.Context) (int, error) { return sweeper().Purge(ctx) })
 	add("branch_expiry", cfg.BranchExpiryInterval, func(ctx context.Context) (int, error) { return sweeper().ExpireBranches(ctx) })
 	add("timeline_reaper", cfg.TimelineReapInterval, func(ctx context.Context) (int, error) { return sweeper().ReapTimelines(ctx) })
+	add("time_travel_reaper", cfg.TimeTravelReapInterval, func(ctx context.Context) (int, error) { return sweeper().ReapTimeTravel(ctx) })
 	add("stuck_operations", cfg.StuckOperationInterval, func(ctx context.Context) (int, error) {
 		return client().FailStuckOperations(ctx, cfg.StuckOperationAfter)
 	})

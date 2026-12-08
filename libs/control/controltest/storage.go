@@ -32,6 +32,9 @@ type Storage struct {
 	// placed on, on every successful CreateTimeline (a repeat too), as
 	// storage_controller with --timelines-onto-safekeepers does; nil
 	// leaves core.StorageTimeline.Safekeepers nil.
+	// MinReadable, if set, is the oldest LSN ReadableLsns reports; by
+	// default it is the timeline's branch point, or 0/1 for a root.
+	MinReadable pgident.Lsn
 	Safekeepers func(tenant pgident.TenantID, timeline pgident.TimelineID) *core.TimelineSafekeepers
 	calls       []string
 }
@@ -65,6 +68,21 @@ func (s *Storage) LsnByTimestamp(_ context.Context, tenant pgident.TenantID, tim
 		return s.LsnAt(timeline, ts), nil
 	}
 	return core.LsnAtTime{Lsn: s.Head, Kind: core.LsnPresent}, nil
+}
+
+// ReadableLsns implements core.HistoryReader: from MinReadable (or the
+// branch point) to Head.
+func (s *Storage) ReadableLsns(_ context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) (pgident.Lsn, pgident.Lsn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.begin("ReadableLsns"); err != nil {
+		return 0, 0, err
+	}
+	if _, ok := s.timelines[tenant][timeline]; !ok {
+		return 0, 0, fmt.Errorf("%w: timeline %s", core.ErrNotFound, timeline)
+	}
+	low := max(s.MinReadable, s.branchLsn[timeline], 1)
+	return low, s.Head, nil
 }
 
 func (s *Storage) begin(method string) error {

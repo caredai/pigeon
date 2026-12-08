@@ -33,6 +33,10 @@ type SweeperConfig struct {
 	// orphan sweep deletes it; default 1 hour. It keeps the sweep away
 	// from timelines whose Operations were scheduled moments ago.
 	TimelineGrace time.Duration
+	// TimeTravelIdle is how long a Time Travel compute may stay idle
+	// before ReapTimeTravel stops it; default 30 s. Without Activity it
+	// is stopped StaleAfter after it was created.
+	TimeTravelIdle time.Duration
 	// Log defaults to slog.Default().
 	Log *slog.Logger
 	// Now defaults to the wall clock; tests override it.
@@ -62,6 +66,9 @@ func NewSweeper(svc *Service, runtime core.ComputeRuntime, cfg SweeperConfig) *S
 	}
 	if cfg.TimelineGrace <= 0 {
 		cfg.TimelineGrace = time.Hour
+	}
+	if cfg.TimeTravelIdle <= 0 {
+		cfg.TimeTravelIdle = 30 * time.Second
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
@@ -400,6 +407,97 @@ func (s *Service) schedulePurge(ctx context.Context, projectID string) (bool, er
 	return ok, nil
 }
 
+// ReapTimeTravel stops Time Travel computes that are idle for
+// TimeTravelIdle, that exited or never came up within StaleAfter, or
+// whose endpoint or project no longer serves connections, and deletes
+// their rows (architecture §4.4). It returns how many it removed.
+func (s *Sweeper) ReapTimeTravel(ctx context.Context) (int, error) {
+	var tts []core.TimeTravelCompute
+	if err := s.svc.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		tts, err = tx.ListTimeTravelComputes(ctx, s.cfg.BatchSize)
+		return err
+	}); err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	for _, tt := range tts {
+		why, err := s.timeTravelDone(ctx, tt)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if why == "" {
+			continue
+		}
+		s.cfg.Log.Info("stopping time travel compute", "endpoint_id", tt.EndpointID, "compute_id", tt.ComputeID, "lsn", tt.Lsn, "reason", why)
+		if err := s.runtime.StopCompute(ctx, tt.RuntimeKey); err != nil && !errors.Is(err, core.ErrNotFound) {
+			errs = append(errs, err)
+			continue
+		}
+		if err := s.svc.store.InTx(ctx, func(tx core.Tx) error { return tx.DeleteTimeTravelCompute(ctx, tt.ComputeID) }); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		n++
+	}
+	return n, errors.Join(errs...)
+}
+
+// timeTravelDone returns why tt's compute should go, or "" to keep it.
+func (s *Sweeper) timeTravelDone(ctx context.Context, tt core.TimeTravelCompute) (string, error) {
+	age := s.cfg.Now().Sub(tt.CreatedAt)
+	err := s.svc.store.ReadTx(ctx, func(tx core.Tx) error {
+		ep, err := tx.GetEndpoint(ctx, tt.EndpointID)
+		if err != nil {
+			return err
+		}
+		p, err := tx.GetProject(ctx, ep.ProjectID)
+		if err != nil {
+			return err
+		}
+		return checkProject(&p)
+	})
+	switch {
+	case errors.Is(err, core.ErrNotFound), errors.Is(err, ErrEndpointDisabled):
+		return "endpoint gone or disabled", nil
+	case err != nil:
+		return "", err
+	}
+	inst, err := s.runtime.InspectCompute(ctx, tt.RuntimeKey)
+	switch {
+	case errors.Is(err, core.ErrNotFound) || err == nil && inst.ComputeID != tt.ComputeID:
+		if age < s.cfg.StaleAfter {
+			return "", nil // a wake-up may be starting it
+		}
+		return "not running", nil
+	case err != nil:
+		return "", fmt.Errorf("control: inspect %s: %w", tt.RuntimeKey, err)
+	case inst.Phase == core.ComputePhaseFailed || inst.Phase == core.ComputePhaseSucceeded:
+		return "exited", nil
+	case inst.Phase != core.ComputePhaseRunning:
+		if age < s.cfg.StaleAfter {
+			return "", nil
+		}
+		return "never became ready", nil
+	case s.cfg.Activity == nil:
+		if age < s.cfg.StaleAfter {
+			return "", nil
+		}
+		return "no activity reporting", nil
+	}
+	last, err := s.cfg.Activity(ctx, inst)
+	if err != nil {
+		s.cfg.Log.Debug("time travel compute activity", "compute_id", tt.ComputeID, "err", err)
+		return "", nil
+	}
+	if s.cfg.Now().Sub(last) < s.cfg.TimeTravelIdle {
+		return "", nil
+	}
+	return "idle", nil
+}
+
 // computeGone reports whether ep's compute no longer runs: the runtime has
 // none, another compute ID, or one that exited.
 func (s *Sweeper) computeGone(ctx context.Context, ep core.Endpoint) (bool, error) {
@@ -424,6 +522,15 @@ func (s *Sweeper) stopOrphans(ctx context.Context) error {
 	for _, inst := range insts {
 		err := s.svc.store.ReadTx(ctx, func(tx core.Tx) error {
 			_, err := tx.GetEndpoint(ctx, inst.EndpointID)
+			if errors.Is(err, core.ErrNotFound) {
+				// A Time Travel compute: ReapTimeTravel owns it while
+				// its row exists.
+				if tt, err2 := tx.GetTimeTravelCompute(ctx, inst.ComputeID); err2 == nil && tt.RuntimeKey == inst.EndpointID {
+					return nil
+				} else if !errors.Is(err2, core.ErrNotFound) {
+					return err2
+				}
+			}
 			return err
 		})
 		switch {

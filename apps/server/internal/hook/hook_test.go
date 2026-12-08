@@ -107,6 +107,8 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 type stub struct {
 	err  error
 	wake control.Wake
+	// target, if set, receives the last WakeTimeTravel target.
+	target *control.TimeTravelTarget
 }
 
 func (s stub) AccessControl(context.Context, string, string) (control.AccessControl, error) {
@@ -114,6 +116,13 @@ func (s stub) AccessControl(context.Context, string, string) (control.AccessCont
 }
 
 func (s stub) WakeCompute(context.Context, string) (control.Wake, error) { return s.wake, s.err }
+
+func (s stub) WakeTimeTravel(_ context.Context, _ string, target control.TimeTravelTarget) (control.Wake, error) {
+	if s.target != nil {
+		*s.target = target
+	}
+	return s.wake, s.err
+}
 
 func (s stub) ComputeConfig(context.Context, string) (control.ComputeConfig, error) {
 	return control.ComputeConfig{}, s.err

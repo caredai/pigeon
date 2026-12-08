@@ -68,6 +68,7 @@ type state struct {
 	shards     map[pgident.TenantID]core.TenantShards
 	sks        map[pgident.TimelineID]core.TimelineSafekeepers
 	restores   map[string]core.BranchRestore
+	ttComputes map[string]core.TimeTravelCompute
 }
 
 func newState() *state {
@@ -85,6 +86,7 @@ func newState() *state {
 		shards:     map[pgident.TenantID]core.TenantShards{},
 		sks:        map[pgident.TimelineID]core.TimelineSafekeepers{},
 		restores:   map[string]core.BranchRestore{},
+		ttComputes: map[string]core.TimeTravelCompute{},
 	}
 }
 
@@ -105,6 +107,7 @@ func (s *state) clone() *state {
 		restores:   maps.Clone(s.restores),
 		shards:     maps.Clone(s.shards),
 		sks:        maps.Clone(s.sks),
+		ttComputes: maps.Clone(s.ttComputes),
 	}
 }
 
@@ -501,6 +504,64 @@ func (tx *Tx) MarkTimelineDeleted(_ context.Context, id pgident.TimelineID, at t
 		t.DeletedAt = &at
 		tx.st.timelines[id.String()] = t
 	}
+	return nil
+}
+
+// CreateTimeTravelCompute implements core.Tx.
+func (tx *Tx) CreateTimeTravelCompute(_ context.Context, c *core.TimeTravelCompute) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	for _, o := range tx.st.ttComputes {
+		if o.ComputeID == c.ComputeID || o.RuntimeKey == c.RuntimeKey ||
+			o.EndpointID == c.EndpointID && o.TimelineID == c.TimelineID && o.Lsn == c.Lsn {
+			return fmt.Errorf("%w: time travel compute %s", core.ErrAlreadyExists, c.ComputeID)
+		}
+	}
+	if _, ok := tx.st.endpoints[c.EndpointID]; !ok {
+		return fmt.Errorf("%w: endpoint %s", core.ErrNotFound, c.EndpointID)
+	}
+	tx.st.ttComputes[c.ComputeID] = *c
+	return nil
+}
+
+// GetTimeTravelCompute implements core.Tx.
+func (tx *Tx) GetTimeTravelCompute(_ context.Context, computeID string) (core.TimeTravelCompute, error) {
+	c, ok := tx.st.ttComputes[computeID]
+	if !ok {
+		return core.TimeTravelCompute{}, fmt.Errorf("%w: time travel compute %s", core.ErrNotFound, computeID)
+	}
+	return c, nil
+}
+
+// GetTimeTravelComputeAt implements core.Tx.
+func (tx *Tx) GetTimeTravelComputeAt(_ context.Context, endpointID string, timeline pgident.TimelineID, lsn pgident.Lsn) (core.TimeTravelCompute, error) {
+	for _, c := range tx.st.ttComputes {
+		if c.EndpointID == endpointID && c.TimelineID == timeline && c.Lsn == lsn {
+			return c, nil
+		}
+	}
+	return core.TimeTravelCompute{}, fmt.Errorf("%w: time travel compute of %s at %s", core.ErrNotFound, endpointID, lsn)
+}
+
+// ListTimeTravelComputes implements core.Tx.
+func (tx *Tx) ListTimeTravelComputes(_ context.Context, limit int) ([]core.TimeTravelCompute, error) {
+	out := slices.Collect(maps.Values(tx.st.ttComputes))
+	slices.SortFunc(out, func(a, b core.TimeTravelCompute) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ComputeID, b.ComputeID))
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// DeleteTimeTravelCompute implements core.Tx.
+func (tx *Tx) DeleteTimeTravelCompute(_ context.Context, computeID string) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	delete(tx.st.ttComputes, computeID)
 	return nil
 }
 

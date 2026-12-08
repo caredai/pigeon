@@ -1241,3 +1241,98 @@ func TestCoreStoreBranchRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCoreStoreTimeTravelComputes(t *testing.T) {
+	st := newStore(t)
+	s := store.NewCoreStore(st.Pool())
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	p := core.Project{
+		ID: uuid.Must(uuid.NewV7()).String(), Name: "tt", RegionID: "local", TenantID: pgident.NewTenantID(),
+		PgVersion: 19, CreatedAt: now, UpdatedAt: now,
+	}
+	tl := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, CreatedAt: now}
+	main := core.Branch{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "main", Kind: core.BranchStandard,
+		CurrentTimelineID: tl.ID, Default: true, CreatedAt: now, UpdatedAt: now,
+	}
+	ep := core.Endpoint{
+		ID: "ep-tt", ProjectID: p.ID, BranchID: main.ID, Type: core.EndpointReadWrite,
+		Bounds: computeplan.Bounds{Min: 0.25, Max: 1}, State: core.ComputeInit, CreatedAt: now, UpdatedAt: now,
+	}
+	mk := func(id string, lsn pgident.Lsn, at time.Time) core.TimeTravelCompute {
+		return core.TimeTravelCompute{
+			ComputeID: id, EndpointID: ep.ID, ProjectID: p.ID, BranchID: main.ID, TimelineID: tl.ID,
+			Lsn: lsn, RuntimeKey: core.TimeTravelRuntimeKey(ep.ID, tl.ID, lsn), CreatedAt: at,
+		}
+	}
+	a, b := mk("compute-a", 0x2000000, now.Add(time.Minute)), mk("compute-b", 0x3000000, now)
+	err := s.InTx(ctx, func(tx core.Tx) error {
+		for _, f := range []func() error{
+			func() error { return tx.CreateProject(ctx, &p) },
+			func() error { return tx.CreateTimeline(ctx, &tl) },
+			func() error { return tx.CreateBranch(ctx, &main) },
+			func() error { return tx.CreateEndpoint(ctx, &ep) },
+			func() error { return tx.CreateTimeTravelCompute(ctx, &a) },
+			func() error { return tx.CreateTimeTravelCompute(ctx, &b) },
+		} {
+			if err := f(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dup := mk("compute-c", a.Lsn, now)
+	if err := s.InTx(ctx, func(tx core.Tx) error { return tx.CreateTimeTravelCompute(ctx, &dup) }); !errors.Is(err, core.ErrAlreadyExists) {
+		t.Errorf("duplicate point: %v", err)
+	}
+	err = s.InTx(ctx, func(tx core.Tx) error {
+		if got, err := tx.GetTimeTravelCompute(ctx, a.ComputeID); err != nil || !reflect.DeepEqual(got, a) {
+			t.Errorf("get:\n got %+v %v\nwant %+v", got, err, a)
+		}
+		if got, err := tx.GetTimeTravelComputeAt(ctx, ep.ID, tl.ID, b.Lsn); err != nil || got.ComputeID != b.ComputeID {
+			t.Errorf("get at: %+v %v", got, err)
+		}
+		if _, err := tx.GetTimeTravelComputeAt(ctx, ep.ID, tl.ID, 0x4000000); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("unknown point: %v", err)
+		}
+		list, err := tx.ListTimeTravelComputes(ctx, 10)
+		if err != nil || len(list) != 2 || list[0].ComputeID != b.ComputeID {
+			t.Errorf("list: %+v %v", list, err)
+		}
+		if list, err := tx.ListTimeTravelComputes(ctx, 1); err != nil || len(list) != 1 {
+			t.Errorf("list limit: %+v %v", list, err)
+		}
+		if err := tx.DeleteTimeTravelCompute(ctx, a.ComputeID); err != nil {
+			return err
+		}
+		if err := tx.DeleteTimeTravelCompute(ctx, a.ComputeID); err != nil {
+			t.Errorf("repeated delete: %v", err)
+		}
+		if _, err := tx.GetTimeTravelCompute(ctx, a.ComputeID); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("deleted: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Deleting the endpoint takes its computes' rows with it.
+	err = st.InTx(ctx, func(tx pgx.Tx, _ *db.Queries) error {
+		_, err := tx.Exec(ctx, `DELETE FROM endpoints WHERE id = $1`, ep.ID)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.ReadTx(ctx, func(tx core.Tx) error {
+		_, err := tx.GetTimeTravelCompute(ctx, b.ComputeID)
+		return err
+	})
+	if !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("after endpoint delete: %v", err)
+	}
+}

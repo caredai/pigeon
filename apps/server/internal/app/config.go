@@ -76,6 +76,12 @@ type Config struct {
 	// TimelineGrace is how old an orphaned timeline must be before that
 	// sweep deletes it.
 	TimelineGrace time.Duration
+	// TimeTravelReapInterval is how often the worker stops idle Time
+	// Travel computes (control.Sweeper.ReapTimeTravel); 0 disables it.
+	TimeTravelReapInterval time.Duration
+	// TimeTravelIdle is how long a Time Travel compute may stay idle
+	// before that sweep stops it.
+	TimeTravelIdle time.Duration
 	// StuckOperationInterval is how often the worker fails Operations
 	// whose job is gone (jobs.Client.FailStuckOperations); 0 disables it.
 	StuckOperationInterval time.Duration
@@ -282,7 +288,7 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))
 	}
 	if c.Role.runsWorkers() {
-		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.BranchExpiryInterval, c.TimelineReapInterval, c.StuckOperationInterval} {
+		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.BranchExpiryInterval, c.TimelineReapInterval, c.TimeTravelReapInterval, c.StuckOperationInterval} {
 			if d != 0 && d < jobs.MinPeriodicInterval {
 				errs = append(errs, fmt.Errorf("sweep interval %s must be 0 (off) or at least %s", d, jobs.MinPeriodicInterval))
 			}

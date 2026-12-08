@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -62,6 +63,8 @@ func proxyError(ctx context.Context, log *slog.Logger, endpointish string, err e
 	switch {
 	case errors.Is(err, core.ErrNotFound):
 		return notFound(endpointish)
+	case errors.Is(err, control.ErrWrongLsnOrTimestamp):
+		return cplane.NewError(http.StatusBadRequest, cplane.ReasonWrongLsnOrTimestamp, err.Error(), err.Error())
 	case errors.Is(err, control.ErrEndpointDisabled):
 		return cplane.NewError(http.StatusNotAcceptable, cplane.ReasonEndpointDisabled, err.Error(),
 			"endpoint is disabled")
@@ -141,13 +144,18 @@ func (h *Handler) wakeCompute(w http.ResponseWriter, r *http.Request) {
 		notFound(req.Endpointish).Write(w)
 		return
 	}
-	if req.Options["lsn"] != "" || req.Options["timestamp"] != "" {
-		cplane.NewError(http.StatusBadRequest, cplane.ReasonWrongLsnOrTimestamp, "time travel is not supported",
-			"time travel connections (neon_lsn, neon_timestamp) are not supported yet").Write(w)
+	target, travel, err := timeTravelTarget(req.Options)
+	if err != nil {
+		cplane.NewError(http.StatusBadRequest, cplane.ReasonWrongLsnOrTimestamp, err.Error(), err.Error()).Write(w)
 		return
 	}
 	start := h.cfg.Now()
-	wake, err := h.cfg.Computes.WakeCompute(r.Context(), id)
+	var wake control.Wake
+	if travel {
+		wake, err = h.cfg.Computes.WakeTimeTravel(r.Context(), id, target)
+	} else {
+		wake, err = h.cfg.Computes.WakeCompute(r.Context(), id)
+	}
 	if err != nil {
 		proxyError(r.Context(), log, req.Endpointish, err).Write(w)
 		return
@@ -174,6 +182,33 @@ func (h *Handler) wakeCompute(w http.ResponseWriter, r *http.Request) {
 			ComputeID: wake.Compute.ComputeID, ColdStartInfo: cold,
 		},
 	})
+}
+
+// timeTravelTarget reads the proxy's neon_lsn and neon_timestamp startup
+// options (forwarded as options[lsn] and options[timestamp]): an LSN in
+// the X/X form, or an RFC 3339 timestamp. travel is false when neither is
+// set.
+func timeTravelTarget(opts map[string]string) (target control.TimeTravelTarget, travel bool, err error) {
+	lsn, ts := opts["lsn"], opts["timestamp"]
+	switch {
+	case lsn != "" && ts != "":
+		return target, false, errors.New("neon_lsn and neon_timestamp cannot be combined")
+	case lsn != "":
+		l, err := pgident.ParseLsn(lsn)
+		if err != nil || !l.IsValid() {
+			return target, false, fmt.Errorf("invalid neon_lsn %q: want an LSN such as 0/1A2B3C4", lsn)
+		}
+		target.Lsn = l
+	case ts != "":
+		t, err := time.Parse(time.RFC3339Nano, ts)
+		if err != nil {
+			return target, false, fmt.Errorf("invalid neon_timestamp %q: want an RFC 3339 time such as 2026-12-08T09:00:00Z", ts)
+		}
+		target.Timestamp = t
+	default:
+		return target, false, nil
+	}
+	return target, true, nil
 }
 
 // endpointJWKS serves GET endpoints/{endpoint_id}/jwks. Pigeon has no

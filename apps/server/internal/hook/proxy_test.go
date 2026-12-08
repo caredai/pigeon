@@ -80,6 +80,42 @@ func TestGetEndpointAccessControl(t *testing.T) {
 	}
 }
 
+func TestWakeTimeTravel(t *testing.T) {
+	var target control.TimeTravelTarget
+	wake := control.Wake{
+		Endpoint: core.Endpoint{ID: "ep-demo-123", ProjectID: "p", BranchID: "b"},
+		Compute:  core.ComputeInstance{EndpointID: "ep-demo-123-tt-0123456789ab", ComputeID: "compute-tt", PostgresAddr: "10.0.0.9:5432"},
+		Cold:     true,
+	}
+	e := newEnv(t, stub{wake: wake, target: &target}, nil)
+	rec := e.get(wakePath("ep-demo-123", "lsn", "0/16B5A50"), proxyToken)
+	w := decode[cplane.WakeCompute](t, rec)
+	if rec.Code != http.StatusOK || w.Address != "10.0.0.9:5432" || w.Aux.ComputeID != "compute-tt" || target.Lsn != 0x16B5A50 {
+		t.Errorf("lsn: %d %+v %+v", rec.Code, w, target)
+	}
+	rec = e.get(wakePath("ep-demo-123", "timestamp", "2026-12-08T09:00:00Z"), proxyToken)
+	if want := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC); rec.Code != http.StatusOK || !target.Timestamp.Equal(want) || target.Lsn != 0 {
+		t.Errorf("timestamp: %d %+v", rec.Code, target)
+	}
+	for name, opts := range map[string][]string{
+		"bad lsn":       {"lsn", "nope"},
+		"zero lsn":      {"lsn", "0/0"},
+		"bad timestamp": {"timestamp", "yesterday"},
+		"both":          {"lsn", "0/16B5A50", "timestamp", "2026-12-08T09:00:00Z"},
+	} {
+		rec := e.get(wakePath("ep-demo-123", opts...), proxyToken)
+		if reason, _ := errorReason(t, rec); rec.Code != http.StatusBadRequest || reason != cplane.ReasonWrongLsnOrTimestamp {
+			t.Errorf("%s: %d %s", name, rec.Code, reason)
+		}
+	}
+	// The control plane's verdict maps onto the same reason.
+	e = newEnv(t, stub{err: fmt.Errorf("%w: too old", control.ErrWrongLsnOrTimestamp)}, nil)
+	rec = e.get(wakePath("ep-demo-123", "lsn", "0/1"), proxyToken)
+	if reason, _ := errorReason(t, rec); rec.Code != http.StatusBadRequest || reason != cplane.ReasonWrongLsnOrTimestamp {
+		t.Errorf("rejected: %d %s", rec.Code, reason)
+	}
+}
+
 func TestWakeCompute(t *testing.T) {
 	e := newEnv(t, nil, nil)
 	ep := e.proj.Endpoint.ID
@@ -97,7 +133,8 @@ func TestWakeCompute(t *testing.T) {
 		pw.Aux.ComputeID != w.Aux.ComputeID {
 		t.Errorf("pooled warm wake: %d %+v", rec.Code, pw)
 	}
-	// Unknown neon_* options are ignored; time travel is refused.
+	// Unknown neon_* options are ignored; time travel without a history
+	// reader is refused.
 	if rec := e.get(wakePath(ep, "application_type", "x"), proxyToken); rec.Code != http.StatusOK {
 		t.Errorf("unknown option: %d", rec.Code)
 	}

@@ -99,7 +99,10 @@ func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
 // keys the state by endpoint, so there is nothing of their own to load.
 func SpecInput(cc *control.ComputeConfig, st *Storage, pw *Prewarm) (computespec.Input, error) {
 	mode := computespec.Mode{Kind: computespec.ModePrimary}
-	if cc.Endpoint.Type == core.EndpointReadOnly {
+	switch {
+	case cc.StaticLsn.IsValid():
+		mode = computespec.Mode{Kind: computespec.ModeStatic, Lsn: cc.StaticLsn}
+	case cc.Endpoint.Type == core.EndpointReadOnly:
 		mode.Kind = computespec.ModeReplica
 	}
 	roles := make([]computespec.Role, 0, len(cc.Roles))

@@ -24,10 +24,12 @@ type Querier interface {
 	CreateEndpoint(ctx context.Context, arg CreateEndpointParams) error
 	CreateOperation(ctx context.Context, arg CreateOperationParams) error
 	CreateProject(ctx context.Context, arg CreateProjectParams) error
+	CreateTimeTravelCompute(ctx context.Context, arg CreateTimeTravelComputeParams) error
 	CreateTimeline(ctx context.Context, arg CreateTimelineParams) error
 	DeleteIPAllowRules(ctx context.Context, projectID uuid.UUID) error
 	DeleteTenantSafekeepers(ctx context.Context, tenantID string) error
 	DeleteTenantShards(ctx context.Context, tenantID string) error
+	DeleteTimeTravelCompute(ctx context.Context, computeID string) error
 	DeleteTimelineSafekeepers(ctx context.Context, timelineID string) error
 	DetachTimeline(ctx context.Context, timelineID string) (int64, error)
 	GetBranch(ctx context.Context, id uuid.UUID) (Branch, error)
@@ -43,6 +45,8 @@ type Querier interface {
 	GetProjectForUpdate(ctx context.Context, id uuid.UUID) (Project, error)
 	GetRole(ctx context.Context, arg GetRoleParams) (Role, error)
 	GetTenantShards(ctx context.Context, tenantID string) ([]TenantShard, error)
+	GetTimeTravelCompute(ctx context.Context, computeID string) (TimeTravelCompute, error)
+	GetTimeTravelComputeAt(ctx context.Context, arg GetTimeTravelComputeAtParams) (TimeTravelCompute, error)
 	GetTimeline(ctx context.Context, timelineID string) (Timeline, error)
 	GetTimelineSafekeepers(ctx context.Context, timelineID string) ([]TimelineSafekeeper, error)
 	HasChildBranches(ctx context.Context, id uuid.UUID) (bool, error)
@@ -88,6 +92,7 @@ type Querier interface {
 	ListProjectsToPurge(ctx context.Context, arg ListProjectsToPurgeParams) ([]Project, error)
 	ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, error)
 	ListStaleOperations(ctx context.Context, arg ListStaleOperationsParams) ([]Operation, error)
+	ListTimeTravelComputes(ctx context.Context, lim int32) ([]TimeTravelCompute, error)
 	ListUnfinishedOperations(ctx context.Context, projectID uuid.UUID) ([]Operation, error)
 	MarkProjectPurged(ctx context.Context, arg MarkProjectPurgedParams) (int64, error)
 	MarkProjectTimelinesDeleted(ctx context.Context, arg MarkProjectTimelinesDeletedParams) (int64, error)

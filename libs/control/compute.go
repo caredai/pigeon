@@ -10,6 +10,7 @@ import (
 
 	"github.com/caredai/pigeon/libs/computeplan"
 	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/pgident"
 )
 
 // Errors of the data-plane hot path. The hook layer maps them, together
@@ -77,6 +78,9 @@ type ComputesConfig struct {
 	// PollInterval is how often a wake-up checks the compute; default
 	// 100 ms.
 	PollInterval time.Duration
+	// History checks and resolves the LSN or timestamp of a Time Travel
+	// connection; nil refuses Time Travel (WakeTimeTravel).
+	History core.HistoryReader
 }
 
 // Computes serves the synchronous data-plane paths: the proxy's
@@ -93,6 +97,8 @@ type Computes struct {
 
 	mu      sync.Mutex
 	flights map[string]*wakeFlight
+	// ttFlights merges concurrent Time Travel wake-ups, by runtime key.
+	ttFlights map[string]*wakeFlight
 }
 
 // NewComputes returns Computes over store and runtime.
@@ -109,7 +115,7 @@ func NewComputes(store core.Store, runtime core.ComputeRuntime, cfg ComputesConf
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	return &Computes{store: store, runtime: runtime, cfg: cfg, flights: map[string]*wakeFlight{}}
+	return &Computes{store: store, runtime: runtime, cfg: cfg, flights: map[string]*wakeFlight{}, ttFlights: map[string]*wakeFlight{}}
 }
 
 // checkProject refuses connections to a deleted or suspended project.
@@ -196,6 +202,10 @@ type ComputeConfig struct {
 	// for the same publisher (compute_ctl records this per timeline, so
 	// it happens once).
 	InheritedData bool
+	// StaticLsn is set for a Time Travel compute: it reads
+	// Branch.CurrentTimelineID (the timeline it was started on) as of
+	// this LSN, read-only.
+	StaticLsn pgident.Lsn
 }
 
 // ComputeConfig returns the configuration of the compute with computeID.
@@ -206,6 +216,10 @@ func (c *Computes) ComputeConfig(ctx context.Context, computeID string) (Compute
 	var out ComputeConfig
 	err := c.store.ReadTx(ctx, func(tx core.Tx) error {
 		ep, err := tx.GetEndpointByComputeID(ctx, computeID)
+		if errors.Is(err, core.ErrNotFound) {
+			out, err = c.timeTravelConfig(ctx, tx, computeID, err)
+			return err
+		}
 		if err != nil {
 			return err
 		}
@@ -504,39 +518,48 @@ func (c *Computes) awaitReplaced(ctx context.Context, ep core.Endpoint) error {
 }
 
 func (c *Computes) waitReady(ctx context.Context, ep core.Endpoint, inst core.ComputeInstance) (core.ComputeInstance, error) {
+	inst, failed, err := c.pollReady(ctx, ep.ID, ep.ComputeID, inst)
+	if failed {
+		_, _ = c.transition(ctx, ep, core.ComputeFailed, ep.ComputeID)
+	}
+	return inst, err
+}
+
+// pollReady polls the runtime's instance key until compute computeID
+// accepts connections. failed reports that the compute exited or its
+// probe failed, so it will not become ready.
+func (c *Computes) pollReady(ctx context.Context, key, computeID string, inst core.ComputeInstance) (_ core.ComputeInstance, failed bool, _ error) {
 	tick := time.NewTicker(c.cfg.PollInterval)
 	defer tick.Stop()
 	for {
 		switch inst.Phase {
 		case core.ComputePhaseFailed, core.ComputePhaseSucceeded:
-			if inst.ComputeID == ep.ComputeID {
-				_, _ = c.transition(ctx, ep, core.ComputeFailed, ep.ComputeID)
-				return inst, fmt.Errorf("%w: compute %s exited: %s", ErrComputeNotReady, ep.ComputeID, inst.Error)
+			if inst.ComputeID == computeID {
+				return inst, true, fmt.Errorf("%w: compute %s exited: %s", ErrComputeNotReady, computeID, inst.Error)
 			}
 		case core.ComputePhaseRunning:
-			if inst.ComputeID == ep.ComputeID && inst.PostgresAddr != "" {
+			if inst.ComputeID == computeID && inst.PostgresAddr != "" {
 				ready := true
 				if c.cfg.Probe != nil {
 					var err error
 					if ready, err = c.cfg.Probe(ctx, inst); err != nil {
-						_, _ = c.transition(ctx, ep, core.ComputeFailed, ep.ComputeID)
-						return inst, fmt.Errorf("%w: compute %s failed: %w", ErrComputeNotReady, ep.ComputeID, err)
+						return inst, true, fmt.Errorf("%w: compute %s failed: %w", ErrComputeNotReady, computeID, err)
 					}
 				}
 				if ready {
-					return inst, nil
+					return inst, false, nil
 				}
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return inst, fmt.Errorf("%w: compute %s: %w", ErrComputeNotReady, ep.ComputeID, ctx.Err())
+			return inst, false, fmt.Errorf("%w: compute %s: %w", ErrComputeNotReady, computeID, ctx.Err())
 		case <-tick.C:
 		}
 		var err error
-		inst, err = c.runtime.InspectCompute(ctx, ep.ID)
+		inst, err = c.runtime.InspectCompute(ctx, key)
 		if err != nil && !errors.Is(err, core.ErrNotFound) {
-			return inst, fmt.Errorf("%w: inspect %s: %w", ErrComputeNotReady, ep.ID, err)
+			return inst, false, fmt.Errorf("%w: inspect %s: %w", ErrComputeNotReady, key, err)
 		}
 	}
 }

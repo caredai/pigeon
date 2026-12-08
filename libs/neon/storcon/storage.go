@@ -270,6 +270,24 @@ func (s *Storage) DetachAncestor(ctx context.Context, tenant pgident.TenantID, t
 
 var _ core.HistoryReader = (*Storage)(nil)
 
+// ReadableLsns implements core.HistoryReader with the pageserver's
+// timeline info (GET /v1/tenant/:t/timeline/:tl through storcon):
+// min_readable_lsn is the later of the GC cutoff and the oldest lease,
+// last_record_lsn the end of the WAL the pageserver has ingested. Errors
+// map as for LsnByTimestamp.
+func (s *Storage) ReadableLsns(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) (pgident.Lsn, pgident.Lsn, error) {
+	info, err := s.Client.GetTimeline(ctx, tenant, timeline)
+	if err != nil {
+		var e *Error
+		switch {
+		case IsNotFound(err), errors.As(err, &e) && e.Status == http.StatusBadRequest:
+			return 0, 0, mapErr(err)
+		}
+		return 0, 0, fmt.Errorf("%w: %w", core.ErrStorageUnavailable, err)
+	}
+	return info.MinReadableLsn, info.LastRecordLsn, nil
+}
+
 // LsnByTimestamp implements core.HistoryReader through storcon's tenant
 // passthrough (GET /v1/tenant/:tenant_id/*, storage_controller/src/http.rs
 // handle_tenant_timeline_passthrough), which routes to the pageserver of

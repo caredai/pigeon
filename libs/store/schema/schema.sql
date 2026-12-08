@@ -207,6 +207,24 @@ CREATE TABLE branch_restores (
 CREATE INDEX branch_restores_branch_idx ON branch_restores (branch_id);
 CREATE INDEX branch_restores_old_timeline_idx ON branch_restores (old_timeline_id);
 
+-- Time Travel computes (architecture §4.4): read-only computes at a fixed
+-- LSN of an endpoint's branch, started for proxy connections with neon_lsn
+-- or neon_timestamp and stopped after a short idle period. A row lives as
+-- long as its compute may run; the reaper deletes it after stopping it.
+CREATE TABLE time_travel_computes (
+    compute_id  text        PRIMARY KEY,
+    endpoint_id text        NOT NULL REFERENCES endpoints (id) ON DELETE CASCADE,
+    project_id  uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    branch_id   uuid        NOT NULL REFERENCES branches (id) ON DELETE CASCADE,
+    timeline_id text        NOT NULL REFERENCES timelines (timeline_id) ON DELETE CASCADE,
+    lsn         bigint      NOT NULL CHECK (lsn > 0),
+    runtime_key text        NOT NULL UNIQUE,
+    created_at  timestamptz NOT NULL,
+    UNIQUE (endpoint_id, timeline_id, lsn)
+);
+
+CREATE INDEX time_travel_computes_created_idx ON time_travel_computes (created_at);
+
 -- Compute start/suspend/CU events, kept so metering can replay history.
 CREATE TABLE compute_events (
     id          uuid             PRIMARY KEY,

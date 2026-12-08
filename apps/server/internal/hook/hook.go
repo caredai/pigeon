@@ -25,6 +25,7 @@ import (
 type Computes interface {
 	AccessControl(ctx context.Context, endpointID, role string) (control.AccessControl, error)
 	WakeCompute(ctx context.Context, endpointID string) (control.Wake, error)
+	WakeTimeTravel(ctx context.Context, endpointID string, target control.TimeTravelTarget) (control.Wake, error)
 	ComputeConfig(ctx context.Context, computeID string) (control.ComputeConfig, error)
 }
 

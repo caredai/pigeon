@@ -142,6 +142,17 @@ type TenantShard struct {
 	UpdatedAt     time.Time
 }
 
+type TimeTravelCompute struct {
+	ComputeID  string
+	EndpointID string
+	ProjectID  uuid.UUID
+	BranchID   uuid.UUID
+	TimelineID string
+	Lsn        int64
+	RuntimeKey string
+	CreatedAt  time.Time
+}
+
 type Timeline struct {
 	TimelineID         string
 	ProjectID          uuid.UUID

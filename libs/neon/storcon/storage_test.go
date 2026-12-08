@@ -408,6 +408,36 @@ func TestStorageLsnByTimestamp(t *testing.T) {
 	}
 }
 
+func TestStorageReadableLsns(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status    int
+		resp      string
+		min, last pgident.Lsn
+		wantErr   error
+	}{
+		"ok":  {200, `{"timeline_id":"` + timeline.String() + `","min_readable_lsn":"0/1000000","last_record_lsn":"0/2000028","pg_version":19}`, 0x1000000, 0x2000028, nil},
+		"404": {404, `{"msg":"timeline not found"}`, 0, 0, core.ErrNotFound},
+		"503": {503, `{"msg":"busy"}`, 0, 0, core.ErrStorageUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, rec := server(t, tc.status, tc.resp)
+			low, last, err := NewStorage(c).ReadableLsns(context.Background(), tenant, timeline)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err %v, want %v", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || low != tc.min || last != tc.last {
+				t.Fatalf("%s %s %v", low, last, err)
+			}
+			if rec.method != "GET" || rec.path != timelinePath(tenant, timeline) {
+				t.Fatalf("%+v", rec)
+			}
+		})
+	}
+}
+
 func TestStorageDeleteTimelineWithChildren(t *testing.T) {
 	// storcon wraps the pageserver's 412 in a 500 (service.rs
 	// tenant_timeline_delete); a direct 412 means the same.

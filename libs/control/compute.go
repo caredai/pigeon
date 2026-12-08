@@ -1,0 +1,457 @@
+package control
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/caredai/pigeon/libs/computeplan"
+	"github.com/caredai/pigeon/libs/core"
+)
+
+// Errors of the data-plane hot path. The hook layer maps them, together
+// with core.ErrNotFound and core.ErrLimitExceeded, onto the proxy's error
+// reasons (architecture §5.1 item 3).
+var (
+	// ErrEndpointDisabled: the project is suspended or deleted, so its
+	// computes refuse connections (architecture §5.2 item 3).
+	ErrEndpointDisabled = errors.New("endpoint disabled")
+	// ErrComputeBusy: the compute is suspending; retrying shortly will
+	// start it again.
+	ErrComputeBusy = errors.New("compute busy")
+	// ErrComputeNotReady: the compute did not become ready in time or
+	// failed while starting. Retrying may succeed.
+	ErrComputeNotReady = errors.New("compute not ready")
+)
+
+// ComputeProbe reports whether a running compute accepts connections, for
+// example by polling compute_ctl's /status. A non-nil error means the
+// compute failed and will not become ready.
+type ComputeProbe func(ctx context.Context, c core.ComputeInstance) (ready bool, err error)
+
+// ComputesConfig configures Computes.
+type ComputesConfig struct {
+	// ComputeLimits are the technical CU rules; zero means
+	// computeplan.DefaultLimits.
+	ComputeLimits computeplan.Limits
+	// SpecURL is the control-plane base URL computes pull their spec from
+	// (core.ComputeLaunch.SpecURL).
+	SpecURL string
+	// SpecToken returns the bearer token a compute presents when it pulls
+	// its spec. It must bind the token to computeID.
+	SpecToken func(computeID string) (string, error)
+	// Image overrides the runtime's default compute image.
+	Image string
+	// Probe decides readiness once the runtime reports a compute running;
+	// nil treats a running compute with an address as ready.
+	Probe ComputeProbe
+	// WakeTimeout bounds one wake-up, from the state change to a ready
+	// compute; default 60 s.
+	WakeTimeout time.Duration
+	// PollInterval is how often a wake-up checks the compute; default
+	// 100 ms.
+	PollInterval time.Duration
+}
+
+// Computes serves the synchronous data-plane paths: the proxy's
+// access-control lookup and wake-up, and compute_ctl's spec pull
+// (architecture §4.4, §5.1). Wake-up is the one mutation that bypasses
+// Operations and River: it calls core.ComputeRuntime directly, merges
+// concurrent wake-ups of an endpoint (singleflight), and moves the endpoint
+// with the generation compare-and-set, so a racing suspend or Operation
+// wins or loses cleanly.
+type Computes struct {
+	store   core.Store
+	runtime core.ComputeRuntime
+	cfg     ComputesConfig
+
+	mu      sync.Mutex
+	flights map[string]*wakeFlight
+}
+
+// NewComputes returns Computes over store and runtime.
+func NewComputes(store core.Store, runtime core.ComputeRuntime, cfg ComputesConfig) *Computes {
+	if cfg.ComputeLimits == (computeplan.Limits{}) {
+		cfg.ComputeLimits = computeplan.DefaultLimits
+	}
+	if cfg.WakeTimeout <= 0 {
+		cfg.WakeTimeout = 60 * time.Second
+	}
+	if cfg.PollInterval <= 0 {
+		cfg.PollInterval = 100 * time.Millisecond
+	}
+	return &Computes{store: store, runtime: runtime, cfg: cfg, flights: map[string]*wakeFlight{}}
+}
+
+// checkProject refuses connections to a deleted or suspended project.
+func checkProject(p *core.Project) error {
+	if p.IsDeleted() {
+		return fmt.Errorf("%w: project %s is deleted", ErrEndpointDisabled, p.ID)
+	}
+	if p.Limits.Suspended {
+		return fmt.Errorf("%w: project %s is suspended", ErrEndpointDisabled, p.ID)
+	}
+	return nil
+}
+
+// AccessControl is what the proxy needs to authenticate a role on an
+// endpoint.
+type AccessControl struct {
+	ProjectID string
+	// RoleSecret is the role's SCRAM verifier, empty if the branch has no
+	// such role (the proxy then fails authentication).
+	RoleSecret string
+	// AllowedIPs is the effective allowlist for the endpoint's branch;
+	// empty allows every address.
+	AllowedIPs []string
+}
+
+// AccessControl looks up role on endpointID. An unknown endpoint returns
+// core.ErrNotFound; a suspended or deleted project ErrEndpointDisabled.
+func (c *Computes) AccessControl(ctx context.Context, endpointID, role string) (AccessControl, error) {
+	var out AccessControl
+	err := c.store.ReadTx(ctx, func(tx core.Tx) error {
+		ep, err := tx.GetEndpoint(ctx, endpointID)
+		if err != nil {
+			return err
+		}
+		p, err := tx.GetProject(ctx, ep.ProjectID)
+		if err != nil {
+			return err
+		}
+		if err := checkProject(&p); err != nil {
+			return err
+		}
+		b, err := tx.GetBranch(ctx, ep.BranchID)
+		if err != nil {
+			return err
+		}
+		rules, err := tx.ListIPAllowRules(ctx, p.ID)
+		if err != nil {
+			return err
+		}
+		out = AccessControl{ProjectID: p.ID, AllowedIPs: core.AllowedIPs(rules, &b)}
+		r, err := tx.GetRole(ctx, b.ID, role)
+		switch {
+		case err == nil:
+			out.RoleSecret = r.SCRAMVerifier
+		case !errors.Is(err, core.ErrNotFound):
+			return err
+		}
+		return nil
+	})
+	return out, err
+}
+
+// ComputeConfig is the state a compute's spec is built from.
+type ComputeConfig struct {
+	Project   core.Project
+	Branch    core.Branch
+	Endpoint  core.Endpoint
+	Roles     []core.Role
+	Databases []core.Database
+	// Settings are the CU-derived postgresql.conf settings and PgBouncer
+	// the pgbouncer.ini overrides (computeplan).
+	Settings  map[string]string
+	PgBouncer map[string]string
+	// SuspendTimeoutSeconds is the resolved timeout, -1 for never.
+	SuspendTimeoutSeconds int64
+}
+
+// ComputeConfig returns the configuration of the compute with computeID.
+// Only the endpoint's current compute, while starting, active or
+// restarting, gets one; anything else returns core.ErrNotFound, which
+// makes compute_ctl exit instead of running a stale compute.
+func (c *Computes) ComputeConfig(ctx context.Context, computeID string) (ComputeConfig, error) {
+	var out ComputeConfig
+	err := c.store.ReadTx(ctx, func(tx core.Tx) error {
+		ep, err := tx.GetEndpointByComputeID(ctx, computeID)
+		if err != nil {
+			return err
+		}
+		switch ep.State {
+		case core.ComputeStarting, core.ComputeActive, core.ComputeRestarting:
+		default:
+			return notFoundf("compute %s of endpoint %s is %s", computeID, ep.ID, ep.State)
+		}
+		p, err := tx.GetProject(ctx, ep.ProjectID)
+		if err != nil {
+			return err
+		}
+		if err := checkProject(&p); err != nil {
+			return fmt.Errorf("%w: %w", core.ErrNotFound, err)
+		}
+		b, err := tx.GetBranch(ctx, ep.BranchID)
+		if err != nil {
+			return err
+		}
+		roles, err := tx.ListRoles(ctx, b.ID)
+		if err != nil {
+			return err
+		}
+		dbs, err := tx.ListDatabases(ctx, b.ID)
+		if err != nil {
+			return err
+		}
+		suspend := int64(computeplan.SuspendDisabled)
+		policy, err := computeplan.ResolveSuspendTimeout(ep.SuspendTimeoutSeconds, ep.Bounds, c.cfg.ComputeLimits)
+		if err != nil {
+			return fmt.Errorf("control: endpoint %s: %w", ep.ID, err)
+		}
+		if policy.Enabled {
+			suspend = int64(policy.After / time.Second)
+		}
+		out = ComputeConfig{
+			Project: p, Branch: b, Endpoint: ep, Roles: roles, Databases: dbs,
+			Settings:              computeplan.PostgresSettings(ep.Bounds, c.cfg.ComputeLimits),
+			PgBouncer:             computeplan.PgBouncerSettings(ep.Bounds),
+			SuspendTimeoutSeconds: suspend,
+		}
+		return nil
+	})
+	return out, err
+}
+
+// Wake is the result of a wake-up.
+type Wake struct {
+	Endpoint core.Endpoint
+	Compute  core.ComputeInstance
+	// Cold is set when this wake-up (or one it joined) started the
+	// compute.
+	Cold bool
+}
+
+type wakeFlight struct {
+	done chan struct{}
+	res  Wake
+	err  error
+}
+
+// WakeCompute returns a ready compute for endpointID, starting it if it is
+// idle. Concurrent calls for one endpoint share a single wake-up, which
+// runs under WakeTimeout and is not cancelled when one caller goes away.
+// It blocks until the compute accepts connections rather than returning an
+// address early (architecture §4.4).
+func (c *Computes) WakeCompute(ctx context.Context, endpointID string) (Wake, error) {
+	c.mu.Lock()
+	f, ok := c.flights[endpointID]
+	if !ok {
+		f = &wakeFlight{done: make(chan struct{})}
+		c.flights[endpointID] = f
+		go func() {
+			wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.cfg.WakeTimeout)
+			defer cancel()
+			f.res, f.err = c.wake(wctx, endpointID)
+			c.mu.Lock()
+			delete(c.flights, endpointID)
+			c.mu.Unlock()
+			close(f.done)
+		}()
+	}
+	c.mu.Unlock()
+	select {
+	case <-f.done:
+		return f.res, f.err
+	case <-ctx.Done():
+		return Wake{}, ctx.Err()
+	}
+}
+
+// maxWakeRounds bounds how often a wake-up re-reads the endpoint after
+// losing a compare-and-set or finding its compute gone.
+const maxWakeRounds = 4
+
+func (c *Computes) wake(ctx context.Context, endpointID string) (Wake, error) {
+	var lastErr error
+	for range maxWakeRounds {
+		var (
+			ep core.Endpoint
+			p  core.Project
+			b  core.Branch
+		)
+		err := c.store.ReadTx(ctx, func(tx core.Tx) error {
+			var err error
+			if ep, err = tx.GetEndpoint(ctx, endpointID); err != nil {
+				return err
+			}
+			if p, err = tx.GetProject(ctx, ep.ProjectID); err != nil {
+				return err
+			}
+			b, err = tx.GetBranch(ctx, ep.BranchID)
+			return err
+		})
+		if err != nil {
+			return Wake{}, err
+		}
+		if err := checkProject(&p); err != nil {
+			return Wake{}, err
+		}
+
+		switch ep.State {
+		case core.ComputeActive:
+			inst, err := c.runtime.InspectCompute(ctx, ep.ID)
+			if err == nil && inst.ComputeID == ep.ComputeID && inst.Phase == core.ComputePhaseRunning && inst.PostgresAddr != "" {
+				return Wake{Endpoint: ep, Compute: inst}, nil
+			}
+			if err != nil && !errors.Is(err, core.ErrNotFound) {
+				return Wake{}, fmt.Errorf("%w: inspect %s: %w", ErrComputeNotReady, ep.ID, err)
+			}
+			// The compute is gone or exited: record the failure so the
+			// next round starts a new one.
+			lastErr = fmt.Errorf("%w: compute %s of endpoint %s is gone", ErrComputeNotReady, ep.ComputeID, ep.ID)
+			if _, err := c.transition(ctx, ep, core.ComputeFailed, ep.ComputeID); err != nil {
+				return Wake{}, err
+			}
+			continue
+
+		case core.ComputeStarting, core.ComputeRestarting:
+			// Someone else started it, or a wake-up died between the
+			// state change and the runtime call; StartCompute is
+			// idempotent for the same ComputeID.
+			return c.startAndWait(ctx, ep, false)
+
+		case core.ComputeInit, core.ComputeIdle, core.ComputeFailed:
+			next, ok, err := c.claim(ctx, ep, &p, &b)
+			if err != nil {
+				return Wake{}, err
+			}
+			if !ok {
+				lastErr = fmt.Errorf("%w: endpoint %s changed during wake-up", ErrComputeBusy, ep.ID)
+				continue
+			}
+			return c.startAndWait(ctx, next, true)
+
+		case core.ComputeSuspending:
+			return Wake{}, fmt.Errorf("%w: endpoint %s is suspending", ErrComputeBusy, ep.ID)
+
+		default:
+			return Wake{}, fmt.Errorf("control: endpoint %s in unknown state %q", ep.ID, ep.State)
+		}
+	}
+	return Wake{}, lastErr
+}
+
+// claim moves an idle endpoint to starting with a fresh compute ID, after
+// admission control, in one transaction under the project lock. It
+// reports false if the endpoint changed since ep was read.
+func (c *Computes) claim(ctx context.Context, ep core.Endpoint, p *core.Project, b *core.Branch) (core.Endpoint, bool, error) {
+	var ok bool
+	err := c.store.InTx(ctx, func(tx core.Tx) error {
+		if _, err := tx.LockProject(ctx, p.ID); err != nil {
+			return err
+		}
+		if !b.Default && p.Limits.MaxActiveComputes > 0 {
+			n, err := tx.CountActiveComputes(ctx, p.ID)
+			if err != nil {
+				return err
+			}
+			if n >= p.Limits.MaxActiveComputes {
+				return limitf("project %s already runs %d computes on non-default branches", p.ID, n)
+			}
+		}
+		from := ep.Generation
+		if _, err := ep.Transition(core.ComputeStarting, newComputeID(), now()); err != nil {
+			return err
+		}
+		var err error
+		ok, err = tx.TransitionEndpoint(ctx, &ep, from)
+		return err
+	})
+	return ep, ok, err
+}
+
+// transition moves ep to next with the generation compare-and-set. Losing
+// the race is not an error: the caller re-reads.
+func (c *Computes) transition(ctx context.Context, ep core.Endpoint, next core.ComputeState, computeID string) (bool, error) {
+	var ok bool
+	err := c.store.InTx(ctx, func(tx core.Tx) error {
+		from := ep.Generation
+		if _, err := ep.Transition(next, computeID, now()); err != nil {
+			return err
+		}
+		var err error
+		ok, err = tx.TransitionEndpoint(ctx, &ep, from)
+		return err
+	})
+	return ok, err
+}
+
+// startAndWait asks the runtime for ep's compute and waits until it is
+// ready, then marks the endpoint active.
+func (c *Computes) startAndWait(ctx context.Context, ep core.Endpoint, cold bool) (Wake, error) {
+	launch := core.ComputeLaunch{
+		EndpointID: ep.ID, ProjectID: ep.ProjectID, BranchID: ep.BranchID, ComputeID: ep.ComputeID,
+		Bounds: ep.Bounds, SpecURL: c.cfg.SpecURL, Image: c.cfg.Image,
+	}
+	if c.cfg.SpecToken != nil {
+		tok, err := c.cfg.SpecToken(ep.ComputeID)
+		if err != nil {
+			return Wake{}, fmt.Errorf("control: spec token for %s: %w", ep.ComputeID, err)
+		}
+		launch.SpecToken = tok
+	}
+	inst, err := c.runtime.StartCompute(ctx, launch)
+	if err != nil {
+		if errors.Is(err, core.ErrComputeUnavailable) {
+			_, _ = c.transition(ctx, ep, core.ComputeFailed, ep.ComputeID)
+		}
+		return Wake{}, fmt.Errorf("%w: start %s: %w", ErrComputeNotReady, ep.ID, err)
+	}
+	inst, err = c.waitReady(ctx, ep, inst)
+	if err != nil {
+		return Wake{}, err
+	}
+	// Losing the compare-and-set is fine: someone else marked it active,
+	// or a suspend that started since then will close the connection.
+	ok, err := c.transition(ctx, ep, core.ComputeActive, ep.ComputeID)
+	if err != nil {
+		return Wake{}, err
+	}
+	if ok {
+		ep.State, ep.Generation = core.ComputeActive, ep.Generation+1
+	}
+	return Wake{Endpoint: ep, Compute: inst, Cold: cold}, nil
+}
+
+func (c *Computes) waitReady(ctx context.Context, ep core.Endpoint, inst core.ComputeInstance) (core.ComputeInstance, error) {
+	tick := time.NewTicker(c.cfg.PollInterval)
+	defer tick.Stop()
+	for {
+		switch inst.Phase {
+		case core.ComputePhaseFailed, core.ComputePhaseSucceeded:
+			if inst.ComputeID == ep.ComputeID {
+				_, _ = c.transition(ctx, ep, core.ComputeFailed, ep.ComputeID)
+				return inst, fmt.Errorf("%w: compute %s exited: %s", ErrComputeNotReady, ep.ComputeID, inst.Error)
+			}
+		case core.ComputePhaseRunning:
+			if inst.ComputeID == ep.ComputeID && inst.PostgresAddr != "" {
+				ready := true
+				if c.cfg.Probe != nil {
+					var err error
+					if ready, err = c.cfg.Probe(ctx, inst); err != nil {
+						_, _ = c.transition(ctx, ep, core.ComputeFailed, ep.ComputeID)
+						return inst, fmt.Errorf("%w: compute %s failed: %w", ErrComputeNotReady, ep.ComputeID, err)
+					}
+				}
+				if ready {
+					return inst, nil
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return inst, fmt.Errorf("%w: compute %s: %w", ErrComputeNotReady, ep.ComputeID, ctx.Err())
+		case <-tick.C:
+		}
+		var err error
+		inst, err = c.runtime.InspectCompute(ctx, ep.ID)
+		if err != nil && !errors.Is(err, core.ErrNotFound) {
+			return inst, fmt.Errorf("%w: inspect %s: %w", ErrComputeNotReady, ep.ID, err)
+		}
+	}
+}
+
+// newComputeID returns a fresh compute ID: "compute-" and a UUIDv7.
+func newComputeID() string { return "compute-" + newID() }

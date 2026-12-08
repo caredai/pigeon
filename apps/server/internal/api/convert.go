@@ -94,6 +94,7 @@ func projectToProto(p *core.Project) *projectv1.Project {
 	if p.DeletedAt != nil {
 		out.SetDeleteTime(timestamp(*p.DeletedAt))
 	}
+	out.SetLogicalReplication(p.LogicalReplication)
 	return out
 }
 

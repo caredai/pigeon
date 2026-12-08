@@ -98,7 +98,7 @@
   - **Schema-only 分支**（存储层无原生支持：编排 `pg_dump --schema-only` → Bootstrap 模式建独立根 Timeline → 导入 Schema；单分支存储上限）。
 - **只读副本与逻辑复制护栏**：
   - 副本启动时同步 `max_connections`、`max_prepared_transactions`、`max_locks_per_transaction`、`max_wal_senders`、`max_worker_processes`；主节点 `max_cu` 变化时滚动重启副本。状态 2026-12-08：已完成。副本的 spec 把这些参数提高到该分支读写端点会得到的值（`computeplan.ApplyReplicaFloor`，在 `loadConfig` 中），主节点的变更改动了其中任一参数时，`UpdateEndpoint` 在同一事务中为该分支的副本调度 `restart_compute`。
-  - 项目级 `wal_level=logical` 单向开关（触发全项目滚动重启 Operation）、40 小时非活跃逻辑复制槽自动清理、子分支启动前自动清理继承的 `pg_subscription`。
+  - 项目级 `wal_level=logical` 单向开关（触发全项目滚动重启 Operation）、40 小时非活跃逻辑复制槽自动清理、子分支启动前自动清理继承的 `pg_subscription`。状态 2026-12-08：开关已完成。`UpdateProjectRequest.enable_logical_replication` 置位 `Project.logical_replication`，之后不会再变回 false（存储层取 `logical_replication OR` 新值）；该项目的每个 Compute spec 都带 `wal_level=logical`，开启时在同一事务中为每个端点调度 `restart_compute`（项目处于 Suspended 时不调度）。订阅清理已完成（见 architecture §4.4）；复制槽清理未完成。
 - **用量计量与出站推送**：
   - `libs/metering` + `libs/webhooks`：幂等接收 pageserver、proxy、autoscaler-agent 三路推送（proxy 端点无鉴权头，需网络隔离；开启对象存储备份对账）；按固定时间窗口聚合 `compute_cu_seconds`（`effective_compute_seconds` ÷ 每 CU vCPU 数）、`root_storage_bytes`、`child_storage_bytes`、`history_bytes`、`data_transfer_bytes`，以及 Operation 与生命周期事件，通过 River 事务入队 + Standard Webhooks 幂等推送。
 - **运维生命周期**：

@@ -1406,6 +1406,12 @@ components:
           title: delete_time
           description: Set while a deleted project can still be recovered.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        logicalReplication:
+          type: boolean
+          title: logical_replication
+          description: |-
+            Every compute runs with wal_level=logical, so the project can publish
+             to logical replication subscribers. Once on, it stays on.
       title: Project
       additionalProperties: false
       description: |-
@@ -1577,6 +1583,13 @@ components:
         limits:
           title: limits
           $ref: '#/components/schemas/pigeon.project.v1.ProjectLimits'
+        enableLogicalReplication:
+          type: boolean
+          title: enable_logical_replication
+          description: |-
+            true turns on logical replication (wal_level=logical) and restarts
+             every running compute of the project (restart_compute). It is
+             one-way: false or unset changes nothing, and it cannot be turned off.
       title: UpdateProjectRequest
       required:
         - projectId
@@ -1761,6 +1774,13 @@ paths:
                 limits:
                   title: limits
                   $ref: '#/components/schemas/pigeon.project.v1.ProjectLimits'
+                enableLogicalReplication:
+                  type: boolean
+                  title: enable_logical_replication
+                  description: |-
+                    true turns on logical replication (wal_level=logical) and restarts
+                     every running compute of the project (restart_compute). It is
+                     one-way: false or unset changes nothing, and it cannot be turned off.
               title: UpdateProjectRequest
               additionalProperties: false
         required: true

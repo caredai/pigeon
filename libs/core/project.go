@@ -64,6 +64,9 @@ type Project struct {
 	// PurgedAt is set once delete_tenant removed the tenant from storage
 	// after SoftDeleteRetention. The project row stays as a tombstone.
 	PurgedAt *time.Time
+	// LogicalReplication runs every compute with wal_level=logical. It is
+	// one-way: once set, it stays set.
+	LogicalReplication bool
 }
 
 // IsDeleted reports whether the project was soft-deleted.

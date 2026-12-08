@@ -25,6 +25,8 @@ CREATE TABLE projects (
     -- Set once delete_tenant removed the tenant from storage, after the
     -- soft-delete retention. The row stays as a tombstone.
     purged_at                 timestamptz,
+    -- wal_level=logical on every compute; once on, never off.
+    logical_replication       boolean     NOT NULL DEFAULT false,
     CONSTRAINT projects_purged_check CHECK (purged_at IS NULL OR deleted_at IS NOT NULL)
 );
 

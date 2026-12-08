@@ -416,3 +416,46 @@ func TestComputeConfigReplicaFloor(t *testing.T) {
 		t.Fatalf("replica settings %v", cc.Settings)
 	}
 }
+
+func TestEnableLogicalReplication(t *testing.T) {
+	e := newComputeEnv(t, nil)
+	ctx := context.Background()
+	res := e.newProject(t)
+	pid := res.Project.ID
+	r, err := e.svc.CreateEndpoint(ctx, noIdem, control.CreateEndpointInput{ProjectID: pid, BranchID: res.Branch.ID, Type: core.EndpointReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.store.FinishOperations()
+	w, err := e.cpu.WakeCompute(ctx, res.Endpoint.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cc, _ := e.cpu.ComputeConfig(ctx, w.Compute.ComputeID); cc.Settings["wal_level"] != "" {
+		t.Fatalf("wal_level before: %q", cc.Settings["wal_level"])
+	}
+
+	up, err := e.svc.UpdateProject(ctx, noIdem, control.UpdateProjectInput{ProjectID: pid, EnableLogicalReplication: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]core.OperationAction{}
+	for _, op := range up.Operations {
+		got[op.EndpointID] = op.Action
+	}
+	if !up.Project.LogicalReplication || len(got) != 2 || got[res.Endpoint.ID] != core.ActionRestartCompute || got[r.Endpoint.ID] != core.ActionRestartCompute {
+		t.Fatalf("enable: %+v %v", up.Project, got)
+	}
+	if cc, _ := e.cpu.ComputeConfig(ctx, w.Compute.ComputeID); cc.Settings["wal_level"] != "logical" {
+		t.Fatalf("wal_level after: %q", cc.Settings["wal_level"])
+	}
+	e.store.FinishOperations()
+
+	// Again, or false: nothing to do, and it stays on.
+	for _, enable := range []bool{true, false} {
+		up, err := e.svc.UpdateProject(ctx, noIdem, control.UpdateProjectInput{ProjectID: pid, Name: ptr("x"), EnableLogicalReplication: enable})
+		if err != nil || len(up.Operations) != 0 || !up.Project.LogicalReplication {
+			t.Fatalf("enable=%v: %+v %v", enable, up, err)
+		}
+	}
+}

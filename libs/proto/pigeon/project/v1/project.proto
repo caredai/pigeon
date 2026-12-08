@@ -29,6 +29,9 @@ message Project {
   google.protobuf.Timestamp update_time = 9;
   // Set while a deleted project can still be recovered.
   google.protobuf.Timestamp delete_time = 10;
+  // Every compute runs with wal_level=logical, so the project can publish
+  // to logical replication subscribers. Once on, it stays on.
+  bool logical_replication = 11;
 }
 
 // Hard caps the upstream platform translates from its plans (architecture
@@ -207,6 +210,10 @@ message UpdateProjectRequest {
   // Apply to computes created afterwards only.
   ProjectDefaults defaults = 4;
   ProjectLimits limits = 5;
+  // true turns on logical replication (wal_level=logical) and restarts
+  // every running compute of the project (restart_compute). It is
+  // one-way: false or unset changes nothing, and it cannot be turned off.
+  bool enable_logical_replication = 6;
 }
 
 message UpdateProjectResponse {

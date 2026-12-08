@@ -268,7 +268,7 @@ Project (1:1 Neon Tenant, pg_version 创建后不可变且当前只接受 19, re
 - 角色、数据库均为**分支级**资源，创建子分支时继承父分支的角色与密码（受保护分支可配置为重新生成密码）；每分支最多 500 个角色。
 - 经 API 创建的角色加入 `neon_superuser`；保留名称：`pg_*`、`neon_superuser`、`cloud_admin`、`zenith_admin`、`public`、`none`、`web_access`、`token_roles`；保留数据库名：`postgres`、`template0`、`template1`。
 - Pigeon 只持久化 SCRAM-SHA-256 校验值（`SCRAM-SHA-256$<iter>:<salt>$<StoredKey>:<ServerKey>`）：Proxy 从 `get_endpoint_access_control.role_secret` 取得它，ComputeSpec `cluster.roles[].encrypted_password` 以 `SCRAM-SHA-256` 开头时 `compute_ctl` 原样写入，二者共用同一份数据。
-- 逻辑复制开关为**单向**操作：开启后 `wal_level=logical` 不可回退，并触发项目内所有 Compute 的滚动重启 Operation。
+- 逻辑复制开关为**单向**操作：开启后 `wal_level=logical` 不可回退，并触发项目内所有 Compute 的滚动重启 Operation。状态 2026-12-08：已实现为 `UpdateProjectRequest.enable_logical_replication` → `Project.logical_replication`；`loadConfig` 在 spec 设置中加入 `wal_level=logical`，项目未处于 Suspended 时，更新为每个端点调度一个 `restart_compute`。
 - 2026-12-08 状态：`AccessService`（`libs/proto/pigeon/access/v1`、`libs/control/access.go`）提供角色的创建、列举、删除与重置密码，数据库的创建、列举与删除（须指定已存在的 owner 角色），以及项目 IP 白名单的读取与整体替换。
   - 密码由服务端生成（`RoleSecret`，在 `apps/server` 中装配），只在创建或重置调用本身的响应中返回；只存储校验值，因此重放的幂等请求不返回密码。拥有数据库的角色不能删除（`FAILED_PRECONDITION`）。设置了 `ProjectLimits.max_roles_per_branch` 时，500 个角色的上限取该值。
   - 删除的角色与数据库保留墓碑行（`deleted_at`），子分支继承墓碑，重新创建同名对象时清除。每份 spec（无论拉取还是推送）都把墓碑作为 ComputeSpec `delta_operations` 携带（先 `delete_db`，后 `delete_role`），因此错过删除的 Compute 仍会删掉它们。两者在 `compute_ctl` 中都是幂等的：`DROP DATABASE IF EXISTS … WITH (FORCE)`，以及在把角色的对象转给各数据库 owner 之后执行 `DROP ROLE IF EXISTS`（`compute_tools/src/spec_apply.rs`、`libs/compute_api/src/spec.rs` `DeltaOp`，2026-12-08 于 `neon` @ `9df141174` 核对）。已知限制：若在删除到达运行中的 Compute 之前重新创建同名数据库，会沿用旧数据库及其数据。

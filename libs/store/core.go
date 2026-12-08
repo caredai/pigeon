@@ -230,18 +230,19 @@ func toProject(r db.Project) (core.Project, error) {
 		return core.Project{}, err
 	}
 	return core.Project{
-		ID:               r.ID.String(),
-		Name:             r.Name,
-		RegionID:         r.RegionID,
-		TenantID:         tenant,
-		PgVersion:        int(r.PgVersion),
-		HistoryRetention: fromSeconds(r.HistoryRetentionSeconds),
-		Limits:           limits,
-		Defaults:         defaults,
-		CreatedAt:        utc(r.CreatedAt),
-		UpdatedAt:        utc(r.UpdatedAt),
-		DeletedAt:        utcPtr(r.DeletedAt),
-		PurgedAt:         utcPtr(r.PurgedAt),
+		ID:                 r.ID.String(),
+		Name:               r.Name,
+		RegionID:           r.RegionID,
+		TenantID:           tenant,
+		PgVersion:          int(r.PgVersion),
+		HistoryRetention:   fromSeconds(r.HistoryRetentionSeconds),
+		Limits:             limits,
+		Defaults:           defaults,
+		CreatedAt:          utc(r.CreatedAt),
+		UpdatedAt:          utc(r.UpdatedAt),
+		DeletedAt:          utcPtr(r.DeletedAt),
+		PurgedAt:           utcPtr(r.PurgedAt),
+		LogicalReplication: r.LogicalReplication,
 	}, nil
 }
 
@@ -335,7 +336,7 @@ func (t *Tx) UpdateProject(ctx context.Context, p *core.Project) error {
 	}
 	n, err := t.q.UpdateProject(ctx, db.UpdateProjectParams{
 		Name: p.Name, HistoryRetentionSeconds: seconds(p.HistoryRetention), Limits: limits, Defaults: defaults,
-		UpdatedAt: p.UpdatedAt, ID: id,
+		LogicalReplication: p.LogicalReplication, UpdatedAt: p.UpdatedAt, ID: id,
 	})
 	return affected(n, err, "update project %s", p.ID)
 }

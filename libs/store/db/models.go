@@ -120,6 +120,7 @@ type Project struct {
 	UpdatedAt               time.Time
 	DeletedAt               *time.Time
 	PurgedAt                *time.Time
+	LogicalReplication      bool
 }
 
 type Role struct {

@@ -224,6 +224,10 @@ type UpdateProjectInput struct {
 	// Limits replace the project's limits as a whole (pushed by the
 	// upstream platform).
 	Limits *core.ProjectLimits
+	// EnableLogicalReplication turns on wal_level=logical for every
+	// compute of the project, which restarts them. It cannot be turned
+	// off; false changes nothing.
+	EnableLogicalReplication bool
 }
 
 // ProjectResult is a project and the Operations a change triggered.
@@ -233,7 +237,10 @@ type ProjectResult struct {
 }
 
 // UpdateProject changes a live project. A new history window schedules
-// tenant_config; setting Limits.Suspended schedules suspend_project.
+// tenant_config; setting Limits.Suspended schedules suspend_project;
+// enabling logical replication schedules restart_compute for every
+// endpoint (an endpoint without a running compute picks the setting up on
+// its next start).
 // Existing computes keep their settings even if new limits no longer
 // allow them.
 func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in UpdateProjectInput) (ProjectResult, error) {
@@ -277,6 +284,18 @@ func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in Update
 		}
 		if p.Limits.Suspended && !old.Limits.Suspended {
 			ops = append(ops, newOp(at, p.ID, "", "", core.ActionSuspendProject))
+		}
+		if in.EnableLogicalReplication && !p.LogicalReplication {
+			p.LogicalReplication = true
+			if !p.Limits.Suspended {
+				eps, err := tx.ListEndpoints(ctx, p.ID, "")
+				if err != nil {
+					return ProjectResult{}, err
+				}
+				for _, e := range eps {
+					ops = append(ops, newOp(at, p.ID, e.BranchID, e.ID, core.ActionRestartCompute))
+				}
+			}
 		}
 		created, err := s.schedule(ctx, tx, p.ID, ops...)
 		if err != nil {

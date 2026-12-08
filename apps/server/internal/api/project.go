@@ -105,6 +105,7 @@ func (s projectServer) UpdateProject(ctx context.Context, req *projectv1.UpdateP
 		v := limitsFromProto(req.GetLimits())
 		in.Limits = &v
 	}
+	in.EnableLogicalReplication = req.GetEnableLogicalReplication()
 	res, err := s.svc.UpdateProject(ctx, idempotency(ctx), in)
 	if err != nil {
 		return nil, err

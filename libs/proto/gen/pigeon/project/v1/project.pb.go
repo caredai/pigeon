@@ -41,6 +41,7 @@ type Project struct {
 	xxx_hidden_CreateTime              *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=create_time,json=createTime"`
 	xxx_hidden_UpdateTime              *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=update_time,json=updateTime"`
 	xxx_hidden_DeleteTime              *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=delete_time,json=deleteTime"`
+	xxx_hidden_LogicalReplication      bool                   `protobuf:"varint,11,opt,name=logical_replication,json=logicalReplication"`
 	XXX_raceDetectHookData             protoimpl.RaceDetectHookData
 	XXX_presence                       [1]uint32
 	unknownFields                      protoimpl.UnknownFields
@@ -151,29 +152,36 @@ func (x *Project) GetDeleteTime() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Project) GetLogicalReplication() bool {
+	if x != nil {
+		return x.xxx_hidden_LogicalReplication
+	}
+	return false
+}
+
 func (x *Project) SetId(v string) {
 	x.xxx_hidden_Id = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 10)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 11)
 }
 
 func (x *Project) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 10)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 11)
 }
 
 func (x *Project) SetRegionId(v string) {
 	x.xxx_hidden_RegionId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 10)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 11)
 }
 
 func (x *Project) SetPgVersion(v int32) {
 	x.xxx_hidden_PgVersion = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 10)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 11)
 }
 
 func (x *Project) SetHistoryRetentionSeconds(v int64) {
 	x.xxx_hidden_HistoryRetentionSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 10)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 11)
 }
 
 func (x *Project) SetLimits(v *ProjectLimits) {
@@ -194,6 +202,11 @@ func (x *Project) SetUpdateTime(v *timestamppb.Timestamp) {
 
 func (x *Project) SetDeleteTime(v *timestamppb.Timestamp) {
 	x.xxx_hidden_DeleteTime = v
+}
+
+func (x *Project) SetLogicalReplication(v bool) {
+	x.xxx_hidden_LogicalReplication = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 11)
 }
 
 func (x *Project) HasId() bool {
@@ -266,6 +279,13 @@ func (x *Project) HasDeleteTime() bool {
 	return x.xxx_hidden_DeleteTime != nil
 }
 
+func (x *Project) HasLogicalReplication() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 10)
+}
+
 func (x *Project) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Id = nil
@@ -311,6 +331,11 @@ func (x *Project) ClearDeleteTime() {
 	x.xxx_hidden_DeleteTime = nil
 }
 
+func (x *Project) ClearLogicalReplication() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 10)
+	x.xxx_hidden_LogicalReplication = false
+}
+
 type Project_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -330,6 +355,9 @@ type Project_builder struct {
 	UpdateTime              *timestamppb.Timestamp
 	// Set while a deleted project can still be recovered.
 	DeleteTime *timestamppb.Timestamp
+	// Every compute runs with wal_level=logical, so the project can publish
+	// to logical replication subscribers. Once on, it stays on.
+	LogicalReplication *bool
 }
 
 func (b0 Project_builder) Build() *Project {
@@ -337,23 +365,23 @@ func (b0 Project_builder) Build() *Project {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Id != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 10)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 11)
 		x.xxx_hidden_Id = b.Id
 	}
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 10)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 11)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.RegionId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 10)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 11)
 		x.xxx_hidden_RegionId = b.RegionId
 	}
 	if b.PgVersion != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 10)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 11)
 		x.xxx_hidden_PgVersion = *b.PgVersion
 	}
 	if b.HistoryRetentionSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 10)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 11)
 		x.xxx_hidden_HistoryRetentionSeconds = *b.HistoryRetentionSeconds
 	}
 	x.xxx_hidden_Limits = b.Limits
@@ -361,6 +389,10 @@ func (b0 Project_builder) Build() *Project {
 	x.xxx_hidden_CreateTime = b.CreateTime
 	x.xxx_hidden_UpdateTime = b.UpdateTime
 	x.xxx_hidden_DeleteTime = b.DeleteTime
+	if b.LogicalReplication != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 11)
+		x.xxx_hidden_LogicalReplication = *b.LogicalReplication
+	}
 	return m0
 }
 
@@ -2056,16 +2088,17 @@ func (b0 ListProjectsResponse_builder) Build() *ListProjectsResponse {
 }
 
 type UpdateProjectRequest struct {
-	state                              protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_ProjectId               *string                `protobuf:"bytes,1,opt,name=project_id,json=projectId"`
-	xxx_hidden_Name                    *string                `protobuf:"bytes,2,opt,name=name"`
-	xxx_hidden_HistoryRetentionSeconds int64                  `protobuf:"varint,3,opt,name=history_retention_seconds,json=historyRetentionSeconds"`
-	xxx_hidden_Defaults                *ProjectDefaults       `protobuf:"bytes,4,opt,name=defaults"`
-	xxx_hidden_Limits                  *ProjectLimits         `protobuf:"bytes,5,opt,name=limits"`
-	XXX_raceDetectHookData             protoimpl.RaceDetectHookData
-	XXX_presence                       [1]uint32
-	unknownFields                      protoimpl.UnknownFields
-	sizeCache                          protoimpl.SizeCache
+	state                               protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_ProjectId                *string                `protobuf:"bytes,1,opt,name=project_id,json=projectId"`
+	xxx_hidden_Name                     *string                `protobuf:"bytes,2,opt,name=name"`
+	xxx_hidden_HistoryRetentionSeconds  int64                  `protobuf:"varint,3,opt,name=history_retention_seconds,json=historyRetentionSeconds"`
+	xxx_hidden_Defaults                 *ProjectDefaults       `protobuf:"bytes,4,opt,name=defaults"`
+	xxx_hidden_Limits                   *ProjectLimits         `protobuf:"bytes,5,opt,name=limits"`
+	xxx_hidden_EnableLogicalReplication bool                   `protobuf:"varint,6,opt,name=enable_logical_replication,json=enableLogicalReplication"`
+	XXX_raceDetectHookData              protoimpl.RaceDetectHookData
+	XXX_presence                        [1]uint32
+	unknownFields                       protoimpl.UnknownFields
+	sizeCache                           protoimpl.SizeCache
 }
 
 func (x *UpdateProjectRequest) Reset() {
@@ -2134,19 +2167,26 @@ func (x *UpdateProjectRequest) GetLimits() *ProjectLimits {
 	return nil
 }
 
+func (x *UpdateProjectRequest) GetEnableLogicalReplication() bool {
+	if x != nil {
+		return x.xxx_hidden_EnableLogicalReplication
+	}
+	return false
+}
+
 func (x *UpdateProjectRequest) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 6)
 }
 
 func (x *UpdateProjectRequest) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 6)
 }
 
 func (x *UpdateProjectRequest) SetHistoryRetentionSeconds(v int64) {
 	x.xxx_hidden_HistoryRetentionSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 6)
 }
 
 func (x *UpdateProjectRequest) SetDefaults(v *ProjectDefaults) {
@@ -2155,6 +2195,11 @@ func (x *UpdateProjectRequest) SetDefaults(v *ProjectDefaults) {
 
 func (x *UpdateProjectRequest) SetLimits(v *ProjectLimits) {
 	x.xxx_hidden_Limits = v
+}
+
+func (x *UpdateProjectRequest) SetEnableLogicalReplication(v bool) {
+	x.xxx_hidden_EnableLogicalReplication = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 6)
 }
 
 func (x *UpdateProjectRequest) HasProjectId() bool {
@@ -2192,6 +2237,13 @@ func (x *UpdateProjectRequest) HasLimits() bool {
 	return x.xxx_hidden_Limits != nil
 }
 
+func (x *UpdateProjectRequest) HasEnableLogicalReplication() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 5)
+}
+
 func (x *UpdateProjectRequest) ClearProjectId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_ProjectId = nil
@@ -2215,6 +2267,11 @@ func (x *UpdateProjectRequest) ClearLimits() {
 	x.xxx_hidden_Limits = nil
 }
 
+func (x *UpdateProjectRequest) ClearEnableLogicalReplication() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 5)
+	x.xxx_hidden_EnableLogicalReplication = false
+}
+
 type UpdateProjectRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -2225,6 +2282,10 @@ type UpdateProjectRequest_builder struct {
 	// Apply to computes created afterwards only.
 	Defaults *ProjectDefaults
 	Limits   *ProjectLimits
+	// true turns on logical replication (wal_level=logical) and restarts
+	// every running compute of the project (restart_compute). It is
+	// one-way: false or unset changes nothing, and it cannot be turned off.
+	EnableLogicalReplication *bool
 }
 
 func (b0 UpdateProjectRequest_builder) Build() *UpdateProjectRequest {
@@ -2232,19 +2293,23 @@ func (b0 UpdateProjectRequest_builder) Build() *UpdateProjectRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 6)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 6)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.HistoryRetentionSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 6)
 		x.xxx_hidden_HistoryRetentionSeconds = *b.HistoryRetentionSeconds
 	}
 	x.xxx_hidden_Defaults = b.Defaults
 	x.xxx_hidden_Limits = b.Limits
+	if b.EnableLogicalReplication != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 6)
+		x.xxx_hidden_EnableLogicalReplication = *b.EnableLogicalReplication
+	}
 	return m0
 }
 
@@ -2661,7 +2726,7 @@ var File_pigeon_project_v1_project_proto protoreflect.FileDescriptor
 
 const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\n" +
-	"\x1fpigeon/project/v1/project.proto\x12\x11pigeon.project.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dpigeon/access/v1/access.proto\x1a\x1dpigeon/branch/v1/branch.proto\x1a!pigeon/endpoint/v1/endpoint.proto\x1a#pigeon/operation/v1/operation.proto\"\xd6\x03\n" +
+	"\x1fpigeon/project/v1/project.proto\x12\x11pigeon.project.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dpigeon/access/v1/access.proto\x1a\x1dpigeon/branch/v1/branch.proto\x1a!pigeon/endpoint/v1/endpoint.proto\x1a#pigeon/operation/v1/operation.proto\"\x87\x04\n" +
 	"\aProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
@@ -2677,7 +2742,8 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"updateTime\x12;\n" +
 	"\vdelete_time\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"deleteTime\"\xa4\a\n" +
+	"deleteTime\x12/\n" +
+	"\x13logical_replication\x18\v \x01(\bR\x12logicalReplication\"\xa4\a\n" +
 	"\rProjectLimits\x12%\n" +
 	"\x06min_cu\x18\x01 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05minCu\x12%\n" +
 	"\x06max_cu\x18\x02 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05maxCu\x127\n" +
@@ -2739,14 +2805,15 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\fshow_deleted\x18\x03 \x01(\bR\vshowDeleted\"v\n" +
 	"\x14ListProjectsResponse\x126\n" +
 	"\bprojects\x18\x01 \x03(\v2\x1a.pigeon.project.v1.ProjectR\bprojects\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xa0\x02\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xde\x02\n" +
 	"\x14UpdateProjectRequest\x12*\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x12\x1d\n" +
 	"\x04name\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18@R\x04name\x12C\n" +
 	"\x19history_retention_seconds\x18\x03 \x01(\x03B\a\xbaH\x04\"\x02(\x00R\x17historyRetentionSeconds\x12>\n" +
 	"\bdefaults\x18\x04 \x01(\v2\".pigeon.project.v1.ProjectDefaultsR\bdefaults\x128\n" +
-	"\x06limits\x18\x05 \x01(\v2 .pigeon.project.v1.ProjectLimitsR\x06limits\"\x8d\x01\n" +
+	"\x06limits\x18\x05 \x01(\v2 .pigeon.project.v1.ProjectLimitsR\x06limits\x12<\n" +
+	"\x1aenable_logical_replication\x18\x06 \x01(\bR\x18enableLogicalReplication\"\x8d\x01\n" +
 	"\x15UpdateProjectResponse\x124\n" +
 	"\aproject\x18\x01 \x01(\v2\x1a.pigeon.project.v1.ProjectR\aproject\x12>\n" +
 	"\n" +

@@ -282,6 +282,13 @@ func TestProjectLifecycle(t *testing.T) {
 	if err != nil || got.GetProject().GetName() != "renamed" {
 		t.Errorf("get: %v %v", got, err)
 	}
+	// Logical replication, on a suspended project: no restarts.
+	logical := &projectv1.UpdateProjectRequest{}
+	logical.SetProjectId(p.GetId())
+	logical.SetEnableLogicalReplication(true)
+	if upd, err := c.projects.UpdateProject(ctx, logical); err != nil || !upd.GetProject().GetLogicalReplication() || len(upd.GetOperations()) != 0 {
+		t.Errorf("logical replication: %v %v", upd, err)
+	}
 	gr.SetProjectId("0193f0a0-0000-7000-8000-000000000000")
 	_, err = c.projects.GetProject(ctx, gr)
 	wantCode(t, "unknown project", err, connect.CodeNotFound)

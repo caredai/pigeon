@@ -280,6 +280,9 @@ func (c *Computes) loadConfig(ctx context.Context, tx core.Tx, ep core.Endpoint)
 	}
 	out.Settings = computeplan.PostgresSettings(ep.Bounds, c.cfg.ComputeLimits)
 	out.PgBouncer = computeplan.PgBouncerSettings(ep.Bounds)
+	if p.LogicalReplication {
+		out.Settings["wal_level"] = "logical"
+	}
 	if ep.Type == core.EndpointReadOnly {
 		// A replica must not have lower limits than its primary, or it
 		// stops replaying WAL; UpdateEndpoint restarts replicas when the

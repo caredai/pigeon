@@ -20,7 +20,7 @@
 | **CU 动态参数公式** | 缺失（`compute_ctl` 与镜像都不计算 `max_connections` 等；仅 vm-monitor 按内存设置 LFC） | 在 `libs/computeplan` 实现纯函数公式并写入 ComputeSpec（`cluster.settings`、`pgbouncer_settings`、`neon.max_file_cache_size`、临时盘），区分 `/configure` 热加载与需重启参数（架构 §4.2）。 |
 | **计算镜像更新与维护窗口** | 缺失（属闭源云控制面） | 跟踪镜像版本与运行时长，在 `maintenance_window` 内滚动重启超过 28 天未重启的 Compute，提前发事件并在重启后预热缓存。 |
 | **高级分支与 PITR**（Instant Restore、Reset from Parent、TTL、归档、受保护分支、Schema-only、Time Travel） | 仅有底层 Timeline 原语（Branch/Bootstrap 建 Timeline、`archival_config`、`detach_ancestor`、`get_lsn_by_timestamp` + LSN 租约）；**无 restore/swap API、无 Schema-only 支持** | Branch 与 Timeline 解耦、统一 Restore 原语（新建 Timeline + 指针切换），在 `libs/control` 实现原子编排状态机，在 `libs/jobs` 实现周期守护任务；显式下发 `pitr_interval`（pageserver 默认 7 天）。 |
-| **项目删除恢复** | 缺失 | 7 天软删除窗口 + 延迟清理任务。 |
+| **项目删除恢复** | 缺失 | 7 天软删除窗口 + 延迟清理任务（清理已于 2026-12-08 实现；恢复仍待完成）。 |
 | **只读副本与逻辑复制护栏** | 仅有底层原语 | 副本启动时从主节点同步参数，主节点 `max_cu` 变化时滚动重启副本；单向开启 `wal_level=logical`；40 小时非活跃复制槽清理；子分支自动清除继承的 `pg_subscription`。 |
 | **用量计量与出站推送** | pageserver（存储/历史）、proxy（流量）、autoscaler-agent（`effective_compute_seconds`）均可推送 `{"events":[...]}`，失败批次直接丢弃；缺聚合与对外推送 | 幂等接收三路推送（重复事件返回 `2xx`），vCPU 秒折算 CU 秒，proxy 事件按 `endpoint_id` 补全项目，区分根/子分支存储与历史，开启各组件对象存储备份用于对账，经 River + `libs/webhooks` 推送。 |
 | **租户可观测性** | Compute 内有 `sql_exporter`、`postgres_exporter`、`pgbouncer_exporter`（无 node_exporter）；日志可经 `logs_export_host` 发往 rsyslog；缺按租户路由 | 独立租户遥测管线，按项目导出指标与日志，补齐主机级指标来源，与控制面指标物理隔离（架构 §4.6）。 |
@@ -59,6 +59,7 @@
   - `compute_ctl` Spec 拉取接口 `/compute/api/v2/computes/{compute_id}/spec` 与 `/configure` 推送。
   - `storage_controller` 回调（`notify-attach`、`notify-safekeepers`，冲突时返回 `423`）。
   - Scale-to-Zero 周期任务（轮询 `/status.last_active`、`/terminate?mode=fast`、generation/`compute_id` 防竞态）。
+  - 2026-12-08 状态：项目删除已端到端打通。`DeleteProject` 立即挂起 Compute；7 天窗口过后，周期任务 `project_purge` 依次调度 `suspend_project` 与 `delete_tenant`，后者删除租户（重试时 storcon 返回 `404` 视为完成）并保留墓碑（架构 §4.1）。周期任务 `stuck_operations` 把 30 分钟未变化且 River 任务已消失或已结束的 Operation 置为失败，使其释放锁（架构 §4.3）。
 - `apps/server`：单二进制（`all`/`api`/`worker`）、Connect-Go + Vanguard REST、API Key 鉴权与 OpenTelemetry 装配。
 
 **退出标准**：compose 环境下端到端测试通过；分支创建 p95 < 1 s（不含 Compute 启动）；唤醒并发压测无重复启动；挂起/唤醒竞态用 `testing/synctest` 覆盖。
@@ -95,7 +96,7 @@
   - `libs/metering` + `libs/webhooks`：幂等接收 pageserver、proxy、autoscaler-agent 三路推送（proxy 端点无鉴权头，需网络隔离；开启对象存储备份对账）；按固定时间窗口聚合 `compute_cu_seconds`（`effective_compute_seconds` ÷ 每 CU vCPU 数）、`root_storage_bytes`、`child_storage_bytes`、`history_bytes`、`data_transfer_bytes`，以及 Operation 与生命周期事件，通过 River 事务入队 + Standard Webhooks 幂等推送。
 - **运维生命周期**：
   - 计算镜像版本管理、`maintenance_window` 与 `maintenance_scheduled_for`、28 天阈值滚动重启、提前事件通知、重启后缓存预热。
-  - 项目 7 天软删除与恢复。
+  - 项目 7 天软删除与恢复。2026-12-08 状态：软删除与 7 天后的清理已完成（Phase 1a）；恢复（撤销删除 API）尚未实现。
   - 租户遥测管线（抓取 `sql_exporter`/`postgres_exporter`/`pgbouncer_exporter`，日志经 `logs_export_host` 汇入 Collector，按项目路由导出；支持慢查询日志阈值等受限 `pg_settings`）。
 - **扩展镜像与远程扩展包（`images/`）**：
   - 复用 neon `compute/compute-node.Dockerfile`，为 PG 19 自动化构建核心扩展（`pgvector`、`postgis`、`pg_cron`、`wal2json`、`pg_stat_statements`，以及 `anon` 3.4.0、`pg_session_jwt`、`pg_repack`、`pg_partman`；来源与固定版本见 [postgres-fork §2.4](postgres-fork.zh-CN.md)），由 API 暴露当前可用的扩展集。

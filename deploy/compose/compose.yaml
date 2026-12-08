@@ -4,17 +4,41 @@
 # storage controller runs with --dev (no auth), the proxy's certificate is
 # self-signed, and the tokens below are fixed.
 #
-# Images. Pigeon is built from this repository (apps/server/Dockerfile).
-# The Neon images are not published for Pigeon; build them from the sibling
-# checkout and name them with NEON_IMAGE and COMPUTE_IMAGE:
+# Images. Nothing here is pulled for Pigeon: build the images below locally
+# and start the stack with --pull never, so a missing image fails instead
+# of being fetched. Pigeon itself is built from this repository
+# (apps/server/Dockerfile). The Neon images come from the sibling checkout
+# ../neon (AGENTS.md); run these commands from the repository root.
+# Building them fetches base images, Rust crates and extension sources,
+# which is the builder's call, not this file's:
 #
-#   NEON_IMAGE     storage binaries (pageserver, safekeeper, storage_broker,
-#                  storage_controller, proxy): docker build -t neon:local ../neon
-#   COMPUTE_IMAGE  compute-node with compute_ctl, from
-#                  ../neon/compute/compute-node.Dockerfile; Pigeon starts
-#                  one container per compute on the pigeon-dev network.
-#                  For the v17 baseline image set PIGEON_ALLOW_BASELINE=true
-#                  and create projects with pg_version 17.
+#   Storage binaries (storage_broker, storage_controller, pageserver,
+#   safekeeper, proxy), one image; build-tools:pinned-bookworm must exist:
+#     docker build --build-arg TAG=pinned-bookworm --build-arg DEBIAN_VERSION=bookworm \
+#       --build-arg BUILD_TAG=local --build-arg GIT_VERSION=$(git -C ../neon rev-parse HEAD) \
+#       -t neon:local ../neon
+#   Compute (compute_ctl and PostgreSQL 19), from ../neon branch image/v19:
+#     docker build -f ../neon/compute/compute-node.Dockerfile \
+#       --build-arg PG_VERSION=v19 --build-arg DEBIAN_VERSION=bookworm \
+#       --build-arg BUILD_TAG=local --build-arg GIT_VERSION=$(git -C ../neon rev-parse HEAD) \
+#       -t pigeon/compute-node-v19:local ../neon
+#
+# Variables (defaults in parentheses) select the images:
+#
+#   NEON_IMAGE                (neon:local) every storage service and the proxy
+#   STORAGE_BROKER_IMAGE, STORAGE_CONTROLLER_IMAGE, PAGESERVER_IMAGE,
+#   SAFEKEEPER_IMAGE, PROXY_IMAGE  (NEON_IMAGE) one service each
+#   COMPUTE_TAG               (local) tag of pigeon/compute-node-v19
+#   COMPUTE_IMAGE             (pigeon/compute-node-v19:$COMPUTE_TAG) the whole
+#                             compute image name; Pigeon starts one container
+#                             per compute on the pigeon-dev network. For a v17
+#                             baseline image set PIGEON_ALLOW_BASELINE=true
+#                             and create projects with pg_version 17.
+#   PIGEON_IMAGE              (pigeon:dev) built from this repository if absent
+#
+# The third-party images (postgres:17, valkey/valkey:8, minio/minio,
+# arigaio/atlas) must also be present locally; --pull never does not fetch
+# them either.
 #
 # The signing key (Ed25519, PKCS #8 PEM) is read from ./secrets, which git
 # ignores:
@@ -24,7 +48,10 @@
 #
 # Then, from the repository root:
 #
-#   docker compose -f deploy/compose/compose.yaml up -d
+#   docker compose -f deploy/compose/compose.yaml up -d --pull never
+#
+# The end-to-end test (apps/server/e2e) runs against this stack; its
+# package comment has the exact commands.
 #
 # The API listens on http://127.0.0.1:8080 (bearer PIGEON_API_TOKEN). The
 # proxy listens on 127.0.0.1:5432 with TLS; endpoint hostnames are
@@ -112,6 +139,7 @@ services:
 
   storage_broker:
     <<: *neon
+    image: ${STORAGE_BROKER_IMAGE:-${NEON_IMAGE:-neon:local}}
     command: ["storage_broker", "--listen-addr=0.0.0.0:50051"]
 
   # --dev: no JWT auth and no --control-plane-url: this stack runs Pigeon
@@ -122,6 +150,7 @@ services:
   # --control-plane-jwt-token=<PIGEON_STORCON_HOOK_TOKEN> (architecture §5.1).
   storage_controller:
     <<: *neon
+    image: ${STORAGE_CONTROLLER_IMAGE:-${NEON_IMAGE:-neon:local}}
     depends_on:
       metadb:
         condition: service_healthy
@@ -133,6 +162,7 @@ services:
 
   pageserver:
     <<: *neon
+    image: ${PAGESERVER_IMAGE:-${NEON_IMAGE:-neon:local}}
     depends_on:
       storage_broker:
         condition: service_started
@@ -151,6 +181,7 @@ services:
   # every compute (--safekeepers).
   safekeeper1:
     <<: *neon
+    image: ${SAFEKEEPER_IMAGE:-${NEON_IMAGE:-neon:local}}
     depends_on:
       storage_broker:
         condition: service_started
@@ -172,6 +203,7 @@ services:
   # once it has one.
   proxy-cert:
     <<: *neon
+    image: ${PROXY_IMAGE:-${NEON_IMAGE:-neon:local}}
     restart: "no"
     user: "0:0"
     entrypoint: ["/bin/sh", "-c"]
@@ -186,6 +218,7 @@ services:
 
   proxy:
     <<: *neon
+    image: ${PROXY_IMAGE:-${NEON_IMAGE:-neon:local}}
     depends_on:
       proxy-cert:
         condition: service_completed_successfully
@@ -239,7 +272,7 @@ services:
       PIGEON_SPEC_URL: http://pigeon:8080
       PIGEON_PROXY_DOMAIN: localtest.me
       PIGEON_VALKEY_URL: redis://valkey:6379
-      PIGEON_COMPUTE_IMAGE: ${COMPUTE_IMAGE:-compute-node-v19:local}
+      PIGEON_COMPUTE_IMAGE: ${COMPUTE_IMAGE:-pigeon/compute-node-v19:${COMPUTE_TAG:-local}}
       PIGEON_DOCKER_NETWORK: pigeon-dev
       PIGEON_DOCKER_INSTANCE: compose
       PIGEON_STORCON_URL: http://storage_controller:1234

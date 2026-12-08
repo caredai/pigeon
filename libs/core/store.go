@@ -137,6 +137,8 @@ type Tx interface {
 	MoveChildBranches(ctx context.Context, fromID, toID string, at time.Time) error
 	// CreateBranchRestore records a restore; its Operation must exist.
 	CreateBranchRestore(ctx context.Context, r *BranchRestore) error
+	// IsRestoredTimeline reports whether a restore created the timeline.
+	IsRestoredTimeline(ctx context.Context, id pgident.TimelineID) (bool, error)
 	// GetBranchRestore returns the restore of a restore_branch Operation.
 	GetBranchRestore(ctx context.Context, operationID string) (BranchRestore, error)
 	// ListBranchOrphanedTimelines returns the orphaned timelines (see

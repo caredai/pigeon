@@ -163,7 +163,7 @@ func TestWakeComputeColdThenWarm(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cc.Endpoint.ID != ep.ID || cc.Branch.ID != res.Branch.ID || cc.Project.ID != res.Project.ID ||
-		cc.Settings["max_connections"] == "" || cc.PgBouncer["pool_mode"] != "transaction" || cc.SuspendTimeoutSeconds <= 0 {
+		cc.Settings["max_connections"] == "" || cc.PgBouncer["pool_mode"] != "transaction" || cc.SuspendTimeoutSeconds <= 0 || cc.InheritedData {
 		t.Errorf("compute config: %+v", cc)
 	}
 	if _, err := e.cpu.ComputeConfig(ctx, "compute-stale"); !errors.Is(err, core.ErrNotFound) {

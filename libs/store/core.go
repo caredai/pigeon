@@ -471,6 +471,12 @@ func (t *Tx) MarkTimelineDeleted(ctx context.Context, id pgident.TimelineID, at 
 	return mapErr(err, "delete timeline %s", id)
 }
 
+// IsRestoredTimeline implements core.Tx.
+func (t *Tx) IsRestoredTimeline(ctx context.Context, id pgident.TimelineID) (bool, error) {
+	ok, err := t.q.IsRestoredTimeline(ctx, id.String())
+	return ok, mapErr(err, "timeline %s", id)
+}
+
 // DetachTimeline implements core.Tx.
 func (t *Tx) DetachTimeline(ctx context.Context, id pgident.TimelineID) error {
 	n, err := t.q.DetachTimeline(ctx, id.String())

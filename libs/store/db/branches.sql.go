@@ -242,6 +242,17 @@ func (q *Queries) HasChildBranches(ctx context.Context, id uuid.UUID) (bool, err
 	return exists, err
 }
 
+const isRestoredTimeline = `-- name: IsRestoredTimeline :one
+SELECT EXISTS (SELECT 1 FROM branch_restores WHERE new_timeline_id = $1)
+`
+
+func (q *Queries) IsRestoredTimeline(ctx context.Context, timelineID string) (bool, error) {
+	row := q.db.QueryRow(ctx, isRestoredTimeline, timelineID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listBranchOrphanedTimelines = `-- name: ListBranchOrphanedTimelines :many
 SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.state, t.created_at, t.deleted_at FROM timelines t
 WHERE t.timeline_id IN (

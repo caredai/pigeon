@@ -55,6 +55,7 @@ type Querier interface {
 	InsertIPAllowRule(ctx context.Context, arg InsertIPAllowRuleParams) error
 	InsertTenantShard(ctx context.Context, arg InsertTenantShardParams) error
 	InsertTimelineSafekeeper(ctx context.Context, arg InsertTimelineSafekeeperParams) error
+	IsRestoredTimeline(ctx context.Context, timelineID string) (bool, error)
 	// Orphaned timelines (architecture §4.1, "Orphaned timelines"): not
 	// deleted, of a live project, with no live branch on them and no live
 	// child timeline, and not the timeline an unfinished restore creates. Each

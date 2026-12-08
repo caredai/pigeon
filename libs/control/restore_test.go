@@ -49,6 +49,20 @@ func (e *restoreEnv) branch(t *testing.T, name, parentID string, ttl time.Durati
 	return br
 }
 
+// config wakes an endpoint and returns its compute's configuration.
+func (e *restoreEnv) config(t *testing.T, endpointID string) control.ComputeConfig {
+	t.Helper()
+	w, err := e.cpu.WakeCompute(context.Background(), endpointID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc, err := e.cpu.ComputeConfig(context.Background(), w.Compute.ComputeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cc
+}
+
 func (e *restoreEnv) get(t *testing.T, id string) core.Branch {
 	t.Helper()
 	b, err := e.svc.GetBranch(context.Background(), e.res.Project.ID, id)
@@ -326,6 +340,9 @@ func TestRestoreBranchFromAnother(t *testing.T) {
 		t.Fatal("replaced timeline still in storage")
 	}
 	e.store.FinishOperations()
+	if cc := e.config(t, dev.Endpoints[0].ID); !cc.InheritedData {
+		t.Fatal("child branch: subscriptions kept")
+	}
 
 	// The root from its child's head: the child moves to the backup,
 	// which becomes the root, and the old root becomes the child's child.
@@ -416,6 +433,11 @@ func TestRestoreRootOwnHistory(t *testing.T) {
 			// Both stay roots: storage and the metadata forget the ancestor.
 			if got.ParentID != "" || !tl.AncestorTimelineID.IsZero() || tl.AncestorLsn != 0 || !spec.AncestorTimelineID.IsZero() {
 				t.Fatalf("branch %+v, timeline %+v, storage %+v", got, tl, spec)
+			}
+			// The data is still inherited: the compute drops the
+			// subscriptions once.
+			if cc := e.config(t, e.res.Endpoint.ID); !cc.InheritedData {
+				t.Fatal("restored root: subscriptions kept")
 			}
 			// The backup has no child now, so it can be deleted.
 			if _, err := e.svc.DeleteBranch(ctx, noIdem, pid, backup.ID); err != nil {

@@ -130,6 +130,7 @@ func SpecInput(cc *control.ComputeConfig, st *Storage, pw *Prewarm) (computespec
 		Settings:              cc.Settings,
 		PgBouncer:             cc.PgBouncer,
 		SuspendTimeoutSeconds: cc.SuspendTimeoutSeconds,
+		DropSubscriptions:     cc.InheritedData && mode.Kind == computespec.ModePrimary,
 	}
 	if pw == nil || pw.Addr == "" || mode.Kind != computespec.ModePrimary {
 		return in, nil

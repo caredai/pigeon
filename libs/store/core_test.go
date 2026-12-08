@@ -1145,6 +1145,12 @@ func TestCoreStoreBranchRestore(t *testing.T) {
 		if _, err := tx.GetBranchRestore(ctx, uuid.Must(uuid.NewV7()).String()); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("unknown restore: %v", err)
 		}
+		if ok, err := tx.IsRestoredTimeline(ctx, r.NewTimelineID); err != nil || !ok {
+			t.Errorf("restored timeline: %v %v", ok, err)
+		}
+		if ok, err := tx.IsRestoredTimeline(ctx, r.OldTimelineID); err != nil || ok {
+			t.Errorf("replaced timeline: %v %v", ok, err)
+		}
 		// orphans checks both orphan queries: the timelines dev owns, and
 		// the sweep's list with its owners.
 		later := now.Add(time.Hour)

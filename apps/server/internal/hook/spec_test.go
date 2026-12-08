@@ -175,6 +175,14 @@ func TestSpecInputPrewarm(t *testing.T) {
 	if err != nil || in.EndpointStorageAddr != "" || in.Autoprewarm {
 		t.Fatalf("without prewarm: %+v %v", in, err)
 	}
+	if in.DropSubscriptions {
+		t.Fatal("root branch drops subscriptions")
+	}
+	cc.InheritedData = true
+	if in, _ := hook.SpecInput(&cc, &st, nil); !in.DropSubscriptions {
+		t.Fatal("inherited data keeps subscriptions")
+	}
+	cc.InheritedData = false
 	in, err = hook.SpecInput(&cc, &st, pw)
 	if err != nil {
 		t.Fatal(err)

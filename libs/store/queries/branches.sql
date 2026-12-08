@@ -61,6 +61,9 @@ INSERT INTO branch_restores (operation_id, project_id, branch_id, source_branch_
 VALUES (@operation_id, @project_id, @branch_id, @source_branch_id, @old_timeline_id, @new_timeline_id,
         @backup_branch_id, @backup_branch_name, @created_at);
 
+-- name: IsRestoredTimeline :one
+SELECT EXISTS (SELECT 1 FROM branch_restores WHERE new_timeline_id = @timeline_id);
+
 -- name: GetBranchRestore :one
 SELECT * FROM branch_restores WHERE operation_id = @operation_id;
 

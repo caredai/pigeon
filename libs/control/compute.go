@@ -189,6 +189,13 @@ type ComputeConfig struct {
 	PgBouncer map[string]string
 	// SuspendTimeoutSeconds is the resolved timeout, -1 for never.
 	SuspendTimeoutSeconds int64
+	// InheritedData is set when the branch's timeline holds data copied
+	// from another timeline: a branch, or a restore (also of a root
+	// detached afterwards). A primary then drops the subscriptions it
+	// inherited before it starts, so it does not compete with the source
+	// for the same publisher (compute_ctl records this per timeline, so
+	// it happens once).
+	InheritedData bool
 }
 
 // ComputeConfig returns the configuration of the compute with computeID.
@@ -227,6 +234,16 @@ func (c *Computes) loadConfig(ctx context.Context, tx core.Tx, ep core.Endpoint)
 		return ComputeConfig{}, err
 	}
 	out := ComputeConfig{Project: p, Branch: b, Endpoint: ep}
+	tl, err := tx.GetTimeline(ctx, b.CurrentTimelineID)
+	if err != nil {
+		return ComputeConfig{}, err
+	}
+	out.InheritedData = !tl.AncestorTimelineID.IsZero()
+	if !out.InheritedData {
+		if out.InheritedData, err = tx.IsRestoredTimeline(ctx, tl.ID); err != nil {
+			return ComputeConfig{}, err
+		}
+	}
 	if out.Roles, err = tx.ListRoles(ctx, b.ID); err != nil {
 		return ComputeConfig{}, err
 	}

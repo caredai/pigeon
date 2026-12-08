@@ -504,6 +504,16 @@ func (tx *Tx) MarkTimelineDeleted(_ context.Context, id pgident.TimelineID, at t
 	return nil
 }
 
+// IsRestoredTimeline implements core.Tx.
+func (tx *Tx) IsRestoredTimeline(_ context.Context, id pgident.TimelineID) (bool, error) {
+	for _, r := range tx.st.restores {
+		if r.NewTimelineID == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // DetachTimeline implements core.Tx.
 func (tx *Tx) DetachTimeline(_ context.Context, id pgident.TimelineID) error {
 	if err := tx.write(); err != nil {

@@ -33,6 +33,7 @@ import (
 	"github.com/caredai/pigeon/libs/neon/storcon"
 	"github.com/caredai/pigeon/libs/pgident"
 	"github.com/caredai/pigeon/libs/runtime/docker"
+	"github.com/caredai/pigeon/libs/runtime/neonvm"
 	"github.com/caredai/pigeon/libs/store"
 )
 
@@ -125,7 +126,7 @@ type assembly struct {
 	// tel instruments the API, the hooks, the database pool and River;
 	// nil records nothing.
 	tel *telemetry.Telemetry
-	// runtime replaces the Docker compute runtime; tests set it.
+	// runtime replaces the configured compute runtime; tests set it.
 	runtime core.ComputeRuntime
 }
 
@@ -165,6 +166,21 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 	coreStore := store.NewCoreStore(pool)
 
 	runtime := opts.runtime
+	if runtime == nil && cfg.Runtime == RuntimeNeonVM {
+		nr, err := neonvm.NewFromKubeconfig(cfg.NeonVM.Kubeconfig, neonvm.Config{
+			Image:               cfg.Docker.Image,
+			Namespace:           cfg.NeonVM.Namespace,
+			Instance:            cfg.NeonVM.Instance,
+			SchedulerName:       cfg.NeonVM.SchedulerName,
+			ExtraNetwork:        cfg.NeonVM.ExtraNetwork,
+			MultusNetwork:       cfg.NeonVM.MultusNetwork,
+			DisableAcceleration: cfg.NeonVM.DisableAcceleration,
+		})
+		if err != nil {
+			return nil, err
+		}
+		runtime = nr
+	}
 	if runtime == nil {
 		dr, dockerClient, err := docker.NewFromEnv(docker.Config{
 			Image:         cfg.Docker.Image,

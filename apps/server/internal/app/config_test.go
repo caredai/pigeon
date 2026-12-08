@@ -94,6 +94,7 @@ func TestConfigValidate(t *testing.T) {
 		"no database":           {func(c *Config) { c.DatabaseURL = "" }, "database URL"},
 		"no key":                {func(c *Config) { c.SigningKeyPEM = "" }, "signing key"},
 		"no image":              {func(c *Config) { c.Docker.Image = "" }, "compute image"},
+		"bad runtime":           {func(c *Config) { c.Runtime = "kvm" }, "runtime"},
 		"no spec URL":           {func(c *Config) { c.SpecURL = "" }, "spec URL"},
 		"slash spec URL":        {func(c *Config) { c.SpecURL = "http://pigeon:8080/" }, "trailing slash"},
 		"bad spec URL":          {func(c *Config) { c.SpecURL = "pigeon:8080" }, "http(s) URL"},

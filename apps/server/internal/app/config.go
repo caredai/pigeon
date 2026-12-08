@@ -83,7 +83,10 @@ type Config struct {
 	// unchanged before that sweep checks its job.
 	StuckOperationAfter time.Duration
 
+	// Runtime is the compute runtime: docker (default) or neonvm.
+	Runtime string
 	Docker  DockerConfig
+	NeonVM  NeonVMConfig
 	Storage StorageConfig
 	Cache   CacheConfig
 }
@@ -122,7 +125,15 @@ func (c CacheConfig) busKind() string {
 	return CacheBusPostgres
 }
 
+// Compute runtimes (Config.Runtime).
+const (
+	RuntimeDocker = "docker"
+	RuntimeNeonVM = "neonvm"
+)
+
 // DockerConfig configures the Docker compute runtime (libs/runtime/docker).
+// Image is the compute image for either runtime: with neonvm, a VM image
+// built by vm-builder.
 type DockerConfig struct {
 	Image         string
 	Network       string
@@ -130,6 +141,22 @@ type DockerConfig struct {
 	HostIP        string
 	Instance      string
 	EnforceLimits bool
+}
+
+// NeonVMConfig configures the NeonVM compute runtime (libs/runtime/neonvm).
+type NeonVMConfig struct {
+	// Kubeconfig is a kubeconfig file; empty uses the in-cluster service
+	// account.
+	Kubeconfig    string
+	Namespace     string
+	Instance      string
+	SchedulerName string
+	// ExtraNetwork routes to status.extraNetIP on the Multus overlay
+	// (MultusNetwork, "namespace/name").
+	ExtraNetwork  bool
+	MultusNetwork string
+	// DisableAcceleration runs VMs without KVM (development clusters).
+	DisableAcceleration bool
 }
 
 // Topologies (StorageConfig.Topology).
@@ -198,6 +225,11 @@ func (c *Config) Validate() error {
 	need(c.DatabaseURL != "", "database URL (--database-url, PIGEON_DATABASE_URL)")
 	need(c.SigningKeyFile != "" || c.SigningKeyPEM != "", "signing key (--signing-key-file or PIGEON_SIGNING_KEY)")
 	need(c.Docker.Image != "", "compute image (--compute-image)")
+	switch c.Runtime {
+	case "", RuntimeDocker, RuntimeNeonVM:
+	default:
+		errs = append(errs, fmt.Errorf("runtime %q must be docker or neonvm", c.Runtime))
+	}
 	if c.SpecURL == "" {
 		need(false, "spec URL (--spec-url)")
 	} else if u, err := url.Parse(c.SpecURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.HasSuffix(c.SpecURL, "/") {

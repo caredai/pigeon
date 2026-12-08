@@ -13,5 +13,6 @@ use (
 	./libs/pgident
 	./libs/proto
 	./libs/runtime/docker
+	./libs/runtime/neonvm
 	./libs/store
 )

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/caredai/pigeon/libs/cache"
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/crypto"
 )
@@ -36,6 +37,9 @@ type Config struct {
 	// and is handed to compute_ctl to verify Pigeon's own calls. During a
 	// key rotation it holds the old and the new key.
 	JWKS crypto.JWKS
+	// AccessCache, if set, caches successful access-control answers; the
+	// cache.Invalidator that control reports changes to keeps it current.
+	AccessCache *cache.AccessCache[control.AccessControl]
 	// ProxyToken is the bearer token the proxy sends
 	// (NEON_PROXY_TO_CONTROLPLANE_TOKEN).
 	ProxyToken string

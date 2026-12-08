@@ -62,6 +62,41 @@ type Config struct {
 
 	Docker  DockerConfig
 	Storage StorageConfig
+	Cache   CacheConfig
+}
+
+// Cache buses (CacheConfig.Bus).
+const (
+	CacheBusValkey   = "valkey"
+	CacheBusPostgres = "postgres"
+	CacheBusNone     = "none"
+)
+
+// CacheConfig configures the hooks' access-control cache and how
+// invalidations travel (libs/cache).
+type CacheConfig struct {
+	// Size caps the cached access-control answers; 0 turns the cache off
+	// (invalidations still reach the proxies).
+	Size int
+	// TTL bounds how long an answer is kept, and so how stale it can get
+	// when an invalidation is lost.
+	TTL time.Duration
+	// ValkeyURL (redis://...) is the Valkey the proxies subscribe to.
+	ValkeyURL string
+	// Bus is valkey, postgres (LISTEN/NOTIFY between Pigeon replicas only)
+	// or none (this process only). Empty: valkey with a ValkeyURL,
+	// postgres otherwise.
+	Bus string
+}
+
+func (c CacheConfig) busKind() string {
+	switch {
+	case c.Bus != "":
+		return c.Bus
+	case c.ValkeyURL != "":
+		return CacheBusValkey
+	}
+	return CacheBusPostgres
 }
 
 // DockerConfig configures the Docker compute runtime (libs/runtime/docker).
@@ -132,6 +167,16 @@ func (c *Config) Validate() error {
 		need(c.RegionID != "", "region ID (--region-id)")
 		need(c.Storage.PageserverURL != "", "pageserver URL (--pageserver-url)")
 		need(len(c.Storage.Safekeepers) > 0, "safekeepers (--safekeepers)")
+		switch c.Cache.busKind() {
+		case CacheBusValkey:
+			need(c.Cache.ValkeyURL != "", "Valkey URL (--valkey-url) for --cache-bus valkey")
+		case CacheBusPostgres, CacheBusNone:
+		default:
+			errs = append(errs, fmt.Errorf("cache bus %q is not valkey, postgres or none", c.Cache.Bus))
+		}
+		if c.Cache.Size < 0 || (c.Cache.Size > 0 && c.Cache.TTL <= 0) {
+			errs = append(errs, errors.New("access cache size must not be negative, and its TTL must be positive"))
+		}
 	}
 	return errors.Join(errs...)
 }

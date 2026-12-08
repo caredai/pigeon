@@ -57,6 +57,7 @@ func TestAssembleAndServe(t *testing.T) {
 	storconCalls := make(chan string, 16)
 	storconSrv := fakeStorcon(t, storconCalls)
 	cfg.Storage.ControllerURL = storconSrv.URL
+	cfg.Cache = CacheConfig{Size: 100, TTL: time.Minute, ValkeyURL: os.Getenv("PIGEON_TEST_VALKEY_URL")}
 	cfg.ScaleToZeroInterval, cfg.ReaperInterval, cfg.ComputeStaleAfter = time.Second, time.Second, 2*cfg.WakeTimeout
 
 	// The schema exists, but Atlas has not recorded it: startup refuses.

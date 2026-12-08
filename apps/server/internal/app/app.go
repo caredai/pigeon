@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 
 	"github.com/caredai/pigeon/apps/server/internal/api"
 	"github.com/caredai/pigeon/apps/server/internal/hook"
+	"github.com/caredai/pigeon/libs/cache"
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/jobs"
@@ -54,6 +56,9 @@ type process struct {
 	routes []func(*http.ServeMux)
 	// jobs executes Operations; nil in the api role.
 	jobs *jobs.Client
+	// background runs while serving and must return once its context
+	// ends (the cache invalidation subscriber).
+	background []func(context.Context)
 	// closers are closed in reverse order after shutdown.
 	closers []func()
 }
@@ -135,7 +140,16 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 		WakeTimeout: cfg.WakeTimeout,
 	})
 
-	var svc *control.Service
+	var (
+		svc         *control.Service
+		invalidator *cache.Invalidator
+		accessCache *cache.AccessCache[control.AccessControl]
+	)
+	if cfg.Role.servesAPI() {
+		if accessCache, invalidator, err = cacheFor(cfg, pool, p, log); err != nil {
+			return nil, err
+		}
+	}
 	if cfg.Role.runsWorkers() {
 		if err := jobs.Migrate(ctx, pool, cfg.RiverSchema); err != nil {
 			return nil, err
@@ -160,7 +174,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 		if err != nil {
 			return nil, err
 		}
-		svc = control.New(coreStore, p.jobs, serviceConfig(cfg))
+		svc = control.New(coreStore, p.jobs, serviceConfig(cfg, invalidator))
 		sweeper = control.NewSweeper(svc, runtime, control.SweeperConfig{
 			Activity:   ComputeCtlActivity(signer, hc),
 			StaleAfter: cfg.ComputeStaleAfter,
@@ -175,7 +189,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 			if err != nil {
 				return nil, err
 			}
-			svc = control.New(coreStore, enqueuer, serviceConfig(cfg))
+			svc = control.New(coreStore, enqueuer, serviceConfig(cfg, invalidator))
 		}
 		a, err := api.New(api.Config{Service: svc, Token: cfg.APIToken, Log: log})
 		if err != nil {
@@ -184,11 +198,12 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 		p.routes = append(p.routes, a.Register)
 
 		h, err := hook.New(hook.Config{
-			Computes:   computes,
-			Topology:   cfg.Storage.topology(),
-			JWKS:       crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}},
-			ProxyToken: cfg.ProxyToken,
-			Log:        log,
+			Computes:    computes,
+			AccessCache: accessCache,
+			Topology:    cfg.Storage.topology(),
+			JWKS:        crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}},
+			ProxyToken:  cfg.ProxyToken,
+			Log:         log,
 		})
 		if err != nil {
 			return nil, err
@@ -198,8 +213,42 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 	return p, nil
 }
 
-func serviceConfig(cfg Config) control.Config {
-	return control.Config{RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion}
+func serviceConfig(cfg Config, inv *cache.Invalidator) control.Config {
+	c := control.Config{RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion}
+	if inv != nil {
+		c.Invalidator = inv
+	}
+	return c
+}
+
+// cacheFor builds the access-control cache of the hooks and the
+// Invalidator that keeps it, the other replicas and the proxies current
+// (architecture §2, §5.1). It registers the subscriber with p.
+func cacheFor(cfg Config, pool *pgxpool.Pool, p *process, log *slog.Logger) (*cache.AccessCache[control.AccessControl], *cache.Invalidator, error) {
+	var targets []cache.Target
+	var ac *cache.AccessCache[control.AccessControl]
+	if cfg.Cache.Size > 0 {
+		ac = cache.NewAccessCache[control.AccessControl](cfg.Cache.Size, cfg.Cache.TTL, nil)
+		targets = append(targets, ac)
+	}
+	var bus cache.Bus
+	switch cfg.Cache.busKind() {
+	case CacheBusValkey:
+		vb, err := cache.NewValkeyBus(cfg.Cache.ValkeyURL)
+		if err != nil {
+			return nil, nil, err
+		}
+		p.closers = append(p.closers, vb.Close)
+		bus = vb
+	case CacheBusPostgres:
+		bus = cache.NewPostgresBus(pool)
+		log.Warn("cache invalidations travel over PostgreSQL NOTIFY; proxies keep cached answers until their TTL (set --valkey-url in production)")
+	case CacheBusNone:
+		log.Warn("cache invalidations stay in this process; other replicas and the proxies keep cached answers until their TTL")
+	}
+	inv := cache.NewInvalidator(cache.InvalidatorConfig{Bus: bus, Targets: targets, Log: log})
+	p.background = append(p.background, inv.Run)
+	return ac, inv, nil
 }
 
 // sweepTasks are the worker's periodic compute sweeps (architecture §4.4).
@@ -266,6 +315,12 @@ func serve(ctx context.Context, cfg Config, log *slog.Logger, ln net.Listener, p
 			return err
 		}
 	}
+	bctx, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
+	var background sync.WaitGroup
+	for _, run := range p.background {
+		background.Go(func() { run(bctx) })
+	}
+	defer func() { stopBackground(); background.Wait() }()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	ready.Store(true)

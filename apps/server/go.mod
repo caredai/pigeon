@@ -5,6 +5,7 @@ go 1.27
 require (
 	buf.build/go/protovalidate v1.4.1
 	connectrpc.com/connect v1.21.1
+	github.com/caredai/pigeon/libs/cache v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/computeplan v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/control v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/core v0.0.0-00010101000000-000000000000
@@ -54,6 +55,7 @@ require (
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.2.1 // indirect
 	github.com/tidwall/sjson v1.2.5 // indirect
+	github.com/valkey-io/valkey-go v1.0.79 // indirect
 	go.opentelemetry.io/auto/sdk v1.1.0 // indirect
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.60.0 // indirect
 	go.opentelemetry.io/otel v1.35.0 // indirect
@@ -69,6 +71,7 @@ require (
 )
 
 replace (
+	github.com/caredai/pigeon/libs/cache => ../../libs/cache
 	github.com/caredai/pigeon/libs/computeplan => ../../libs/computeplan
 	github.com/caredai/pigeon/libs/control => ../../libs/control
 	github.com/caredai/pigeon/libs/core => ../../libs/core

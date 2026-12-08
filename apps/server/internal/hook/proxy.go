@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/caredai/pigeon/libs/cache"
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/neon/cplane"
@@ -98,12 +99,31 @@ func (h *Handler) accessControl(w http.ResponseWriter, r *http.Request) {
 		notFound(req.Endpointish).Write(w)
 		return
 	}
-	ac, err := h.cfg.Computes.AccessControl(r.Context(), id, req.Role)
+	ac, err := h.accessControlFor(r.Context(), id, req.Role)
 	if err != nil {
 		proxyError(log, req.Endpointish, err).Write(w)
 		return
 	}
 	writeJSON(w, cplane.AccessControl{RoleSecret: ac.RoleSecret, ProjectID: ac.ProjectID, AllowedIPs: ac.AllowedIPs})
+}
+
+// accessControlFor answers from AccessCache if it can. Only answers are
+// cached, not errors: a suspended or unknown endpoint is read every time.
+func (h *Handler) accessControlFor(ctx context.Context, endpointID, role string) (control.AccessControl, error) {
+	c := h.cfg.AccessCache
+	if c == nil {
+		return h.cfg.Computes.AccessControl(ctx, endpointID, role)
+	}
+	key := cache.AccessKey{EndpointID: endpointID, Role: role}
+	if ac, ok := c.Get(key); ok {
+		return ac, nil
+	}
+	epoch := c.Epoch()
+	ac, err := h.cfg.Computes.AccessControl(ctx, endpointID, role)
+	if err == nil {
+		c.Put(key, ac.ProjectID, ac, epoch)
+	}
+	return ac, err
 }
 
 // wakeCompute serves

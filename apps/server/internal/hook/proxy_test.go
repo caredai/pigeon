@@ -4,13 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/caredai/pigeon/apps/server/internal/hook"
+	"github.com/caredai/pigeon/libs/cache"
 	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/control/controltest"
 	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/neon/cplane"
 )
 
@@ -160,5 +167,60 @@ func TestEndpointJWKS(t *testing.T) {
 	rec := e.get(hook.ProxyPrefix+"/endpoints/"+e.proj.Endpoint.ID+"/jwks", proxyToken)
 	if rec.Code != http.StatusOK || rec.Body.String() != "{\"jwks\":[]}\n" {
 		t.Errorf("jwks: %d %q", rec.Code, rec.Body)
+	}
+}
+
+// countingComputes counts AccessControl calls.
+type countingComputes struct {
+	hook.Computes
+	calls atomic.Int32
+}
+
+func (c *countingComputes) AccessControl(ctx context.Context, endpointID, role string) (control.AccessControl, error) {
+	c.calls.Add(1)
+	return c.Computes.AccessControl(ctx, endpointID, role)
+}
+
+func TestAccessControlCache(t *testing.T) {
+	e := newEnv(t, nil, nil)
+	counting := &countingComputes{Computes: e.cpu}
+	ac := cache.NewAccessCache[control.AccessControl](100, time.Hour, nil)
+	h, err := hook.New(hook.Config{
+		Computes: counting, Topology: testTopology, JWKS: crypto.JWKS{Keys: []crypto.JWK{e.signer.JWK()}},
+		ProxyToken: proxyToken, AccessCache: ac, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mux = http.NewServeMux()
+	h.Register(e.mux)
+	svc := control.New(e.store, &controltest.Jobs{}, control.Config{
+		RegionID:    "local",
+		Invalidator: cache.NewInvalidator(cache.InvalidatorConfig{Targets: []cache.Target{ac}}),
+	})
+	ep, pid := e.proj.Endpoint.ID, e.proj.Project.ID
+
+	for _, endpointish := range []string{ep, ep + "-pooler", ep} {
+		if rec := e.get(accessPath(endpointish, "owner"), proxyToken); rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d", endpointish, rec.Code)
+		}
+	}
+	if n := counting.calls.Load(); n != 1 {
+		t.Fatalf("%d lookups, want 1", n)
+	}
+	// Suspending the project drops the entry after commit, and the refusal
+	// itself is not cached.
+	l := e.proj.Project.Limits
+	l.Suspended = true
+	if _, err := svc.UpdateProject(context.Background(), control.Idempotency{}, control.UpdateProjectInput{ProjectID: pid, Limits: &l}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if rec := e.get(accessPath(ep, "owner"), proxyToken); rec.Code != http.StatusNotAcceptable {
+			t.Fatalf("suspended: %d", rec.Code)
+		}
+	}
+	if n := counting.calls.Load(); n != 3 {
+		t.Fatalf("%d lookups, want 3", n)
 	}
 }

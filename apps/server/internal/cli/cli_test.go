@@ -59,6 +59,9 @@ func TestServeFlagsAndEnv(t *testing.T) {
 	if cfg.ScaleToZeroInterval != 15*time.Second || cfg.ReaperInterval != time.Minute || cfg.ComputeStaleAfter != 5*time.Minute {
 		t.Errorf("sweep defaults: %+v", cfg)
 	}
+	if cfg.Cache.Size != 10000 || cfg.Cache.TTL != time.Minute || cfg.Cache.ValkeyURL != "" || cfg.Cache.Bus != "" {
+		t.Errorf("cache defaults: %+v", cfg.Cache)
+	}
 
 	if _, err := run(t, map[string]string{"PIGEON_WAKE_TIMEOUT": "soon"}, "serve"); err == nil || !strings.Contains(err.Error(), "PIGEON_WAKE_TIMEOUT") {
 		t.Errorf("bad env value: %v", err)

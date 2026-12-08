@@ -96,6 +96,7 @@ bearer token of the public API).`,
 	f.StringVar(&cfg.HTTPAddr, "http-addr", ":8080", "address of the API, hooks and health endpoints")
 	addStoreFlags(f, &cfg)
 	f.StringVar(&cfg.RegionID, "region-id", "local", "region stamped on new projects")
+	f.StringVar(&cfg.ProxyDomain, "proxy-domain", "", "domain of the proxy's endpoint hostnames, for the connection URIs CreateProject returns (empty: none)")
 	f.BoolVar(&cfg.AllowBaselinePgVersion, "allow-baseline-pg-version", false, "allow projects on the internal PostgreSQL 17 baseline")
 	f.IntVar(&cfg.MaxWorkers, "max-workers", 0, "Operations a worker runs at once (0: the jobs default)")
 	f.StringVar(&cfg.SigningKeyFile, "signing-key-file", "", "Ed25519 signing key, PKCS #8 PEM (or PIGEON_SIGNING_KEY)")

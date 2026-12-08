@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/pgident"
 	projectv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1"
 )
 
@@ -17,6 +18,8 @@ func (s projectServer) CreateProject(ctx context.Context, req *projectv1.CreateP
 		Limits:           limitsFromProto(req.GetLimits()),
 		Defaults:         defaultsFromProto(req.GetDefaults()),
 		BranchName:       req.GetBranchName(),
+		DatabaseName:     req.GetDatabaseName(),
+		RoleName:         req.GetRoleName(),
 	})
 	if err != nil {
 		return nil, err
@@ -26,7 +29,27 @@ func (s projectServer) CreateProject(ctx context.Context, req *projectv1.CreateP
 	out.SetBranch(branchToProto(&res.Branch))
 	out.SetEndpoint(endpointToProto(&res.Endpoint))
 	out.SetOperations(operationsToProto(res.Operations))
+	out.SetRole(roleToProto(res.Project.ID, res.Branch.ID, &res.Role))
+	out.SetDatabase(databaseToProto(res.Project.ID, res.Branch.ID, &res.Database))
+	out.SetPassword(res.Password)
+	out.SetConnectionUris(s.connectionURIs(&res))
 	return out, nil
+}
+
+// connectionURIs returns the direct and pooled URIs of a new project's
+// database, or none without a proxy domain.
+func (s projectServer) connectionURIs(res *control.CreateProjectResult) []*projectv1.ConnectionURI {
+	if s.proxyDomain == "" {
+		return nil
+	}
+	uris := make([]*projectv1.ConnectionURI, 0, 2)
+	for _, pooled := range []bool{false, true} {
+		u := &projectv1.ConnectionURI{}
+		u.SetUri(pgident.ConnString(res.Role.Name, res.Password, res.Endpoint.ID, s.proxyDomain, res.Database.Name, pooled))
+		u.SetPooled(pooled)
+		uris = append(uris, u)
+	}
+	return uris
 }
 
 func (s projectServer) GetProject(ctx context.Context, req *projectv1.GetProjectRequest) (*projectv1.GetProjectResponse, error) {

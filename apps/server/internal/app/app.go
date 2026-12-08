@@ -197,7 +197,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 			}
 			svc = control.New(coreStore, enqueuer, serviceConfig(cfg, invalidator))
 		}
-		a, err := api.New(api.Config{Service: svc, Token: cfg.APIToken, Log: log})
+		a, err := api.New(api.Config{Service: svc, Token: cfg.APIToken, ProxyDomain: cfg.ProxyDomain, Log: log})
 		if err != nil {
 			return nil, err
 		}

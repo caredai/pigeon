@@ -40,6 +40,9 @@ type Config struct {
 	APIToken string
 	// RegionID is stamped on every new project.
 	RegionID string
+	// ProxyDomain is the domain clients reach the proxy under; with it,
+	// CreateProject returns connection URIs.
+	ProxyDomain string
 	// AllowBaselinePgVersion lets projects use the internal PG 17 baseline.
 	AllowBaselinePgVersion bool
 	// SpecURL is Pigeon's base URL as computes reach it

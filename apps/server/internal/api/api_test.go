@@ -63,7 +63,7 @@ func newClients(t *testing.T, token string, opts ...connect.ClientOption) *clien
 		n++
 		return fmt.Sprintf("pw-%d", n), fmt.Sprintf("SCRAM-SHA-256$4096:c2FsdA==$%d:x", n), nil
 	}})
-	h, err := New(Config{Service: svc, Token: testToken, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	h, err := New(Config{Service: svc, Token: testToken, ProxyDomain: "db.example.test", Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,11 +211,30 @@ func TestProjectLifecycle(t *testing.T) {
 	if len(actions) != 2 || actions[0] != operationv1.Action_ACTION_CREATE_TIMELINE || actions[1] != operationv1.Action_ACTION_START_COMPUTE {
 		t.Errorf("actions: %v", actions)
 	}
+	// The default database, its owner, and the password, once.
+	b, ep := res.GetBranch().GetId(), res.GetEndpoint().GetId()
+	if r := res.GetRole(); r.GetName() != "neondb_owner" || r.GetProjectId() != p.GetId() || r.GetBranchId() != b {
+		t.Errorf("role: %v", r)
+	}
+	if d := res.GetDatabase(); d.GetName() != "neondb" || d.GetOwnerName() != "neondb_owner" || d.GetBranchId() != b {
+		t.Errorf("database: %v", d)
+	}
+	if res.GetPassword() != "pw-1" {
+		t.Errorf("password: %q", res.GetPassword())
+	}
+	uris := res.GetConnectionUris()
+	if len(uris) != 2 || uris[0].GetPooled() || !uris[1].GetPooled() ||
+		uris[0].GetUri() != "postgresql://neondb_owner:pw-1@"+ep+".db.example.test/neondb?sslmode=require" ||
+		uris[1].GetUri() != "postgresql://neondb_owner:pw-1@"+ep+"-pooler.db.example.test/neondb?sslmode=require" {
+		t.Errorf("connection URIs: %v", uris)
+	}
 
-	// The same key and request replays; another request with it fails.
+	// The same key and request replays, without the password; another
+	// request with it fails.
 	again, err := c.projects.CreateProject(withKey("create-1"), createProjectRequest("demo"))
-	if err != nil || again.GetProject().GetId() != p.GetId() {
-		t.Errorf("replay: %v %v", again.GetProject().GetId(), err)
+	if err != nil || again.GetProject().GetId() != p.GetId() || again.GetPassword() != "" ||
+		again.GetConnectionUris()[0].GetUri() != "postgresql://neondb_owner@"+ep+".db.example.test/neondb?sslmode=require" {
+		t.Errorf("replay: %v %v", again, err)
 	}
 	_, err = c.projects.CreateProject(withKey("create-1"), createProjectRequest("other"))
 	wantCode(t, "key reuse", err, connect.CodeInvalidArgument)

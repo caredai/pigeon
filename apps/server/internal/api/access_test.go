@@ -27,10 +27,11 @@ func TestAccessService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if role.GetPassword() != "pw-1" || role.GetRole().GetName() != "alice" || role.GetRole().GetBranchId() != bid || !role.GetRole().HasCreateTime() {
+	if role.GetPassword() != "pw-2" || role.GetRole().GetName() != "alice" || role.GetRole().GetBranchId() != bid || !role.GetRole().HasCreateTime() {
 		t.Errorf("create role: %v", role)
 	}
-	// A replay does not return the password again.
+	// pw-1 went to the project's owner role. A replay does not return the
+	// password again.
 	again, err := c.access.CreateRole(withKey("role-1"), cr)
 	if err != nil || again.GetPassword() != "" || again.GetRole().GetName() != "alice" {
 		t.Errorf("replay: %v %v", again, err)
@@ -79,7 +80,7 @@ func TestAccessService(t *testing.T) {
 	ld := &accessv1.ListDatabasesRequest{}
 	ld.SetProjectId(pid)
 	ld.SetBranchId(bid)
-	if dbs, err := c.access.ListDatabases(ctx, ld); err != nil || len(dbs.GetDatabases()) != 1 {
+	if dbs, err := c.access.ListDatabases(ctx, ld); err != nil || len(dbs.GetDatabases()) != 2 {
 		t.Errorf("list databases: %v %v", dbs, err)
 	}
 	dd := &accessv1.DeleteDatabaseRequest{}
@@ -95,7 +96,7 @@ func TestAccessService(t *testing.T) {
 	lr := &accessv1.ListRolesRequest{}
 	lr.SetProjectId(pid)
 	lr.SetBranchId(bid)
-	if roles, err := c.access.ListRoles(ctx, lr); err != nil || len(roles.GetRoles()) != 0 {
+	if roles, err := c.access.ListRoles(ctx, lr); err != nil || len(roles.GetRoles()) != 1 || roles.GetRoles()[0].GetName() != "neondb_owner" {
 		t.Errorf("list roles: %v %v", roles, err)
 	}
 

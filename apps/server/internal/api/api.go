@@ -29,15 +29,20 @@ type Config struct {
 	Service *control.Service
 	// Token is the static API key callers present as a bearer token.
 	Token string
+	// ProxyDomain is the domain clients reach the proxy under; endpoint
+	// hostnames are "<endpoint_id>[-pooler].<ProxyDomain>". Without it,
+	// CreateProject returns no connection URIs.
+	ProxyDomain string
 	// Log defaults to slog.Default().
 	Log *slog.Logger
 }
 
 // Handler serves the Connect services.
 type Handler struct {
-	svc  *control.Service
-	log  *slog.Logger
-	opts []connect.HandlerOption
+	svc         *control.Service
+	proxyDomain string
+	log         *slog.Logger
+	opts        []connect.HandlerOption
 }
 
 // New checks cfg and returns a Handler.
@@ -55,7 +60,7 @@ func New(cfg Config) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &Handler{svc: cfg.Service, log: cfg.Log}
+	h := &Handler{svc: cfg.Service, proxyDomain: cfg.ProxyDomain, log: cfg.Log}
 	h.opts = []connect.HandlerOption{connect.WithInterceptors(
 		// Order: authenticate, then validate, then map errors from the
 		// handler (the first two already return Connect errors).

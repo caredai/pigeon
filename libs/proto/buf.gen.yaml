@@ -19,3 +19,15 @@ plugins:
     opt:
       - paths=source_relative
       - simple
+  # The OpenAPI document of the REST surface, from the google.api.http
+  # annotations only (Connect paths are documented by the protos), merged
+  # into one file. buf-gen-check regenerates it and fails on drift.
+  - local: [go, tool, protoc-gen-connect-openapi]
+    out: openapi
+    strategy: all
+    opt:
+      - features=google.api.http
+      - path=pigeon.openapi.yaml
+      - base=openapi.base.yaml
+      - short-service-tags
+      - trim-unused-types

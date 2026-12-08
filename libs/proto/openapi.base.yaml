@@ -1,0 +1,24 @@
+# Base of the generated OpenAPI document (openapi/pigeon.openapi.yaml):
+# buf generate merges the REST operations from the google.api.http
+# annotations into it. Edit this file, not the generated one.
+openapi: 3.1.0
+info:
+  title: Pigeon API
+  description: |
+    REST surface of Pigeon's control API (architecture §5.2). The same
+    services also speak Connect, gRPC and gRPC-Web at /<package>.<Service>/<Method>.
+
+    Every call needs the API key as a bearer token. Mutations accept an
+    Idempotency-Key header: a repeat with the same key and body replays the
+    first response. Errors are Connect errors mapped to HTTP status codes.
+  version: v1
+servers:
+  - url: http://127.0.0.1:8080
+    description: deploy/compose
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+security:
+  - apiKey: []

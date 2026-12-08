@@ -12,6 +12,7 @@
     "lint": { "cache": true, "inputs": ["default", "^default", "{workspaceRoot}/.golangci.yml"] },
     "tidy-check": { "cache": true, "inputs": ["default"] },
     "buf-lint": { "cache": true, "inputs": ["default"] },
+    "buf-gen-check": { "cache": true, "inputs": ["default"] },
     "sqlc-check": { "cache": true, "inputs": ["default"] }
   }
 }

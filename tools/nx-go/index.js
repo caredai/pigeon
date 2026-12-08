@@ -1,6 +1,7 @@
 // Local Nx plugin: every go.mod under apps/ or libs/ is one Nx project.
-// Targets: build, test, lint, tidy-check, buf-lint where buf.yaml exists, and
-// sqlc-check where sqlc.yaml exists.
+// Targets: build, test, lint, tidy-check, buf-lint where buf.yaml exists,
+// buf-gen-check where buf.gen.yaml exists, and sqlc-check where sqlc.yaml
+// exists.
 // Dependencies come from relative `replace` directives in go.mod.
 'use strict';
 
@@ -14,7 +15,7 @@ function projectName(root) {
   return root.split('/').slice(1).join('-');
 }
 
-function goTargets(root, hasBuf, hasSqlc) {
+function goTargets(root, hasBuf, hasBufGen, hasSqlc) {
   const run = (command) => ({
     executor: 'nx:run-commands',
     options: { command, cwd: root, env: { CGO_ENABLED: '0' } },
@@ -31,6 +32,14 @@ function goTargets(root, hasBuf, hasSqlc) {
   if (hasBuf) {
     targets['buf-lint'] = run('buf lint && buf format --diff --exit-code');
   }
+  if (hasBufGen) {
+    // Fails if anything buf generate writes (gen/, openapi/) is stale:
+    // regenerates into a temporary directory and compares.
+    targets['buf-gen-check'] = run(
+      'tmp=$(mktemp -d) && trap \'rm -rf "$tmp"\' EXIT && buf generate -o "$tmp" && ' +
+        'for d in "$tmp"/*; do diff -r "$d" "$(basename "$d")" || exit 1; done',
+    );
+  }
   if (hasSqlc) {
     // Fails if generated code is stale or a query no longer matches the schema.
     targets['sqlc-check'] = run('sqlc diff && sqlc vet');
@@ -42,6 +51,7 @@ const createNodesFn = (configFiles, _options, context) =>
   configFiles.map((file) => {
     const root = path.posix.dirname(file);
     const hasBuf = fs.existsSync(path.join(context.workspaceRoot, root, 'buf.yaml'));
+    const hasBufGen = fs.existsSync(path.join(context.workspaceRoot, root, 'buf.gen.yaml'));
     const hasSqlc = fs.existsSync(path.join(context.workspaceRoot, root, 'sqlc.yaml'));
     return [
       file,
@@ -52,7 +62,7 @@ const createNodesFn = (configFiles, _options, context) =>
             root,
             projectType: root.startsWith('apps/') ? 'application' : 'library',
             tags: ['lang:go'],
-            targets: goTargets(root, hasBuf, hasSqlc),
+            targets: goTargets(root, hasBuf, hasBufGen, hasSqlc),
           },
         },
       },

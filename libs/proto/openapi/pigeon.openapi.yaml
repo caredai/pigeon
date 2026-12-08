@@ -1,0 +1,2887 @@
+openapi: 3.1.0
+info:
+  title: Pigeon API
+  description: |
+    REST surface of Pigeon's control API (architecture §5.2). The same
+    services also speak Connect, gRPC and gRPC-Web at /<package>.<Service>/<Method>.
+
+    Every call needs the API key as a bearer token. Mutations accept an
+    Idempotency-Key header: a repeat with the same key and body replays the
+    first response. Errors are Connect errors mapped to HTTP status codes.
+  version: v1
+servers:
+  - url: http://127.0.0.1:8080
+    description: deploy/compose
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+  schemas:
+    google.protobuf.Any:
+      type: object
+      properties:
+        '@type':
+          type: string
+          description: A URL/resource name that uniquely identifies the type of the serialized message.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message.
+    google.protobuf.Duration:
+      type: string
+      pattern: ^-?[0-9]+(\.[0-9]{1,9})?s$
+      description: A signed duration in seconds, with up to nine fractional digits and an `s` suffix (for example, `3s` or `-0.001s`).
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: A point in time in RFC 3339 format, with up to nanosecond precision. Output uses UTC (`Z`); input may use an offset from UTC.
+    google.rpc.Status:
+      type: object
+      properties:
+        code:
+          type: integer
+          format: int32
+          description: The status code, which should be an enum value of google.rpc.Code.
+        message:
+          type: string
+          description: A developer-facing error message.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Any'
+          description: A list of messages that carry the error details.
+      description: The Status type defines a logical error model suitable for gRPC and REST APIs.
+    pigeon.access.v1.CreateDatabaseRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+        name:
+          type: string
+          title: name
+          description: |
+            string.max_bytes = 63
+        ownerName:
+          type: string
+          title: owner_name
+          description: |
+            string.max_bytes = 63
+      title: CreateDatabaseRequest
+      required:
+        - projectId
+        - branchId
+        - name
+        - ownerName
+      additionalProperties: false
+    pigeon.access.v1.CreateDatabaseResponse:
+      type: object
+      properties:
+        database:
+          title: database
+          $ref: '#/components/schemas/pigeon.access.v1.Database'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: CreateDatabaseResponse
+      additionalProperties: false
+    pigeon.access.v1.CreateRoleRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+        name:
+          type: string
+          title: name
+          description: |
+            string.max_bytes = 63
+      title: CreateRoleRequest
+      required:
+        - projectId
+        - branchId
+        - name
+      additionalProperties: false
+    pigeon.access.v1.CreateRoleResponse:
+      type: object
+      properties:
+        role:
+          title: role
+          $ref: '#/components/schemas/pigeon.access.v1.Role'
+        password:
+          type: string
+          title: password
+          description: |-
+            The plaintext password. Pigeon does not keep it: it is empty when an
+             Idempotency-Key replays an earlier response.
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: CreateRoleResponse
+      additionalProperties: false
+    pigeon.access.v1.Database:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+        branchId:
+          type: string
+          title: branch_id
+        name:
+          type: string
+          title: name
+        ownerName:
+          type: string
+          title: owner_name
+        createTime:
+          title: create_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Database
+      additionalProperties: false
+      description: A Database of a branch and the role that owns it.
+    pigeon.access.v1.DeleteDatabaseRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+        databaseName:
+          type: string
+          title: database_name
+          description: |
+            string.max_bytes = 63
+      title: DeleteDatabaseRequest
+      required:
+        - projectId
+        - branchId
+        - databaseName
+      additionalProperties: false
+    pigeon.access.v1.DeleteDatabaseResponse:
+      type: object
+      properties:
+        database:
+          title: database
+          $ref: '#/components/schemas/pigeon.access.v1.Database'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: DeleteDatabaseResponse
+      additionalProperties: false
+    pigeon.access.v1.DeleteRoleRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+        roleName:
+          type: string
+          title: role_name
+          description: |
+            string.max_bytes = 63
+      title: DeleteRoleRequest
+      required:
+        - projectId
+        - branchId
+        - roleName
+      additionalProperties: false
+    pigeon.access.v1.DeleteRoleResponse:
+      type: object
+      properties:
+        role:
+          title: role
+          $ref: '#/components/schemas/pigeon.access.v1.Role'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: DeleteRoleResponse
+      additionalProperties: false
+    pigeon.access.v1.GetIPAllowlistRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+      title: GetIPAllowlistRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.access.v1.GetIPAllowlistResponse:
+      type: object
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.access.v1.IPAllowRule'
+          title: rules
+      title: GetIPAllowlistResponse
+      additionalProperties: false
+    pigeon.access.v1.IPAllowRule:
+      type: object
+      properties:
+        pattern:
+          type: string
+          title: pattern
+          maxLength: 100
+          minLength: 1
+          description: |-
+            A single address ("203.0.113.7"), an inclusive range
+             ("203.0.113.1-203.0.113.9") or a CIDR ("203.0.113.0/24"), IPv4 or
+             IPv6, as the Neon proxy parses allowed_ips.
+        protectedBranchesOnly:
+          type: boolean
+          title: protected_branches_only
+          description: Apply the rule only to protected branches.
+      title: IPAllowRule
+      additionalProperties: false
+      description: One entry of a project's IP allowlist, enforced by the proxy.
+    pigeon.access.v1.ListDatabasesRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+      title: ListDatabasesRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.access.v1.ListDatabasesResponse:
+      type: object
+      properties:
+        databases:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.access.v1.Database'
+          title: databases
+      title: ListDatabasesResponse
+      additionalProperties: false
+    pigeon.access.v1.ListRolesRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+      title: ListRolesRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.access.v1.ListRolesResponse:
+      type: object
+      properties:
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.access.v1.Role'
+          title: roles
+      title: ListRolesResponse
+      additionalProperties: false
+    pigeon.access.v1.ResetRolePasswordRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+        roleName:
+          type: string
+          title: role_name
+          description: |
+            string.max_bytes = 63
+      title: ResetRolePasswordRequest
+      required:
+        - projectId
+        - branchId
+        - roleName
+      additionalProperties: false
+    pigeon.access.v1.ResetRolePasswordResponse:
+      type: object
+      properties:
+        role:
+          title: role
+          $ref: '#/components/schemas/pigeon.access.v1.Role'
+        password:
+          type: string
+          title: password
+          description: The new plaintext password; empty on an Idempotency-Key replay.
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: ResetRolePasswordResponse
+      additionalProperties: false
+    pigeon.access.v1.Role:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+        branchId:
+          type: string
+          title: branch_id
+        name:
+          type: string
+          title: name
+        createTime:
+          title: create_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updateTime:
+          title: update_time
+          description: Changes when the password is reset.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Role
+      additionalProperties: false
+      description: |-
+        A Role is a PostgreSQL role of a branch. Child branches inherit their
+         parent's roles. Pigeon stores only the role's SCRAM-SHA-256 verifier; the
+         password is returned once, when the role is created or its password
+         reset (architecture §4.5).
+    pigeon.access.v1.SetIPAllowlistRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.access.v1.IPAllowRule'
+          title: rules
+          maxItems: 100
+      title: SetIPAllowlistRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.access.v1.SetIPAllowlistResponse:
+      type: object
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.access.v1.IPAllowRule'
+          title: rules
+      title: SetIPAllowlistResponse
+      additionalProperties: false
+    pigeon.branch.v1.Branch:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: UUIDv7.
+        projectId:
+          type: string
+          title: project_id
+        name:
+          type: string
+          title: name
+        kind:
+          title: kind
+          $ref: '#/components/schemas/pigeon.branch.v1.Kind'
+        parentId:
+          type: string
+          title: parent_id
+          description: Empty for a root branch.
+        default:
+          type: boolean
+          title: default
+        protected:
+          type: boolean
+          title: protected
+        archived:
+          type: boolean
+          title: archived
+        expireTime:
+          title: expire_time
+          description: Set on an expiring branch.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        createTime:
+          title: create_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updateTime:
+          title: update_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Branch
+      additionalProperties: false
+      description: |-
+        A Branch is a copy-on-write line of a project's data. Its storage is a
+         Neon timeline that restores may swap; the branch ID stays stable.
+    pigeon.branch.v1.CreateBranchRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        name:
+          type: string
+          title: name
+          maxLength: 256
+          minLength: 1
+          description: 'Default: a generated "br-…" name.'
+        parentId:
+          type: string
+          title: parent_id
+          format: uuid
+          description: 'Default: the project''s default branch.'
+        parentLsn:
+          type: string
+          title: parent_lsn
+          pattern: ^[0-9A-Fa-f]{1,8}/[0-9A-Fa-f]{1,8}$
+          description: 'Branch point as "X/X" (hex); default: the parent''s head.'
+        protected:
+          type: boolean
+          title: protected
+        expiresIn:
+          title: expires_in
+          description: |
+            Makes the branch expire this long after creation.
+            duration.gt = 0s
+          $ref: '#/components/schemas/google.protobuf.Duration'
+        endpoint:
+          title: endpoint
+          description: Also create a read_write endpoint with these settings.
+          $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeSettings'
+      title: CreateBranchRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.branch.v1.CreateBranchResponse:
+      type: object
+      properties:
+        branch:
+          title: branch
+          $ref: '#/components/schemas/pigeon.branch.v1.Branch'
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+          title: endpoints
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: CreateBranchResponse
+      additionalProperties: false
+    pigeon.branch.v1.DeleteBranchRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+      title: DeleteBranchRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.branch.v1.DeleteBranchResponse:
+      type: object
+      properties:
+        branch:
+          title: branch
+          $ref: '#/components/schemas/pigeon.branch.v1.Branch'
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+          title: endpoints
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: DeleteBranchResponse
+      additionalProperties: false
+    pigeon.branch.v1.GetBranchRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+      title: GetBranchRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.branch.v1.GetBranchResponse:
+      type: object
+      properties:
+        branch:
+          title: branch
+          $ref: '#/components/schemas/pigeon.branch.v1.Branch'
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+          title: endpoints
+      title: GetBranchResponse
+      additionalProperties: false
+    pigeon.branch.v1.Kind:
+      type: string
+      title: Kind
+      enum:
+        - KIND_UNSPECIFIED
+        - KIND_STANDARD
+        - KIND_SCHEMA_ONLY
+        - KIND_BACKUP
+    pigeon.branch.v1.ListBranchesRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+      title: ListBranchesRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.branch.v1.ListBranchesResponse:
+      type: object
+      properties:
+        branches:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.branch.v1.Branch'
+          title: branches
+      title: ListBranchesResponse
+      additionalProperties: false
+    pigeon.branch.v1.ResetBranchRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+        preserveUnderName:
+          type: string
+          title: preserve_under_name
+          maxLength: 256
+          minLength: 1
+          description: As in RestoreBranchRequest; required for a branch with children.
+      title: ResetBranchRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.branch.v1.ResetBranchResponse:
+      type: object
+      properties:
+        branch:
+          title: branch
+          $ref: '#/components/schemas/pigeon.branch.v1.Branch'
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+          title: endpoints
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: ResetBranchResponse
+      additionalProperties: false
+    pigeon.branch.v1.RestoreBranchRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+        sourceBranchId:
+          type: string
+          title: source_branch_id
+          format: uuid
+          description: |-
+            The branch itself (restore to its own history, which needs
+             source_lsn or source_timestamp, and preserve_under_name) or its
+             parent.
+        sourceLsn:
+          type: string
+          title: source_lsn
+          pattern: ^[0-9A-Fa-f]{1,8}/[0-9A-Fa-f]{1,8}$
+          description: |-
+            Point of the source branch as "X/X" (hex). Without it and without
+             source_timestamp: the source's head.
+        preserveUnderName:
+          type: string
+          title: preserve_under_name
+          maxLength: 256
+          minLength: 1
+          description: |-
+            Keeps the old data as a backup branch of this name, without a
+             compute. Required for a restore to the branch's own history and for a
+             branch with children, which move to the backup branch.
+        sourceTimestamp:
+          title: source_timestamp
+          description: |-
+            Point of the source branch as a time: the request resolves it to the
+             LSN of the last commit at or before it. It must not be in the future
+             and must lie inside the history the source branch keeps; otherwise
+             the request fails with INVALID_ARGUMENT (FAILED_PRECONDITION if that
+             history holds no commit at all).
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: RestoreBranchRequest
+      required:
+        - projectId
+        - branchId
+        - sourceBranchId
+      additionalProperties: false
+      description: |
+        restore_branch.point // set at most one of source_lsn and source_timestamp
+    pigeon.branch.v1.RestoreBranchResponse:
+      type: object
+      properties:
+        branch:
+          title: branch
+          $ref: '#/components/schemas/pigeon.branch.v1.Branch'
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+          title: endpoints
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: RestoreBranchResponse
+      additionalProperties: false
+    pigeon.branch.v1.UpdateBranchRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+        name:
+          type: string
+          title: name
+          maxLength: 256
+          minLength: 1
+          description: Unset fields stay unchanged.
+        protected:
+          type: boolean
+          title: protected
+        expiresIn:
+          title: expires_in
+          description: |
+            Sets the expiry relative to now; zero clears it.
+            duration.gte = 0s
+          $ref: '#/components/schemas/google.protobuf.Duration'
+      title: UpdateBranchRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.branch.v1.UpdateBranchResponse:
+      type: object
+      properties:
+        branch:
+          title: branch
+          $ref: '#/components/schemas/pigeon.branch.v1.Branch'
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+          title: endpoints
+      title: UpdateBranchResponse
+      additionalProperties: false
+    pigeon.endpoint.v1.ComputeBounds:
+      type: object
+      properties:
+        minCu:
+          exclusiveMinimum: 0
+          type: number
+          title: min_cu
+          format: double
+        maxCu:
+          exclusiveMinimum: 0
+          type: number
+          title: max_cu
+          format: double
+      title: ComputeBounds
+      required:
+        - minCu
+        - maxCu
+      additionalProperties: false
+      description: |
+        Autoscaling range in CU. min_cu == max_cu is a fixed-size compute.
+        compute_bounds.range // min_cu must not exceed max_cu
+    pigeon.endpoint.v1.ComputeSettings:
+      type: object
+      properties:
+        bounds:
+          title: bounds
+          $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeBounds'
+        suspendTimeoutSeconds:
+          type: string
+          title: suspend_timeout_seconds
+          format: int64
+          description: |
+            0 = default (300 s), -1 = never suspend, else 60–604800.
+            int64.gte = -1
+      title: ComputeSettings
+      additionalProperties: false
+      description: Settings of a new compute; unset fields take the project defaults.
+    pigeon.endpoint.v1.ComputeState:
+      type: string
+      title: ComputeState
+      enum:
+        - COMPUTE_STATE_UNSPECIFIED
+        - COMPUTE_STATE_INIT
+        - COMPUTE_STATE_STARTING
+        - COMPUTE_STATE_ACTIVE
+        - COMPUTE_STATE_SUSPENDING
+        - COMPUTE_STATE_IDLE
+        - COMPUTE_STATE_RESTARTING
+        - COMPUTE_STATE_FAILED
+      description: The compute's lifecycle state (architecture §4.4).
+    pigeon.endpoint.v1.CreateEndpointRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+        type:
+          title: type
+          description: Default TYPE_READ_WRITE.
+          $ref: '#/components/schemas/pigeon.endpoint.v1.Type'
+        settings:
+          title: settings
+          $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeSettings'
+      title: CreateEndpointRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.endpoint.v1.CreateEndpointResponse:
+      type: object
+      properties:
+        endpoint:
+          title: endpoint
+          $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: CreateEndpointResponse
+      additionalProperties: false
+    pigeon.endpoint.v1.DeleteEndpointRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        endpointId:
+          type: string
+          title: endpoint_id
+          pattern: ^ep-[a-z0-9-]+$
+      title: DeleteEndpointRequest
+      required:
+        - projectId
+        - endpointId
+      additionalProperties: false
+    pigeon.endpoint.v1.DeleteEndpointResponse:
+      type: object
+      properties:
+        endpoint:
+          title: endpoint
+          $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: DeleteEndpointResponse
+      additionalProperties: false
+    pigeon.endpoint.v1.Endpoint:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: '"ep-" and 16 characters of [a-z2-7].'
+        projectId:
+          type: string
+          title: project_id
+        branchId:
+          type: string
+          title: branch_id
+        type:
+          title: type
+          $ref: '#/components/schemas/pigeon.endpoint.v1.Type'
+        bounds:
+          title: bounds
+          $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeBounds'
+        suspendTimeoutSeconds:
+          type: string
+          title: suspend_timeout_seconds
+          format: int64
+          description: 0 = default (300 s), -1 = never suspend, else 60–604800.
+        state:
+          title: state
+          $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeState'
+        createTime:
+          title: create_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updateTime:
+          title: update_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Endpoint
+      additionalProperties: false
+      description: |-
+        An Endpoint is a branch's compute: one read_write endpoint per branch
+         and any number of read_only replicas, each with a stable ID that is also
+         its host name label.
+    pigeon.endpoint.v1.GetEndpointRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        endpointId:
+          type: string
+          title: endpoint_id
+          pattern: ^ep-[a-z0-9-]+$
+      title: GetEndpointRequest
+      required:
+        - projectId
+        - endpointId
+      additionalProperties: false
+    pigeon.endpoint.v1.GetEndpointResponse:
+      type: object
+      properties:
+        endpoint:
+          title: endpoint
+          $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+      title: GetEndpointResponse
+      additionalProperties: false
+    pigeon.endpoint.v1.ListEndpointsRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+          description: Only the endpoints of this branch, if set.
+      title: ListEndpointsRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.endpoint.v1.ListEndpointsResponse:
+      type: object
+      properties:
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+          title: endpoints
+      title: ListEndpointsResponse
+      additionalProperties: false
+    pigeon.endpoint.v1.RestartEndpointRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        endpointId:
+          type: string
+          title: endpoint_id
+          pattern: ^ep-[a-z0-9-]+$
+      title: RestartEndpointRequest
+      required:
+        - projectId
+        - endpointId
+      additionalProperties: false
+    pigeon.endpoint.v1.RestartEndpointResponse:
+      type: object
+      properties:
+        endpoint:
+          title: endpoint
+          $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: RestartEndpointResponse
+      additionalProperties: false
+    pigeon.endpoint.v1.Type:
+      type: string
+      title: Type
+      enum:
+        - TYPE_UNSPECIFIED
+        - TYPE_READ_WRITE
+        - TYPE_READ_ONLY
+    pigeon.endpoint.v1.UpdateEndpointRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        endpointId:
+          type: string
+          title: endpoint_id
+          pattern: ^ep-[a-z0-9-]+$
+        bounds:
+          title: bounds
+          description: Unset fields stay unchanged.
+          $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeBounds'
+        suspendTimeoutSeconds:
+          type: string
+          title: suspend_timeout_seconds
+          format: int64
+          description: |
+            int64.gte = -1
+      title: UpdateEndpointRequest
+      required:
+        - projectId
+        - endpointId
+      additionalProperties: false
+    pigeon.endpoint.v1.UpdateEndpointResponse:
+      type: object
+      properties:
+        endpoint:
+          title: endpoint
+          $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: UpdateEndpointResponse
+      additionalProperties: false
+    pigeon.operation.v1.Action:
+      type: string
+      title: Action
+      enum:
+        - ACTION_UNSPECIFIED
+        - ACTION_CREATE_TIMELINE
+        - ACTION_DELETE_TIMELINE
+        - ACTION_START_COMPUTE
+        - ACTION_SUSPEND_COMPUTE
+        - ACTION_RESTART_COMPUTE
+        - ACTION_APPLY_CONFIG
+        - ACTION_RESTORE_BRANCH
+        - ACTION_DETACH_ANCESTOR
+        - ACTION_ARCHIVE_TIMELINE
+        - ACTION_UNARCHIVE_TIMELINE
+        - ACTION_TENANT_CONFIG
+        - ACTION_DELETE_TENANT
+        - ACTION_SUSPEND_PROJECT
+        - ACTION_IMPORT_PGDATA
+        - ACTION_CREATE_SCHEMA_ONLY_BRANCH
+    pigeon.operation.v1.GetOperationRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        operationId:
+          type: string
+          title: operation_id
+          format: uuid
+      title: GetOperationRequest
+      required:
+        - projectId
+        - operationId
+      additionalProperties: false
+    pigeon.operation.v1.GetOperationResponse:
+      type: object
+      properties:
+        operation:
+          title: operation
+          $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+      title: GetOperationResponse
+      additionalProperties: false
+    pigeon.operation.v1.ListOperationsRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        pageSize:
+          type: integer
+          title: page_size
+          maximum: 1000
+          minimum: 0
+          format: int32
+          description: At most 1000; 0 means the server default.
+        pageToken:
+          type: string
+          title: page_token
+      title: ListOperationsRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.operation.v1.ListOperationsResponse:
+      type: object
+      properties:
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+          description: Newest first.
+        nextPageToken:
+          type: string
+          title: next_page_token
+      title: ListOperationsResponse
+      additionalProperties: false
+    pigeon.operation.v1.Operation:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: UUIDv7.
+        projectId:
+          type: string
+          title: project_id
+        branchId:
+          type: string
+          title: branch_id
+          description: Empty when the Operation does not target a branch.
+        endpointId:
+          type: string
+          title: endpoint_id
+          description: Empty when the Operation does not target an endpoint.
+        action:
+          title: action
+          $ref: '#/components/schemas/pigeon.operation.v1.Action'
+        status:
+          title: status
+          $ref: '#/components/schemas/pigeon.operation.v1.Status'
+        error:
+          type: string
+          title: error
+          description: |-
+            Set when status is FAILED or ERROR, and when the Operation was
+             SKIPPED because the one it depends on failed.
+        createTime:
+          title: create_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updateTime:
+          title: update_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        dependsOn:
+          type: string
+          title: depends_on
+          description: |-
+            An earlier Operation of the same request that this one needs: if that
+             one fails or is cancelled, this one is skipped. Empty when none.
+      title: Operation
+      additionalProperties: false
+      description: |-
+        An Operation is one asynchronous mutation of data-plane state (AIP-151).
+         Write RPCs return the Operations they start; clients poll them or receive
+         Operation webhooks. Operations are also the audit log.
+    pigeon.operation.v1.Status:
+      type: string
+      title: Status
+      enum:
+        - STATUS_UNSPECIFIED
+        - STATUS_SCHEDULING
+        - STATUS_RUNNING
+        - STATUS_FINISHED
+        - STATUS_SKIPPED
+        - STATUS_FAILED
+        - STATUS_ERROR
+        - STATUS_CANCELLING
+        - STATUS_CANCELLED
+      description: |-
+        Terminal states: FINISHED and SKIPPED are success; FAILED, ERROR and
+         CANCELLED are failure.
+    pigeon.project.v1.ConnectionURI:
+      type: object
+      properties:
+        uri:
+          type: string
+          title: uri
+        pooled:
+          type: boolean
+          title: pooled
+          description: The PgBouncer form, "<endpoint_id>-pooler.<domain>".
+      title: ConnectionURI
+      additionalProperties: false
+      description: |-
+        ConnectionURI is a postgresql:// URI of the default database through the
+         proxy. Pigeon returns them only when it knows the proxy's domain.
+    pigeon.project.v1.CreateProjectRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          title: name
+          maxLength: 64
+          minLength: 1
+        pgVersion:
+          type: integer
+          title: pg_version
+          format: int32
+          enum:
+            - 17
+            - 19
+          description: Default 19.
+        historyRetentionSeconds:
+          type: string
+          title: history_retention_seconds
+          format: int64
+          description: |
+            int64.gte = 0
+        limits:
+          title: limits
+          $ref: '#/components/schemas/pigeon.project.v1.ProjectLimits'
+        defaults:
+          title: defaults
+          description: Unset compute bounds default to 0.25–2 CU clamped to the limits.
+          $ref: '#/components/schemas/pigeon.project.v1.ProjectDefaults'
+        branchName:
+          type: string
+          title: branch_name
+          maxLength: 256
+          minLength: 1
+          description: Name of the default branch; default "main".
+        databaseName:
+          type: string
+          title: database_name
+          description: |
+            Name of the default database; default "neondb".
+            string.max_bytes = 63
+        roleName:
+          type: string
+          title: role_name
+          description: |
+            Name of the role that owns the default database; default
+             database_name + "_owner" ("neondb_owner").
+            string.max_bytes = 63
+      title: CreateProjectRequest
+      required:
+        - name
+        - limits
+      additionalProperties: false
+    pigeon.project.v1.CreateProjectResponse:
+      type: object
+      properties:
+        project:
+          title: project
+          $ref: '#/components/schemas/pigeon.project.v1.Project'
+        branch:
+          title: branch
+          $ref: '#/components/schemas/pigeon.branch.v1.Branch'
+        endpoint:
+          title: endpoint
+          $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+        role:
+          title: role
+          description: The role that owns the default database.
+          $ref: '#/components/schemas/pigeon.access.v1.Role'
+        database:
+          title: database
+          $ref: '#/components/schemas/pigeon.access.v1.Database'
+        password:
+          type: string
+          title: password
+          description: |-
+            The role's plaintext password. Pigeon does not keep it: it is empty
+             when an Idempotency-Key replays an earlier response.
+        connectionUris:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.project.v1.ConnectionURI'
+          title: connection_uris
+          description: |-
+            Direct and pooled URIs of the default database, with the password
+             when there is one.
+      title: CreateProjectResponse
+      additionalProperties: false
+    pigeon.project.v1.DeleteProjectRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+      title: DeleteProjectRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.project.v1.DeleteProjectResponse:
+      type: object
+      properties:
+        project:
+          title: project
+          $ref: '#/components/schemas/pigeon.project.v1.Project'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: DeleteProjectResponse
+      additionalProperties: false
+    pigeon.project.v1.GetProjectRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+      title: GetProjectRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.project.v1.GetProjectResponse:
+      type: object
+      properties:
+        project:
+          title: project
+          $ref: '#/components/schemas/pigeon.project.v1.Project'
+      title: GetProjectResponse
+      additionalProperties: false
+    pigeon.project.v1.ListProjectsRequest:
+      type: object
+      properties:
+        pageSize:
+          type: integer
+          title: page_size
+          maximum: 1000
+          minimum: 0
+          format: int32
+        pageToken:
+          type: string
+          title: page_token
+        showDeleted:
+          type: boolean
+          title: show_deleted
+          description: Include soft-deleted projects that can still be recovered.
+      title: ListProjectsRequest
+      additionalProperties: false
+    pigeon.project.v1.ListProjectsResponse:
+      type: object
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.project.v1.Project'
+          title: projects
+        nextPageToken:
+          type: string
+          title: next_page_token
+      title: ListProjectsResponse
+      additionalProperties: false
+    pigeon.project.v1.Project:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Server-assigned, stable.
+        name:
+          type: string
+          title: name
+        regionId:
+          type: string
+          title: region_id
+        pgVersion:
+          type: integer
+          title: pg_version
+          format: int32
+          description: |-
+            PostgreSQL major version: 19. The server may accept 17 for internal
+             testing only.
+        historyRetentionSeconds:
+          type: string
+          title: history_retention_seconds
+          format: int64
+          description: |-
+            How far back point-in-time restore reaches. Pushed to the pageserver as
+             pitr_interval.
+        limits:
+          title: limits
+          $ref: '#/components/schemas/pigeon.project.v1.ProjectLimits'
+        defaults:
+          title: defaults
+          $ref: '#/components/schemas/pigeon.project.v1.ProjectDefaults'
+        createTime:
+          title: create_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updateTime:
+          title: update_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        deleteTime:
+          title: delete_time
+          description: Set while a deleted project can still be recovered.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Project
+      additionalProperties: false
+      description: |-
+        A Project maps 1:1 to a Neon tenant in this region. Its PostgreSQL major
+         version and region are fixed at creation.
+    pigeon.project.v1.ProjectDefaults:
+      type: object
+      properties:
+        minCu:
+          type: number
+          title: min_cu
+          minimum: 0
+          format: double
+        maxCu:
+          type: number
+          title: max_cu
+          minimum: 0
+          format: double
+        suspendTimeoutSeconds:
+          type: string
+          title: suspend_timeout_seconds
+          format: int64
+          description: |
+            0 = default (300 s), -1 = never suspend, else 60–604800.
+            int64.gte = -1
+      title: ProjectDefaults
+      additionalProperties: false
+      description: |-
+        Settings for newly created computes. Changing them never rewrites existing
+         computes.
+    pigeon.project.v1.ProjectLimits:
+      type: object
+      properties:
+        minCu:
+          type: number
+          title: min_cu
+          minimum: 0
+          format: double
+          description: Compute size bounds in CU.
+        maxCu:
+          type: number
+          title: max_cu
+          minimum: 0
+          format: double
+        allowFixedSizeCompute:
+          type: boolean
+          title: allow_fixed_size_compute
+        suspendTimeoutMinSeconds:
+          type: string
+          title: suspend_timeout_min_seconds
+          format: int64
+          description: |
+            int64.gte = 0
+        suspendTimeoutMaxSeconds:
+          type: string
+          title: suspend_timeout_max_seconds
+          format: int64
+          description: |
+            int64.gte = 0
+        allowDisableSuspend:
+          type: boolean
+          title: allow_disable_suspend
+        maxActiveComputes:
+          type: integer
+          title: max_active_computes
+          minimum: 0
+          format: int32
+        historyRetentionMaxSeconds:
+          type: string
+          title: history_retention_max_seconds
+          format: int64
+          description: |
+            int64.gte = 0
+        storageQuotaBytes:
+          type: string
+          title: storage_quota_bytes
+          format: int64
+          description: |
+            int64.gte = 0
+        maxSchemaOnlyBranchBytes:
+          type: string
+          title: max_schema_only_branch_bytes
+          format: int64
+          description: |
+            int64.gte = 0
+        maxBranches:
+          type: integer
+          title: max_branches
+          minimum: 0
+          format: int32
+        maxUnarchivedBranches:
+          type: integer
+          title: max_unarchived_branches
+          minimum: 0
+          format: int32
+        maxRootBranches:
+          type: integer
+          title: max_root_branches
+          minimum: 0
+          format: int32
+        maxReadReplicasPerBranch:
+          type: integer
+          title: max_read_replicas_per_branch
+          minimum: 0
+          format: int32
+        maxRolesPerBranch:
+          type: integer
+          title: max_roles_per_branch
+          minimum: 0
+          format: int32
+        suspended:
+          type: boolean
+          title: suspended
+          description: When true, Pigeon refuses connections and suspends every compute.
+      title: ProjectLimits
+      additionalProperties: false
+      description: |-
+        Hard caps the upstream platform translates from its plans (architecture
+         §5.2). Pigeon enforces them on every write. Zero means "no extra cap" for
+         counts and sizes unless noted.
+    pigeon.project.v1.RecoverProjectRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+      title: RecoverProjectRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.project.v1.RecoverProjectResponse:
+      type: object
+      properties:
+        project:
+          title: project
+          $ref: '#/components/schemas/pigeon.project.v1.Project'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+          description: 'Always empty: recovery starts no compute.'
+      title: RecoverProjectResponse
+      additionalProperties: false
+    pigeon.project.v1.UpdateProjectRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        name:
+          type: string
+          title: name
+          maxLength: 64
+          minLength: 1
+          description: Unset fields stay unchanged.
+        historyRetentionSeconds:
+          type: string
+          title: history_retention_seconds
+          format: int64
+          description: |
+            int64.gte = 0
+        defaults:
+          title: defaults
+          description: Apply to computes created afterwards only.
+          $ref: '#/components/schemas/pigeon.project.v1.ProjectDefaults'
+        limits:
+          title: limits
+          $ref: '#/components/schemas/pigeon.project.v1.ProjectLimits'
+      title: UpdateProjectRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.project.v1.UpdateProjectResponse:
+      type: object
+      properties:
+        project:
+          title: project
+          $ref: '#/components/schemas/pigeon.project.v1.Project'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: UpdateProjectResponse
+      additionalProperties: false
+security:
+  - apiKey: []
+paths:
+  /v1/projects:
+    get:
+      tags:
+        - ProjectService
+      summary: ListProjects
+      operationId: pigeon.project.v1.ProjectService.ListProjects
+      parameters:
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            title: page_size
+            maximum: 1000
+            minimum: 0
+            format: int32
+        - name: pageToken
+          in: query
+          schema:
+            type: string
+            title: page_token
+        - name: showDeleted
+          in: query
+          description: Include soft-deleted projects that can still be recovered.
+          schema:
+            type: boolean
+            title: show_deleted
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.project.v1.ListProjectsResponse'
+    post:
+      tags:
+        - ProjectService
+      summary: CreateProject
+      description: |-
+        Creates a project with a root default branch and a read_write
+         endpoint on it (create_timeline, start_compute).
+      operationId: pigeon.project.v1.ProjectService.CreateProject
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/pigeon.project.v1.CreateProjectRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.project.v1.CreateProjectResponse'
+  /v1/projects/{projectId}:
+    get:
+      tags:
+        - ProjectService
+      summary: GetProject
+      operationId: pigeon.project.v1.ProjectService.GetProject
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.project.v1.GetProjectResponse'
+    delete:
+      tags:
+        - ProjectService
+      summary: DeleteProject
+      description: |-
+        Soft delete: the project stays recoverable for 7 days. Fails with
+         ABORTED while an Operation of the project is unfinished.
+      operationId: pigeon.project.v1.ProjectService.DeleteProject
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.project.v1.DeleteProjectResponse'
+    patch:
+      tags:
+        - ProjectService
+      summary: UpdateProject
+      description: |-
+        Changes a project. New limits replace the old ones as a whole; setting
+         limits.suspended schedules suspend_project, a new history retention
+         tenant_config.
+      operationId: pigeon.project.v1.ProjectService.UpdateProject
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  title: name
+                  maxLength: 64
+                  minLength: 1
+                  description: Unset fields stay unchanged.
+                historyRetentionSeconds:
+                  type: string
+                  title: history_retention_seconds
+                  format: int64
+                  description: |
+                    int64.gte = 0
+                defaults:
+                  title: defaults
+                  description: Apply to computes created afterwards only.
+                  $ref: '#/components/schemas/pigeon.project.v1.ProjectDefaults'
+                limits:
+                  title: limits
+                  $ref: '#/components/schemas/pigeon.project.v1.ProjectLimits'
+              title: UpdateProjectRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.project.v1.UpdateProjectResponse'
+  /v1/projects/{projectId}/branches:
+    get:
+      tags:
+        - BranchService
+      summary: ListBranches
+      operationId: pigeon.branch.v1.BranchService.ListBranches
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.ListBranchesResponse'
+    post:
+      tags:
+        - BranchService
+      summary: CreateBranch
+      description: |-
+        Creates a child branch (create_timeline) and, with endpoint settings,
+         a read_write endpoint on it (start_compute).
+      operationId: pigeon.branch.v1.BranchService.CreateBranch
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  title: name
+                  maxLength: 256
+                  minLength: 1
+                  description: 'Default: a generated "br-…" name.'
+                parentId:
+                  type: string
+                  title: parent_id
+                  format: uuid
+                  description: 'Default: the project''s default branch.'
+                parentLsn:
+                  type: string
+                  title: parent_lsn
+                  pattern: ^[0-9A-Fa-f]{1,8}/[0-9A-Fa-f]{1,8}$
+                  description: 'Branch point as "X/X" (hex); default: the parent''s head.'
+                protected:
+                  type: boolean
+                  title: protected
+                expiresIn:
+                  title: expires_in
+                  description: |
+                    Makes the branch expire this long after creation.
+                    duration.gt = 0s
+                  $ref: '#/components/schemas/google.protobuf.Duration'
+                endpoint:
+                  title: endpoint
+                  description: Also create a read_write endpoint with these settings.
+                  $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeSettings'
+              title: CreateBranchRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.CreateBranchResponse'
+  /v1/projects/{projectId}/branches/{branchId}:
+    get:
+      tags:
+        - BranchService
+      summary: GetBranch
+      operationId: pigeon.branch.v1.BranchService.GetBranch
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.GetBranchResponse'
+    delete:
+      tags:
+        - BranchService
+      summary: DeleteBranch
+      description: Deletes a branch without children, with its endpoints.
+      operationId: pigeon.branch.v1.BranchService.DeleteBranch
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.DeleteBranchResponse'
+    patch:
+      tags:
+        - BranchService
+      summary: UpdateBranch
+      description: Renames a branch or changes its protection or expiry; metadata only.
+      operationId: pigeon.branch.v1.BranchService.UpdateBranch
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  title: name
+                  maxLength: 256
+                  minLength: 1
+                  description: Unset fields stay unchanged.
+                protected:
+                  type: boolean
+                  title: protected
+                expiresIn:
+                  title: expires_in
+                  description: |
+                    Sets the expiry relative to now; zero clears it.
+                    duration.gte = 0s
+                  $ref: '#/components/schemas/google.protobuf.Duration'
+              title: UpdateBranchRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.UpdateBranchResponse'
+  /v1/projects/{projectId}/branches/{branchId}/databases:
+    get:
+      tags:
+        - AccessService
+      summary: ListDatabases
+      operationId: pigeon.access.v1.AccessService.ListDatabases
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.access.v1.ListDatabasesResponse'
+    post:
+      tags:
+        - AccessService
+      summary: CreateDatabase
+      description: Creates a database owned by an existing role of the branch.
+      operationId: pigeon.access.v1.AccessService.CreateDatabase
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  title: name
+                  description: |
+                    string.max_bytes = 63
+                ownerName:
+                  type: string
+                  title: owner_name
+                  description: |
+                    string.max_bytes = 63
+              title: CreateDatabaseRequest
+              required:
+                - name
+                - ownerName
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.access.v1.CreateDatabaseResponse'
+  /v1/projects/{projectId}/branches/{branchId}/databases/{databaseName}:
+    delete:
+      tags:
+        - AccessService
+      summary: DeleteDatabase
+      description: Deletes a database and its data.
+      operationId: pigeon.access.v1.AccessService.DeleteDatabase
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+        - name: databaseName
+          in: path
+          description: |
+            string.max_bytes = 63
+          required: true
+          schema:
+            type: string
+            title: database_name
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.access.v1.DeleteDatabaseResponse'
+  /v1/projects/{projectId}/branches/{branchId}/reset:
+    post:
+      tags:
+        - BranchService
+      summary: ResetBranch
+      description: |-
+        Reset from Parent: RestoreBranch from the parent's head. Not allowed
+         on root, schema-only and protected branches.
+      operationId: pigeon.branch.v1.BranchService.ResetBranch
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                preserveUnderName:
+                  type: string
+                  title: preserve_under_name
+                  maxLength: 256
+                  minLength: 1
+                  description: As in RestoreBranchRequest; required for a branch with children.
+              title: ResetBranchRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.ResetBranchResponse'
+  /v1/projects/{projectId}/branches/{branchId}/restore:
+    post:
+      tags:
+        - BranchService
+      summary: RestoreBranch
+      description: |-
+        Replaces a branch's data with a point of its own history or of its
+         parent, keeping its ID, name, endpoints and connection strings. It
+         schedules restore_branch, which creates a new timeline from the source
+         and then swaps the branch onto it, restart_compute for each endpoint of
+         the branch, so running computes attach to the new timeline (sessions
+         drop), and, without preserve_under_name, delete_timeline, which deletes
+         the old timeline. The returned branch is its state before the swap; an
+         expiring branch gets a new expire_time from its TTL at the swap.
+         Restoring from another branch and to a timestamp are not supported
+         yet. ABORTED while an Operation on the branch, its endpoints or the
+         source branch is unfinished.
+      operationId: pigeon.branch.v1.BranchService.RestoreBranch
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sourceBranchId:
+                  type: string
+                  title: source_branch_id
+                  format: uuid
+                  description: |-
+                    The branch itself (restore to its own history, which needs
+                     source_lsn or source_timestamp, and preserve_under_name) or its
+                     parent.
+                sourceLsn:
+                  type: string
+                  title: source_lsn
+                  pattern: ^[0-9A-Fa-f]{1,8}/[0-9A-Fa-f]{1,8}$
+                  description: |-
+                    Point of the source branch as "X/X" (hex). Without it and without
+                     source_timestamp: the source's head.
+                preserveUnderName:
+                  type: string
+                  title: preserve_under_name
+                  maxLength: 256
+                  minLength: 1
+                  description: |-
+                    Keeps the old data as a backup branch of this name, without a
+                     compute. Required for a restore to the branch's own history and for a
+                     branch with children, which move to the backup branch.
+                sourceTimestamp:
+                  title: source_timestamp
+                  description: |-
+                    Point of the source branch as a time: the request resolves it to the
+                     LSN of the last commit at or before it. It must not be in the future
+                     and must lie inside the history the source branch keeps; otherwise
+                     the request fails with INVALID_ARGUMENT (FAILED_PRECONDITION if that
+                     history holds no commit at all).
+                  $ref: '#/components/schemas/google.protobuf.Timestamp'
+              title: RestoreBranchRequest
+              required:
+                - sourceBranchId
+              additionalProperties: false
+              description: |
+                restore_branch.point // set at most one of source_lsn and source_timestamp
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.RestoreBranchResponse'
+  /v1/projects/{projectId}/branches/{branchId}/roles:
+    get:
+      tags:
+        - AccessService
+      summary: ListRoles
+      operationId: pigeon.access.v1.AccessService.ListRoles
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.access.v1.ListRolesResponse'
+    post:
+      tags:
+        - AccessService
+      summary: CreateRole
+      description: Creates a role with a generated password, returned once.
+      operationId: pigeon.access.v1.AccessService.CreateRole
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  title: name
+                  description: |
+                    string.max_bytes = 63
+              title: CreateRoleRequest
+              required:
+                - name
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.access.v1.CreateRoleResponse'
+  /v1/projects/{projectId}/branches/{branchId}/roles/{roleName}:
+    delete:
+      tags:
+        - AccessService
+      summary: DeleteRole
+      description: |-
+        Deletes a role. Its objects are reassigned to each database's owner.
+         A role that owns a database cannot be deleted (FAILED_PRECONDITION).
+      operationId: pigeon.access.v1.AccessService.DeleteRole
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+        - name: roleName
+          in: path
+          description: |
+            string.max_bytes = 63
+          required: true
+          schema:
+            type: string
+            title: role_name
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.access.v1.DeleteRoleResponse'
+  /v1/projects/{projectId}/branches/{branchId}/roles/{roleName}/reset_password:
+    post:
+      tags:
+        - AccessService
+      summary: ResetRolePassword
+      description: Replaces a role's password with a generated one, returned once.
+      operationId: pigeon.access.v1.AccessService.ResetRolePassword
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+        - name: roleName
+          in: path
+          description: |
+            string.max_bytes = 63
+          required: true
+          schema:
+            type: string
+            title: role_name
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.access.v1.ResetRolePasswordResponse'
+  /v1/projects/{projectId}/endpoints:
+    get:
+      tags:
+        - EndpointService
+      summary: ListEndpoints
+      operationId: pigeon.endpoint.v1.EndpointService.ListEndpoints
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: query
+          description: Only the endpoints of this branch, if set.
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.endpoint.v1.ListEndpointsResponse'
+    post:
+      tags:
+        - EndpointService
+      summary: CreateEndpoint
+      description: Creates an endpoint and starts its compute (start_compute).
+      operationId: pigeon.endpoint.v1.EndpointService.CreateEndpoint
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                branchId:
+                  type: string
+                  title: branch_id
+                  format: uuid
+                type:
+                  title: type
+                  description: Default TYPE_READ_WRITE.
+                  $ref: '#/components/schemas/pigeon.endpoint.v1.Type'
+                settings:
+                  title: settings
+                  $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeSettings'
+              title: CreateEndpointRequest
+              required:
+                - branchId
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.endpoint.v1.CreateEndpointResponse'
+  /v1/projects/{projectId}/endpoints/{endpointId}:
+    get:
+      tags:
+        - EndpointService
+      summary: GetEndpoint
+      operationId: pigeon.endpoint.v1.EndpointService.GetEndpoint
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: endpointId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: endpoint_id
+            pattern: ^ep-[a-z0-9-]+$
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.endpoint.v1.GetEndpointResponse'
+    delete:
+      tags:
+        - EndpointService
+      summary: DeleteEndpoint
+      description: Deletes the endpoint and suspends its compute.
+      operationId: pigeon.endpoint.v1.EndpointService.DeleteEndpoint
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: endpointId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: endpoint_id
+            pattern: ^ep-[a-z0-9-]+$
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.endpoint.v1.DeleteEndpointResponse'
+    patch:
+      tags:
+        - EndpointService
+      summary: UpdateEndpoint
+      description: |-
+        Changes compute settings. A change that needs a restart (a
+         postmaster-context parameter such as shared_buffers or max_connections
+         moves with the CU bounds) schedules restart_compute at once, otherwise
+         apply_config; a primary's change to a parameter its replicas must not
+         undercut also restarts the replicas. There is no "pending restart"
+         state.
+      operationId: pigeon.endpoint.v1.EndpointService.UpdateEndpoint
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: endpointId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: endpoint_id
+            pattern: ^ep-[a-z0-9-]+$
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                bounds:
+                  title: bounds
+                  description: Unset fields stay unchanged.
+                  $ref: '#/components/schemas/pigeon.endpoint.v1.ComputeBounds'
+                suspendTimeoutSeconds:
+                  type: string
+                  title: suspend_timeout_seconds
+                  format: int64
+                  description: |
+                    int64.gte = -1
+              title: UpdateEndpointRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.endpoint.v1.UpdateEndpointResponse'
+  /v1/projects/{projectId}/endpoints/{endpointId}/restart:
+    post:
+      tags:
+        - EndpointService
+      summary: RestartEndpoint
+      description: |-
+        Replaces the running compute with a new one (restart_compute): the
+         old compute is shut down and a new one starts with the current
+         settings. The Operation is skipped if no compute is running, since
+         the next start uses the current settings anyway. ABORTED while
+         another Operation holds the endpoint.
+      operationId: pigeon.endpoint.v1.EndpointService.RestartEndpoint
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: endpointId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: endpoint_id
+            pattern: ^ep-[a-z0-9-]+$
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.endpoint.v1.RestartEndpointResponse'
+  /v1/projects/{projectId}/ip_allowlist:
+    get:
+      tags:
+        - AccessService
+      summary: GetIPAllowlist
+      operationId: pigeon.access.v1.AccessService.GetIPAllowlist
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.access.v1.GetIPAllowlistResponse'
+    put:
+      tags:
+        - AccessService
+      summary: SetIPAllowlist
+      description: |-
+        Replaces the project's IP allowlist. An empty list allows every
+         address.
+      operationId: pigeon.access.v1.AccessService.SetIPAllowlist
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rules:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/pigeon.access.v1.IPAllowRule'
+                  title: rules
+                  maxItems: 100
+              title: SetIPAllowlistRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.access.v1.SetIPAllowlistResponse'
+  /v1/projects/{projectId}/operations:
+    get:
+      tags:
+        - OperationService
+      summary: ListOperations
+      operationId: pigeon.operation.v1.OperationService.ListOperations
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: pageSize
+          in: query
+          description: At most 1000; 0 means the server default.
+          schema:
+            type: integer
+            title: page_size
+            maximum: 1000
+            minimum: 0
+            format: int32
+        - name: pageToken
+          in: query
+          schema:
+            type: string
+            title: page_token
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.operation.v1.ListOperationsResponse'
+  /v1/projects/{projectId}/operations/{operationId}:
+    get:
+      tags:
+        - OperationService
+      summary: GetOperation
+      operationId: pigeon.operation.v1.OperationService.GetOperation
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: operation_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.operation.v1.GetOperationResponse'
+  /v1/projects/{projectId}/recover:
+    post:
+      tags:
+        - ProjectService
+      summary: RecoverProject
+      description: |-
+        Undoes DeleteProject within the 7-day retention, before the tenant is
+         purged: the project comes back with its branches, endpoints, roles,
+         databases and IP allowlist as they were. Computes stay suspended until
+         the next connection or start. Recovering a live project returns it
+         unchanged. NOT_FOUND once the retention has passed or the tenant is
+         purged; ABORTED while an Operation of the project is unfinished.
+      operationId: pigeon.project.v1.ProjectService.RecoverProject
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.project.v1.RecoverProjectResponse'
+tags:
+  - name: OperationService
+  - name: AccessService
+    description: |-
+      AccessService manages who can connect: PostgreSQL roles and databases of
+       a branch, and a project's IP allowlist. Role and database changes reach
+       a running primary compute through an apply_config Operation.
+  - name: EndpointService
+  - name: BranchService
+  - name: ProjectService

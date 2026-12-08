@@ -98,6 +98,18 @@ service ProjectService {
   rpc DeleteProject(DeleteProjectRequest) returns (DeleteProjectResponse) {
     option (google.api.http) = {delete: "/v1/projects/{project_id}"};
   }
+  // Undoes DeleteProject within the 7-day retention, before the tenant is
+  // purged: the project comes back with its branches, endpoints, roles,
+  // databases and IP allowlist as they were. Computes stay suspended until
+  // the next connection or start. Recovering a live project returns it
+  // unchanged. NOT_FOUND once the retention has passed or the tenant is
+  // purged; ABORTED while an Operation of the project is unfinished.
+  rpc RecoverProject(RecoverProjectRequest) returns (RecoverProjectResponse) {
+    option (google.api.http) = {
+      post: "/v1/projects/{project_id}/recover"
+      body: "*"
+    };
+  }
 }
 
 message CreateProjectRequest {
@@ -211,5 +223,17 @@ message DeleteProjectRequest {
 
 message DeleteProjectResponse {
   Project project = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}
+
+message RecoverProjectRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+message RecoverProjectResponse {
+  Project project = 1;
+  // Always empty: recovery starts no compute.
   repeated pigeon.operation.v1.Operation operations = 2;
 }

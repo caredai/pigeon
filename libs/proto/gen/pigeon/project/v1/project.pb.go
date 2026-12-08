@@ -2494,6 +2494,169 @@ func (b0 DeleteProjectResponse_builder) Build() *DeleteProjectResponse {
 	return m0
 }
 
+type RecoverProjectRequest struct {
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_ProjectId   *string                `protobuf:"bytes,1,opt,name=project_id,json=projectId"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *RecoverProjectRequest) Reset() {
+	*x = RecoverProjectRequest{}
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecoverProjectRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecoverProjectRequest) ProtoMessage() {}
+
+func (x *RecoverProjectRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *RecoverProjectRequest) GetProjectId() string {
+	if x != nil {
+		if x.xxx_hidden_ProjectId != nil {
+			return *x.xxx_hidden_ProjectId
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *RecoverProjectRequest) SetProjectId(v string) {
+	x.xxx_hidden_ProjectId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 1)
+}
+
+func (x *RecoverProjectRequest) HasProjectId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *RecoverProjectRequest) ClearProjectId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_ProjectId = nil
+}
+
+type RecoverProjectRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	ProjectId *string
+}
+
+func (b0 RecoverProjectRequest_builder) Build() *RecoverProjectRequest {
+	m0 := &RecoverProjectRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.ProjectId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 1)
+		x.xxx_hidden_ProjectId = b.ProjectId
+	}
+	return m0
+}
+
+type RecoverProjectResponse struct {
+	state                 protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Project    *Project               `protobuf:"bytes,1,opt,name=project"`
+	xxx_hidden_Operations *[]*v12.Operation      `protobuf:"bytes,2,rep,name=operations"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *RecoverProjectResponse) Reset() {
+	*x = RecoverProjectResponse{}
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecoverProjectResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecoverProjectResponse) ProtoMessage() {}
+
+func (x *RecoverProjectResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *RecoverProjectResponse) GetProject() *Project {
+	if x != nil {
+		return x.xxx_hidden_Project
+	}
+	return nil
+}
+
+func (x *RecoverProjectResponse) GetOperations() []*v12.Operation {
+	if x != nil {
+		if x.xxx_hidden_Operations != nil {
+			return *x.xxx_hidden_Operations
+		}
+	}
+	return nil
+}
+
+func (x *RecoverProjectResponse) SetProject(v *Project) {
+	x.xxx_hidden_Project = v
+}
+
+func (x *RecoverProjectResponse) SetOperations(v []*v12.Operation) {
+	x.xxx_hidden_Operations = &v
+}
+
+func (x *RecoverProjectResponse) HasProject() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Project != nil
+}
+
+func (x *RecoverProjectResponse) ClearProject() {
+	x.xxx_hidden_Project = nil
+}
+
+type RecoverProjectResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Project *Project
+	// Always empty: recovery starts no compute.
+	Operations []*v12.Operation
+}
+
+func (b0 RecoverProjectResponse_builder) Build() *RecoverProjectResponse {
+	m0 := &RecoverProjectResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Operations = &b.Operations
+	return m0
+}
+
 var File_pigeon_project_v1_project_proto protoreflect.FileDescriptor
 
 const file_pigeon_project_v1_project_proto_rawDesc = "" +
@@ -2596,77 +2759,92 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\aproject\x18\x01 \x01(\v2\x1a.pigeon.project.v1.ProjectR\aproject\x12>\n" +
 	"\n" +
 	"operations\x18\x02 \x03(\v2\x1e.pigeon.operation.v1.OperationR\n" +
-	"operations2\x9b\x05\n" +
+	"operations\"C\n" +
+	"\x15RecoverProjectRequest\x12*\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\"\x8e\x01\n" +
+	"\x16RecoverProjectResponse\x124\n" +
+	"\aproject\x18\x01 \x01(\v2\x1a.pigeon.project.v1.ProjectR\aproject\x12>\n" +
+	"\n" +
+	"operations\x18\x02 \x03(\v2\x1e.pigeon.operation.v1.OperationR\n" +
+	"operations2\xb1\x06\n" +
 	"\x0eProjectService\x12{\n" +
 	"\rCreateProject\x12'.pigeon.project.v1.CreateProjectRequest\x1a(.pigeon.project.v1.CreateProjectResponse\"\x17\x82\xd3\xe4\x93\x02\x11:\x01*\"\f/v1/projects\x12\x7f\n" +
 	"\n" +
 	"GetProject\x12$.pigeon.project.v1.GetProjectRequest\x1a%.pigeon.project.v1.GetProjectResponse\"$\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/projects/{project_id}\x90\x02\x01\x12x\n" +
 	"\fListProjects\x12&.pigeon.project.v1.ListProjectsRequest\x1a'.pigeon.project.v1.ListProjectsResponse\"\x17\x82\xd3\xe4\x93\x02\x0e\x12\f/v1/projects\x90\x02\x01\x12\x88\x01\n" +
 	"\rUpdateProject\x12'.pigeon.project.v1.UpdateProjectRequest\x1a(.pigeon.project.v1.UpdateProjectResponse\"$\x82\xd3\xe4\x93\x02\x1e:\x01*2\x19/v1/projects/{project_id}\x12\x85\x01\n" +
-	"\rDeleteProject\x12'.pigeon.project.v1.DeleteProjectRequest\x1a(.pigeon.project.v1.DeleteProjectResponse\"!\x82\xd3\xe4\x93\x02\x1b*\x19/v1/projects/{project_id}B\xd1\x01\n" +
+	"\rDeleteProject\x12'.pigeon.project.v1.DeleteProjectRequest\x1a(.pigeon.project.v1.DeleteProjectResponse\"!\x82\xd3\xe4\x93\x02\x1b*\x19/v1/projects/{project_id}\x12\x93\x01\n" +
+	"\x0eRecoverProject\x12(.pigeon.project.v1.RecoverProjectRequest\x1a).pigeon.project.v1.RecoverProjectResponse\",\x82\xd3\xe4\x93\x02&:\x01*\"!/v1/projects/{project_id}/recoverB\xd1\x01\n" +
 	"\x15com.pigeon.project.v1B\fProjectProtoP\x01ZDgithub.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1;projectv1\xa2\x02\x03PPX\xaa\x02\x11Pigeon.Project.V1\xca\x02\x11Pigeon\\Project\\V1\xe2\x02\x1dPigeon\\Project\\V1\\GPBMetadata\xea\x02\x13Pigeon::Project::V1b\beditionsp\xe8\a"
 
-var file_pigeon_project_v1_project_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_pigeon_project_v1_project_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_pigeon_project_v1_project_proto_goTypes = []any{
-	(*Project)(nil),               // 0: pigeon.project.v1.Project
-	(*ProjectLimits)(nil),         // 1: pigeon.project.v1.ProjectLimits
-	(*ProjectDefaults)(nil),       // 2: pigeon.project.v1.ProjectDefaults
-	(*CreateProjectRequest)(nil),  // 3: pigeon.project.v1.CreateProjectRequest
-	(*ConnectionURI)(nil),         // 4: pigeon.project.v1.ConnectionURI
-	(*CreateProjectResponse)(nil), // 5: pigeon.project.v1.CreateProjectResponse
-	(*GetProjectRequest)(nil),     // 6: pigeon.project.v1.GetProjectRequest
-	(*GetProjectResponse)(nil),    // 7: pigeon.project.v1.GetProjectResponse
-	(*ListProjectsRequest)(nil),   // 8: pigeon.project.v1.ListProjectsRequest
-	(*ListProjectsResponse)(nil),  // 9: pigeon.project.v1.ListProjectsResponse
-	(*UpdateProjectRequest)(nil),  // 10: pigeon.project.v1.UpdateProjectRequest
-	(*UpdateProjectResponse)(nil), // 11: pigeon.project.v1.UpdateProjectResponse
-	(*DeleteProjectRequest)(nil),  // 12: pigeon.project.v1.DeleteProjectRequest
-	(*DeleteProjectResponse)(nil), // 13: pigeon.project.v1.DeleteProjectResponse
-	(*timestamppb.Timestamp)(nil), // 14: google.protobuf.Timestamp
-	(*v1.Branch)(nil),             // 15: pigeon.branch.v1.Branch
-	(*v11.Endpoint)(nil),          // 16: pigeon.endpoint.v1.Endpoint
-	(*v12.Operation)(nil),         // 17: pigeon.operation.v1.Operation
-	(*v13.Role)(nil),              // 18: pigeon.access.v1.Role
-	(*v13.Database)(nil),          // 19: pigeon.access.v1.Database
+	(*Project)(nil),                // 0: pigeon.project.v1.Project
+	(*ProjectLimits)(nil),          // 1: pigeon.project.v1.ProjectLimits
+	(*ProjectDefaults)(nil),        // 2: pigeon.project.v1.ProjectDefaults
+	(*CreateProjectRequest)(nil),   // 3: pigeon.project.v1.CreateProjectRequest
+	(*ConnectionURI)(nil),          // 4: pigeon.project.v1.ConnectionURI
+	(*CreateProjectResponse)(nil),  // 5: pigeon.project.v1.CreateProjectResponse
+	(*GetProjectRequest)(nil),      // 6: pigeon.project.v1.GetProjectRequest
+	(*GetProjectResponse)(nil),     // 7: pigeon.project.v1.GetProjectResponse
+	(*ListProjectsRequest)(nil),    // 8: pigeon.project.v1.ListProjectsRequest
+	(*ListProjectsResponse)(nil),   // 9: pigeon.project.v1.ListProjectsResponse
+	(*UpdateProjectRequest)(nil),   // 10: pigeon.project.v1.UpdateProjectRequest
+	(*UpdateProjectResponse)(nil),  // 11: pigeon.project.v1.UpdateProjectResponse
+	(*DeleteProjectRequest)(nil),   // 12: pigeon.project.v1.DeleteProjectRequest
+	(*DeleteProjectResponse)(nil),  // 13: pigeon.project.v1.DeleteProjectResponse
+	(*RecoverProjectRequest)(nil),  // 14: pigeon.project.v1.RecoverProjectRequest
+	(*RecoverProjectResponse)(nil), // 15: pigeon.project.v1.RecoverProjectResponse
+	(*timestamppb.Timestamp)(nil),  // 16: google.protobuf.Timestamp
+	(*v1.Branch)(nil),              // 17: pigeon.branch.v1.Branch
+	(*v11.Endpoint)(nil),           // 18: pigeon.endpoint.v1.Endpoint
+	(*v12.Operation)(nil),          // 19: pigeon.operation.v1.Operation
+	(*v13.Role)(nil),               // 20: pigeon.access.v1.Role
+	(*v13.Database)(nil),           // 21: pigeon.access.v1.Database
 }
 var file_pigeon_project_v1_project_proto_depIdxs = []int32{
 	1,  // 0: pigeon.project.v1.Project.limits:type_name -> pigeon.project.v1.ProjectLimits
 	2,  // 1: pigeon.project.v1.Project.defaults:type_name -> pigeon.project.v1.ProjectDefaults
-	14, // 2: pigeon.project.v1.Project.create_time:type_name -> google.protobuf.Timestamp
-	14, // 3: pigeon.project.v1.Project.update_time:type_name -> google.protobuf.Timestamp
-	14, // 4: pigeon.project.v1.Project.delete_time:type_name -> google.protobuf.Timestamp
+	16, // 2: pigeon.project.v1.Project.create_time:type_name -> google.protobuf.Timestamp
+	16, // 3: pigeon.project.v1.Project.update_time:type_name -> google.protobuf.Timestamp
+	16, // 4: pigeon.project.v1.Project.delete_time:type_name -> google.protobuf.Timestamp
 	1,  // 5: pigeon.project.v1.CreateProjectRequest.limits:type_name -> pigeon.project.v1.ProjectLimits
 	2,  // 6: pigeon.project.v1.CreateProjectRequest.defaults:type_name -> pigeon.project.v1.ProjectDefaults
 	0,  // 7: pigeon.project.v1.CreateProjectResponse.project:type_name -> pigeon.project.v1.Project
-	15, // 8: pigeon.project.v1.CreateProjectResponse.branch:type_name -> pigeon.branch.v1.Branch
-	16, // 9: pigeon.project.v1.CreateProjectResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
-	17, // 10: pigeon.project.v1.CreateProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
-	18, // 11: pigeon.project.v1.CreateProjectResponse.role:type_name -> pigeon.access.v1.Role
-	19, // 12: pigeon.project.v1.CreateProjectResponse.database:type_name -> pigeon.access.v1.Database
+	17, // 8: pigeon.project.v1.CreateProjectResponse.branch:type_name -> pigeon.branch.v1.Branch
+	18, // 9: pigeon.project.v1.CreateProjectResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
+	19, // 10: pigeon.project.v1.CreateProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
+	20, // 11: pigeon.project.v1.CreateProjectResponse.role:type_name -> pigeon.access.v1.Role
+	21, // 12: pigeon.project.v1.CreateProjectResponse.database:type_name -> pigeon.access.v1.Database
 	4,  // 13: pigeon.project.v1.CreateProjectResponse.connection_uris:type_name -> pigeon.project.v1.ConnectionURI
 	0,  // 14: pigeon.project.v1.GetProjectResponse.project:type_name -> pigeon.project.v1.Project
 	0,  // 15: pigeon.project.v1.ListProjectsResponse.projects:type_name -> pigeon.project.v1.Project
 	2,  // 16: pigeon.project.v1.UpdateProjectRequest.defaults:type_name -> pigeon.project.v1.ProjectDefaults
 	1,  // 17: pigeon.project.v1.UpdateProjectRequest.limits:type_name -> pigeon.project.v1.ProjectLimits
 	0,  // 18: pigeon.project.v1.UpdateProjectResponse.project:type_name -> pigeon.project.v1.Project
-	17, // 19: pigeon.project.v1.UpdateProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
+	19, // 19: pigeon.project.v1.UpdateProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
 	0,  // 20: pigeon.project.v1.DeleteProjectResponse.project:type_name -> pigeon.project.v1.Project
-	17, // 21: pigeon.project.v1.DeleteProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
-	3,  // 22: pigeon.project.v1.ProjectService.CreateProject:input_type -> pigeon.project.v1.CreateProjectRequest
-	6,  // 23: pigeon.project.v1.ProjectService.GetProject:input_type -> pigeon.project.v1.GetProjectRequest
-	8,  // 24: pigeon.project.v1.ProjectService.ListProjects:input_type -> pigeon.project.v1.ListProjectsRequest
-	10, // 25: pigeon.project.v1.ProjectService.UpdateProject:input_type -> pigeon.project.v1.UpdateProjectRequest
-	12, // 26: pigeon.project.v1.ProjectService.DeleteProject:input_type -> pigeon.project.v1.DeleteProjectRequest
-	5,  // 27: pigeon.project.v1.ProjectService.CreateProject:output_type -> pigeon.project.v1.CreateProjectResponse
-	7,  // 28: pigeon.project.v1.ProjectService.GetProject:output_type -> pigeon.project.v1.GetProjectResponse
-	9,  // 29: pigeon.project.v1.ProjectService.ListProjects:output_type -> pigeon.project.v1.ListProjectsResponse
-	11, // 30: pigeon.project.v1.ProjectService.UpdateProject:output_type -> pigeon.project.v1.UpdateProjectResponse
-	13, // 31: pigeon.project.v1.ProjectService.DeleteProject:output_type -> pigeon.project.v1.DeleteProjectResponse
-	27, // [27:32] is the sub-list for method output_type
-	22, // [22:27] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	19, // 21: pigeon.project.v1.DeleteProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
+	0,  // 22: pigeon.project.v1.RecoverProjectResponse.project:type_name -> pigeon.project.v1.Project
+	19, // 23: pigeon.project.v1.RecoverProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
+	3,  // 24: pigeon.project.v1.ProjectService.CreateProject:input_type -> pigeon.project.v1.CreateProjectRequest
+	6,  // 25: pigeon.project.v1.ProjectService.GetProject:input_type -> pigeon.project.v1.GetProjectRequest
+	8,  // 26: pigeon.project.v1.ProjectService.ListProjects:input_type -> pigeon.project.v1.ListProjectsRequest
+	10, // 27: pigeon.project.v1.ProjectService.UpdateProject:input_type -> pigeon.project.v1.UpdateProjectRequest
+	12, // 28: pigeon.project.v1.ProjectService.DeleteProject:input_type -> pigeon.project.v1.DeleteProjectRequest
+	14, // 29: pigeon.project.v1.ProjectService.RecoverProject:input_type -> pigeon.project.v1.RecoverProjectRequest
+	5,  // 30: pigeon.project.v1.ProjectService.CreateProject:output_type -> pigeon.project.v1.CreateProjectResponse
+	7,  // 31: pigeon.project.v1.ProjectService.GetProject:output_type -> pigeon.project.v1.GetProjectResponse
+	9,  // 32: pigeon.project.v1.ProjectService.ListProjects:output_type -> pigeon.project.v1.ListProjectsResponse
+	11, // 33: pigeon.project.v1.ProjectService.UpdateProject:output_type -> pigeon.project.v1.UpdateProjectResponse
+	13, // 34: pigeon.project.v1.ProjectService.DeleteProject:output_type -> pigeon.project.v1.DeleteProjectResponse
+	15, // 35: pigeon.project.v1.ProjectService.RecoverProject:output_type -> pigeon.project.v1.RecoverProjectResponse
+	30, // [30:36] is the sub-list for method output_type
+	24, // [24:30] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_pigeon_project_v1_project_proto_init() }
@@ -2680,7 +2858,7 @@ func file_pigeon_project_v1_project_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pigeon_project_v1_project_proto_rawDesc), len(file_pigeon_project_v1_project_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

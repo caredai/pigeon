@@ -45,6 +45,9 @@ const (
 	// EndpointServiceUpdateEndpointProcedure is the fully-qualified name of the EndpointService's
 	// UpdateEndpoint RPC.
 	EndpointServiceUpdateEndpointProcedure = "/pigeon.endpoint.v1.EndpointService/UpdateEndpoint"
+	// EndpointServiceRestartEndpointProcedure is the fully-qualified name of the EndpointService's
+	// RestartEndpoint RPC.
+	EndpointServiceRestartEndpointProcedure = "/pigeon.endpoint.v1.EndpointService/RestartEndpoint"
 	// EndpointServiceDeleteEndpointProcedure is the fully-qualified name of the EndpointService's
 	// DeleteEndpoint RPC.
 	EndpointServiceDeleteEndpointProcedure = "/pigeon.endpoint.v1.EndpointService/DeleteEndpoint"
@@ -56,9 +59,19 @@ type EndpointServiceClient interface {
 	CreateEndpoint(context.Context, *v1.CreateEndpointRequest) (*v1.CreateEndpointResponse, error)
 	GetEndpoint(context.Context, *v1.GetEndpointRequest) (*v1.GetEndpointResponse, error)
 	ListEndpoints(context.Context, *v1.ListEndpointsRequest) (*v1.ListEndpointsResponse, error)
-	// Changes compute settings. A change that needs a restart schedules
-	// restart_compute, otherwise apply_config.
+	// Changes compute settings. A change that needs a restart (a
+	// postmaster-context parameter such as shared_buffers or max_connections
+	// moves with the CU bounds) schedules restart_compute at once, otherwise
+	// apply_config; a primary's change to a parameter its replicas must not
+	// undercut also restarts the replicas. There is no "pending restart"
+	// state.
 	UpdateEndpoint(context.Context, *v1.UpdateEndpointRequest) (*v1.UpdateEndpointResponse, error)
+	// Replaces the running compute with a new one (restart_compute): the
+	// old compute is shut down and a new one starts with the current
+	// settings. The Operation is skipped if no compute is running, since
+	// the next start uses the current settings anyway. ABORTED while
+	// another Operation holds the endpoint.
+	RestartEndpoint(context.Context, *v1.RestartEndpointRequest) (*v1.RestartEndpointResponse, error)
 	// Deletes the endpoint and suspends its compute.
 	DeleteEndpoint(context.Context, *v1.DeleteEndpointRequest) (*v1.DeleteEndpointResponse, error)
 }
@@ -100,6 +113,12 @@ func NewEndpointServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(endpointServiceMethods.ByName("UpdateEndpoint")),
 			connect.WithClientOptions(opts...),
 		),
+		restartEndpoint: connect.NewClient[v1.RestartEndpointRequest, v1.RestartEndpointResponse](
+			httpClient,
+			baseURL+EndpointServiceRestartEndpointProcedure,
+			connect.WithSchema(endpointServiceMethods.ByName("RestartEndpoint")),
+			connect.WithClientOptions(opts...),
+		),
 		deleteEndpoint: connect.NewClient[v1.DeleteEndpointRequest, v1.DeleteEndpointResponse](
 			httpClient,
 			baseURL+EndpointServiceDeleteEndpointProcedure,
@@ -111,11 +130,12 @@ func NewEndpointServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 
 // endpointServiceClient implements EndpointServiceClient.
 type endpointServiceClient struct {
-	createEndpoint *connect.Client[v1.CreateEndpointRequest, v1.CreateEndpointResponse]
-	getEndpoint    *connect.Client[v1.GetEndpointRequest, v1.GetEndpointResponse]
-	listEndpoints  *connect.Client[v1.ListEndpointsRequest, v1.ListEndpointsResponse]
-	updateEndpoint *connect.Client[v1.UpdateEndpointRequest, v1.UpdateEndpointResponse]
-	deleteEndpoint *connect.Client[v1.DeleteEndpointRequest, v1.DeleteEndpointResponse]
+	createEndpoint  *connect.Client[v1.CreateEndpointRequest, v1.CreateEndpointResponse]
+	getEndpoint     *connect.Client[v1.GetEndpointRequest, v1.GetEndpointResponse]
+	listEndpoints   *connect.Client[v1.ListEndpointsRequest, v1.ListEndpointsResponse]
+	updateEndpoint  *connect.Client[v1.UpdateEndpointRequest, v1.UpdateEndpointResponse]
+	restartEndpoint *connect.Client[v1.RestartEndpointRequest, v1.RestartEndpointResponse]
+	deleteEndpoint  *connect.Client[v1.DeleteEndpointRequest, v1.DeleteEndpointResponse]
 }
 
 // CreateEndpoint calls pigeon.endpoint.v1.EndpointService.CreateEndpoint.
@@ -154,6 +174,15 @@ func (c *endpointServiceClient) UpdateEndpoint(ctx context.Context, req *v1.Upda
 	return nil, err
 }
 
+// RestartEndpoint calls pigeon.endpoint.v1.EndpointService.RestartEndpoint.
+func (c *endpointServiceClient) RestartEndpoint(ctx context.Context, req *v1.RestartEndpointRequest) (*v1.RestartEndpointResponse, error) {
+	response, err := c.restartEndpoint.CallUnary(ctx, connect.NewRequest(req))
+	if response != nil {
+		return response.Msg, err
+	}
+	return nil, err
+}
+
 // DeleteEndpoint calls pigeon.endpoint.v1.EndpointService.DeleteEndpoint.
 func (c *endpointServiceClient) DeleteEndpoint(ctx context.Context, req *v1.DeleteEndpointRequest) (*v1.DeleteEndpointResponse, error) {
 	response, err := c.deleteEndpoint.CallUnary(ctx, connect.NewRequest(req))
@@ -169,9 +198,19 @@ type EndpointServiceHandler interface {
 	CreateEndpoint(context.Context, *v1.CreateEndpointRequest) (*v1.CreateEndpointResponse, error)
 	GetEndpoint(context.Context, *v1.GetEndpointRequest) (*v1.GetEndpointResponse, error)
 	ListEndpoints(context.Context, *v1.ListEndpointsRequest) (*v1.ListEndpointsResponse, error)
-	// Changes compute settings. A change that needs a restart schedules
-	// restart_compute, otherwise apply_config.
+	// Changes compute settings. A change that needs a restart (a
+	// postmaster-context parameter such as shared_buffers or max_connections
+	// moves with the CU bounds) schedules restart_compute at once, otherwise
+	// apply_config; a primary's change to a parameter its replicas must not
+	// undercut also restarts the replicas. There is no "pending restart"
+	// state.
 	UpdateEndpoint(context.Context, *v1.UpdateEndpointRequest) (*v1.UpdateEndpointResponse, error)
+	// Replaces the running compute with a new one (restart_compute): the
+	// old compute is shut down and a new one starts with the current
+	// settings. The Operation is skipped if no compute is running, since
+	// the next start uses the current settings anyway. ABORTED while
+	// another Operation holds the endpoint.
+	RestartEndpoint(context.Context, *v1.RestartEndpointRequest) (*v1.RestartEndpointResponse, error)
 	// Deletes the endpoint and suspends its compute.
 	DeleteEndpoint(context.Context, *v1.DeleteEndpointRequest) (*v1.DeleteEndpointResponse, error)
 }
@@ -209,6 +248,12 @@ func NewEndpointServiceHandler(svc EndpointServiceHandler, opts ...connect.Handl
 		connect.WithSchema(endpointServiceMethods.ByName("UpdateEndpoint")),
 		connect.WithHandlerOptions(opts...),
 	)
+	endpointServiceRestartEndpointHandler := connect.NewUnaryHandlerSimple(
+		EndpointServiceRestartEndpointProcedure,
+		svc.RestartEndpoint,
+		connect.WithSchema(endpointServiceMethods.ByName("RestartEndpoint")),
+		connect.WithHandlerOptions(opts...),
+	)
 	endpointServiceDeleteEndpointHandler := connect.NewUnaryHandlerSimple(
 		EndpointServiceDeleteEndpointProcedure,
 		svc.DeleteEndpoint,
@@ -225,6 +270,8 @@ func NewEndpointServiceHandler(svc EndpointServiceHandler, opts ...connect.Handl
 			endpointServiceListEndpointsHandler.ServeHTTP(w, r)
 		case EndpointServiceUpdateEndpointProcedure:
 			endpointServiceUpdateEndpointHandler.ServeHTTP(w, r)
+		case EndpointServiceRestartEndpointProcedure:
+			endpointServiceRestartEndpointHandler.ServeHTTP(w, r)
 		case EndpointServiceDeleteEndpointProcedure:
 			endpointServiceDeleteEndpointHandler.ServeHTTP(w, r)
 		default:
@@ -250,6 +297,10 @@ func (UnimplementedEndpointServiceHandler) ListEndpoints(context.Context, *v1.Li
 
 func (UnimplementedEndpointServiceHandler) UpdateEndpoint(context.Context, *v1.UpdateEndpointRequest) (*v1.UpdateEndpointResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.endpoint.v1.EndpointService.UpdateEndpoint is not implemented"))
+}
+
+func (UnimplementedEndpointServiceHandler) RestartEndpoint(context.Context, *v1.RestartEndpointRequest) (*v1.RestartEndpointResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.endpoint.v1.EndpointService.RestartEndpoint is not implemented"))
 }
 
 func (UnimplementedEndpointServiceHandler) DeleteEndpoint(context.Context, *v1.DeleteEndpointRequest) (*v1.DeleteEndpointResponse, error) {

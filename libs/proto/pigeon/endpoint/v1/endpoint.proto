@@ -83,11 +83,26 @@ service EndpointService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/projects/{project_id}/endpoints"};
   }
-  // Changes compute settings. A change that needs a restart schedules
-  // restart_compute, otherwise apply_config.
+  // Changes compute settings. A change that needs a restart (a
+  // postmaster-context parameter such as shared_buffers or max_connections
+  // moves with the CU bounds) schedules restart_compute at once, otherwise
+  // apply_config; a primary's change to a parameter its replicas must not
+  // undercut also restarts the replicas. There is no "pending restart"
+  // state.
   rpc UpdateEndpoint(UpdateEndpointRequest) returns (UpdateEndpointResponse) {
     option (google.api.http) = {
       patch: "/v1/projects/{project_id}/endpoints/{endpoint_id}"
+      body: "*"
+    };
+  }
+  // Replaces the running compute with a new one (restart_compute): the
+  // old compute is shut down and a new one starts with the current
+  // settings. The Operation is skipped if no compute is running, since
+  // the next start uses the current settings anyway. ABORTED while
+  // another Operation holds the endpoint.
+  rpc RestartEndpoint(RestartEndpointRequest) returns (RestartEndpointResponse) {
+    option (google.api.http) = {
+      post: "/v1/projects/{project_id}/endpoints/{endpoint_id}/restart"
       body: "*"
     };
   }
@@ -175,6 +190,21 @@ message DeleteEndpointRequest {
 }
 
 message DeleteEndpointResponse {
+  Endpoint endpoint = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}
+
+message RestartEndpointRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string endpoint_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.pattern = "^ep-[a-z0-9-]+$"
+  ];
+}
+message RestartEndpointResponse {
   Endpoint endpoint = 1;
   repeated pigeon.operation.v1.Operation operations = 2;
 }

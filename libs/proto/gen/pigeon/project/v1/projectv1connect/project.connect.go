@@ -48,6 +48,9 @@ const (
 	// ProjectServiceDeleteProjectProcedure is the fully-qualified name of the ProjectService's
 	// DeleteProject RPC.
 	ProjectServiceDeleteProjectProcedure = "/pigeon.project.v1.ProjectService/DeleteProject"
+	// ProjectServiceRecoverProjectProcedure is the fully-qualified name of the ProjectService's
+	// RecoverProject RPC.
+	ProjectServiceRecoverProjectProcedure = "/pigeon.project.v1.ProjectService/RecoverProject"
 )
 
 // ProjectServiceClient is a client for the pigeon.project.v1.ProjectService service.
@@ -64,6 +67,13 @@ type ProjectServiceClient interface {
 	// Soft delete: the project stays recoverable for 7 days. Fails with
 	// ABORTED while an Operation of the project is unfinished.
 	DeleteProject(context.Context, *v1.DeleteProjectRequest) (*v1.DeleteProjectResponse, error)
+	// Undoes DeleteProject within the 7-day retention, before the tenant is
+	// purged: the project comes back with its branches, endpoints, roles,
+	// databases and IP allowlist as they were. Computes stay suspended until
+	// the next connection or start. Recovering a live project returns it
+	// unchanged. NOT_FOUND once the retention has passed or the tenant is
+	// purged; ABORTED while an Operation of the project is unfinished.
+	RecoverProject(context.Context, *v1.RecoverProjectRequest) (*v1.RecoverProjectResponse, error)
 }
 
 // NewProjectServiceClient constructs a client for the pigeon.project.v1.ProjectService service. By
@@ -109,16 +119,23 @@ func NewProjectServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(projectServiceMethods.ByName("DeleteProject")),
 			connect.WithClientOptions(opts...),
 		),
+		recoverProject: connect.NewClient[v1.RecoverProjectRequest, v1.RecoverProjectResponse](
+			httpClient,
+			baseURL+ProjectServiceRecoverProjectProcedure,
+			connect.WithSchema(projectServiceMethods.ByName("RecoverProject")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // projectServiceClient implements ProjectServiceClient.
 type projectServiceClient struct {
-	createProject *connect.Client[v1.CreateProjectRequest, v1.CreateProjectResponse]
-	getProject    *connect.Client[v1.GetProjectRequest, v1.GetProjectResponse]
-	listProjects  *connect.Client[v1.ListProjectsRequest, v1.ListProjectsResponse]
-	updateProject *connect.Client[v1.UpdateProjectRequest, v1.UpdateProjectResponse]
-	deleteProject *connect.Client[v1.DeleteProjectRequest, v1.DeleteProjectResponse]
+	createProject  *connect.Client[v1.CreateProjectRequest, v1.CreateProjectResponse]
+	getProject     *connect.Client[v1.GetProjectRequest, v1.GetProjectResponse]
+	listProjects   *connect.Client[v1.ListProjectsRequest, v1.ListProjectsResponse]
+	updateProject  *connect.Client[v1.UpdateProjectRequest, v1.UpdateProjectResponse]
+	deleteProject  *connect.Client[v1.DeleteProjectRequest, v1.DeleteProjectResponse]
+	recoverProject *connect.Client[v1.RecoverProjectRequest, v1.RecoverProjectResponse]
 }
 
 // CreateProject calls pigeon.project.v1.ProjectService.CreateProject.
@@ -166,6 +183,15 @@ func (c *projectServiceClient) DeleteProject(ctx context.Context, req *v1.Delete
 	return nil, err
 }
 
+// RecoverProject calls pigeon.project.v1.ProjectService.RecoverProject.
+func (c *projectServiceClient) RecoverProject(ctx context.Context, req *v1.RecoverProjectRequest) (*v1.RecoverProjectResponse, error) {
+	response, err := c.recoverProject.CallUnary(ctx, connect.NewRequest(req))
+	if response != nil {
+		return response.Msg, err
+	}
+	return nil, err
+}
+
 // ProjectServiceHandler is an implementation of the pigeon.project.v1.ProjectService service.
 type ProjectServiceHandler interface {
 	// Creates a project with a root default branch and a read_write
@@ -180,6 +206,13 @@ type ProjectServiceHandler interface {
 	// Soft delete: the project stays recoverable for 7 days. Fails with
 	// ABORTED while an Operation of the project is unfinished.
 	DeleteProject(context.Context, *v1.DeleteProjectRequest) (*v1.DeleteProjectResponse, error)
+	// Undoes DeleteProject within the 7-day retention, before the tenant is
+	// purged: the project comes back with its branches, endpoints, roles,
+	// databases and IP allowlist as they were. Computes stay suspended until
+	// the next connection or start. Recovering a live project returns it
+	// unchanged. NOT_FOUND once the retention has passed or the tenant is
+	// purged; ABORTED while an Operation of the project is unfinished.
+	RecoverProject(context.Context, *v1.RecoverProjectRequest) (*v1.RecoverProjectResponse, error)
 }
 
 // NewProjectServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -221,6 +254,12 @@ func NewProjectServiceHandler(svc ProjectServiceHandler, opts ...connect.Handler
 		connect.WithSchema(projectServiceMethods.ByName("DeleteProject")),
 		connect.WithHandlerOptions(opts...),
 	)
+	projectServiceRecoverProjectHandler := connect.NewUnaryHandlerSimple(
+		ProjectServiceRecoverProjectProcedure,
+		svc.RecoverProject,
+		connect.WithSchema(projectServiceMethods.ByName("RecoverProject")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/pigeon.project.v1.ProjectService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ProjectServiceCreateProjectProcedure:
@@ -233,6 +272,8 @@ func NewProjectServiceHandler(svc ProjectServiceHandler, opts ...connect.Handler
 			projectServiceUpdateProjectHandler.ServeHTTP(w, r)
 		case ProjectServiceDeleteProjectProcedure:
 			projectServiceDeleteProjectHandler.ServeHTTP(w, r)
+		case ProjectServiceRecoverProjectProcedure:
+			projectServiceRecoverProjectHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -260,4 +301,8 @@ func (UnimplementedProjectServiceHandler) UpdateProject(context.Context, *v1.Upd
 
 func (UnimplementedProjectServiceHandler) DeleteProject(context.Context, *v1.DeleteProjectRequest) (*v1.DeleteProjectResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.project.v1.ProjectService.DeleteProject is not implemented"))
+}
+
+func (UnimplementedProjectServiceHandler) RecoverProject(context.Context, *v1.RecoverProjectRequest) (*v1.RecoverProjectResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.project.v1.ProjectService.RecoverProject is not implemented"))
 }

@@ -287,6 +287,24 @@ func (q *Queries) PurgeRoles(ctx context.Context, projectID uuid.UUID) error {
 	return err
 }
 
+const recoverProject = `-- name: RecoverProject :execrows
+UPDATE projects SET deleted_at = NULL, updated_at = $1
+WHERE id = $2 AND deleted_at IS NOT NULL AND purged_at IS NULL
+`
+
+type RecoverProjectParams struct {
+	UpdatedAt time.Time
+	ID        uuid.UUID
+}
+
+func (q *Queries) RecoverProject(ctx context.Context, arg RecoverProjectParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recoverProject, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const softDeleteProject = `-- name: SoftDeleteProject :execrows
 UPDATE projects SET deleted_at = $1, updated_at = $1
 WHERE id = $2 AND deleted_at IS NULL

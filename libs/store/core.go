@@ -350,6 +350,16 @@ func (t *Tx) SoftDeleteProject(ctx context.Context, id string, at time.Time) err
 	return affected(n, err, "delete project %s", id)
 }
 
+// RecoverProject implements core.Tx.
+func (t *Tx) RecoverProject(ctx context.Context, id string, at time.Time) error {
+	uid, err := parseID("project", id)
+	if err != nil {
+		return err
+	}
+	n, err := t.q.RecoverProject(ctx, db.RecoverProjectParams{UpdatedAt: at, ID: uid})
+	return affected(n, err, "recover project %s", id)
+}
+
 // ListProjectsToPurge implements core.Tx.
 func (t *Tx) ListProjectsToPurge(ctx context.Context, before time.Time, limit int) ([]core.Project, error) {
 	rows, err := t.q.ListProjectsToPurge(ctx, db.ListProjectsToPurgeParams{Before: &before, Batch: int32(min(limit, 1<<20))})

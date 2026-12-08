@@ -81,6 +81,7 @@ type Querier interface {
 	// Inserts a key, or takes over an expired one that was not purged yet.
 	// Returns 0 rows if a live record holds the key.
 	PutIdempotencyKey(ctx context.Context, arg PutIdempotencyKeyParams) (int64, error)
+	RecoverProject(ctx context.Context, arg RecoverProjectParams) (int64, error)
 	SoftDeleteBranch(ctx context.Context, arg SoftDeleteBranchParams) (int64, error)
 	SoftDeleteDatabase(ctx context.Context, arg SoftDeleteDatabaseParams) (int64, error)
 	SoftDeleteEndpoint(ctx context.Context, arg SoftDeleteEndpointParams) (int64, error)

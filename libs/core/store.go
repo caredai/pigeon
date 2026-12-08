@@ -58,6 +58,11 @@ type Tx interface {
 	UpdateProject(ctx context.Context, p *Project) error
 	// SoftDeleteProject sets deleted_at on a live project.
 	SoftDeleteProject(ctx context.Context, id string, at time.Time) error
+	// RecoverProject clears deleted_at on a soft-deleted project that is
+	// not purged; anything else returns ErrNotFound. Soft deletion touches
+	// only the project row, so its branches, endpoints, roles, databases
+	// and allowlist come back as they were.
+	RecoverProject(ctx context.Context, id string, at time.Time) error
 	// ListProjectsToPurge returns up to limit soft-deleted projects not
 	// purged yet whose deleted_at is before before, oldest first.
 	ListProjectsToPurge(ctx context.Context, before time.Time, limit int) ([]Project, error)

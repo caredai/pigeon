@@ -23,6 +23,10 @@ UPDATE projects SET limits = @limits, updated_at = @updated_at WHERE id = @id;
 UPDATE projects SET deleted_at = @deleted_at, updated_at = @deleted_at
 WHERE id = @id AND deleted_at IS NULL;
 
+-- name: RecoverProject :execrows
+UPDATE projects SET deleted_at = NULL, updated_at = @updated_at
+WHERE id = @id AND deleted_at IS NOT NULL AND purged_at IS NULL;
+
 -- name: ListProjectsToPurge :many
 SELECT * FROM projects
 WHERE deleted_at < @before AND purged_at IS NULL

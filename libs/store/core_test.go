@@ -925,3 +925,49 @@ func TestCoreStoreRolesDatabasesAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCoreStoreRecoverProject(t *testing.T) {
+	s := newCoreStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	p := core.Project{
+		ID: uuid.Must(uuid.NewV7()).String(), Name: "r", RegionID: "local", TenantID: pgident.NewTenantID(),
+		PgVersion: 19, CreatedAt: now, UpdatedAt: now,
+	}
+	in := func(fn func(tx core.Tx) error) error { return s.InTx(ctx, fn) }
+	if err := in(func(tx core.Tx) error { return tx.CreateProject(ctx, &p) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := in(func(tx core.Tx) error { return tx.RecoverProject(ctx, p.ID, now) }); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("recover a live project: %v", err)
+	}
+	later := now.Add(time.Hour)
+	err := in(func(tx core.Tx) error {
+		if err := tx.SoftDeleteProject(ctx, p.ID, now); err != nil {
+			return err
+		}
+		if err := tx.RecoverProject(ctx, p.ID, later); err != nil {
+			return err
+		}
+		got, err := tx.GetProject(ctx, p.ID)
+		if err != nil || got.IsDeleted() || !got.UpdatedAt.Equal(later) {
+			t.Errorf("recovered: %+v %v", got, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = in(func(tx core.Tx) error {
+		if err := tx.SoftDeleteProject(ctx, p.ID, later); err != nil {
+			return err
+		}
+		return tx.PurgeProject(ctx, p.ID, later)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := in(func(tx core.Tx) error { return tx.RecoverProject(ctx, p.ID, later) }); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("recover a purged project: %v", err)
+	}
+}

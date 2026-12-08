@@ -402,6 +402,20 @@ func (tx *Tx) SoftDeleteProject(_ context.Context, id string, at time.Time) erro
 	return nil
 }
 
+// RecoverProject implements core.Tx.
+func (tx *Tx) RecoverProject(_ context.Context, id string, at time.Time) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	cur, ok := tx.st.projects[id]
+	if !ok || !cur.IsDeleted() || cur.IsPurged() {
+		return notFound("deleted project", id)
+	}
+	cur.DeletedAt, cur.UpdatedAt = nil, at
+	tx.st.projects[id] = cur
+	return nil
+}
+
 // CreateTimeline implements core.Tx.
 func (tx *Tx) CreateTimeline(_ context.Context, t *core.Timeline) error {
 	if err := tx.write(); err != nil {

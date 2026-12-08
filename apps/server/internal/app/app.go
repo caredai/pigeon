@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/caredai/pigeon/apps/server/internal/api"
 	"github.com/caredai/pigeon/apps/server/internal/hook"
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/crypto"
@@ -147,6 +148,24 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 		}
 	}
 	if cfg.Role.servesAPI() {
+		// The api role only enqueues Operations; in the all role the
+		// worker client does both.
+		enqueuer := p.jobs
+		if enqueuer == nil {
+			if enqueuer, err = jobs.New(pool, nil, jobs.Config{Schema: cfg.RiverSchema, Logger: log}); err != nil {
+				return nil, err
+			}
+		}
+		svc := control.New(coreStore, enqueuer, control.Config{
+			RegionID:               cfg.RegionID,
+			AllowBaselinePgVersion: cfg.AllowBaselinePgVersion,
+		})
+		a, err := api.New(api.Config{Service: svc, Token: cfg.APIToken, Log: log})
+		if err != nil {
+			return nil, err
+		}
+		p.routes = append(p.routes, a.Register)
+
 		h, err := hook.New(hook.Config{
 			Computes:   computes,
 			Topology:   cfg.Storage.topology(),
@@ -192,6 +211,11 @@ func serve(ctx context.Context, cfg Config, log *slog.Logger, ln net.Listener, p
 		Handler:           NewMux(&ready, p.routes...),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	// gRPC clients speak HTTP/2 without TLS (h2c); TLS ends at the
+	// ingress.
+	srv.Protocols = new(http.Protocols)
+	srv.Protocols.SetHTTP1(true)
+	srv.Protocols.SetUnencryptedHTTP2(true)
 	if p.jobs != nil {
 		// River stops hard when its start context ends; Stop below ends it
 		// gracefully instead.

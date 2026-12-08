@@ -31,6 +31,8 @@ func validConfig(t *testing.T, role Role) Config {
 		DatabaseURL:   "postgres://localhost/pigeon",
 		SigningKeyPEM: testKeyPEM(t),
 		ProxyToken:    "secret",
+		APIToken:      "api-secret",
+		RegionID:      "local",
 		SpecURL:       "http://pigeon:8080",
 		SpecTokenTTL:  time.Hour,
 		WakeTimeout:   time.Minute,
@@ -48,7 +50,7 @@ func TestConfigValidate(t *testing.T) {
 	}
 	// A worker needs neither the proxy token nor the storage topology.
 	w := validConfig(t, RoleWorker)
-	w.ProxyToken, w.Storage = "", StorageConfig{}
+	w.ProxyToken, w.APIToken, w.RegionID, w.Storage = "", "", "", StorageConfig{}
 	if err := w.Validate(); err != nil {
 		t.Errorf("worker: %v", err)
 	}
@@ -63,6 +65,8 @@ func TestConfigValidate(t *testing.T) {
 		"slash spec URL":    {func(c *Config) { c.SpecURL = "http://pigeon:8080/" }, "trailing slash"},
 		"bad spec URL":      {func(c *Config) { c.SpecURL = "pigeon:8080" }, "http(s) URL"},
 		"no proxy token":    {func(c *Config) { c.ProxyToken = "" }, "proxy token"},
+		"no API token":      {func(c *Config) { c.APIToken = "" }, "API token"},
+		"no region":         {func(c *Config) { c.RegionID = "" }, "region ID"},
 		"no pageserver":     {func(c *Config) { c.Storage.PageserverURL = "" }, "pageserver URL"},
 		"no safekeepers":    {func(c *Config) { c.Storage.Safekeepers = nil }, "safekeepers"},
 		"zero wake timeout": {func(c *Config) { c.WakeTimeout = 0 }, "must be positive"},

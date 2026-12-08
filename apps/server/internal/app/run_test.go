@@ -80,7 +80,9 @@ func TestAssembleAndServe(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, role := range []Role{RoleAll, RoleAPI, RoleWorker} {
+	// api runs last: the project it creates enqueues jobs no worker
+	// should pick up (they would start a compute).
+	for _, role := range []Role{RoleAll, RoleWorker, RoleAPI} {
 		t.Run(string(role), func(t *testing.T) {
 			cfg := cfg
 			cfg.Role = role
@@ -131,10 +133,47 @@ func TestAssembleAndServe(t *testing.T) {
 					t.Errorf("access control without token = %d", code)
 				}
 			}
+			if role.servesAPI() {
+				checkAPI(t, base, cfg.APIToken, role == RoleAPI)
+			}
 			cancel()
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// checkAPI calls the public API over the Connect protocol with JSON: it
+// rejects a missing token and, if create is set, creates a project, which
+// enqueues its Operations' jobs through the insert-only River client.
+func checkAPI(t *testing.T, base, token string, create bool) {
+	t.Helper()
+	call := func(method, body, tok string) (int, string) {
+		req, _ := http.NewRequest(http.MethodPost, base+"/pigeon.project.v1.ProjectService/"+method, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, _ := call("ListProjects", "{}", ""); code != http.StatusUnauthorized {
+		t.Errorf("no token: %d", code)
+	}
+	if code, body := call("ListProjects", "{}", token); code != http.StatusOK {
+		t.Errorf("list: %d %s", code, body)
+	}
+	if !create {
+		return
+	}
+	code, body := call("CreateProject", `{"name":"demo","historyRetentionSeconds":"86400","limits":{"maxCu":4}}`, token)
+	if code != http.StatusOK || !strings.Contains(body, `"ACTION_START_COMPUTE"`) {
+		t.Errorf("create: %d %s", code, body)
 	}
 }

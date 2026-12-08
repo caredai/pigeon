@@ -73,7 +73,8 @@ func newServe(stderr io.Writer, env lookupEnv, run runFunc) *cobra.Command {
 		Long: `Run the control plane. Every flag can also be set with an environment
 variable: --spec-url is PIGEON_SPEC_URL. Secrets are read only from the
 environment: PIGEON_SIGNING_KEY (Ed25519 PKCS #8 PEM, unless
---signing-key-file is set) and PIGEON_PROXY_TOKEN.`,
+--signing-key-file is set), PIGEON_PROXY_TOKEN and PIGEON_API_TOKEN (the
+bearer token of the public API).`,
 		Args: cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if err := bindEnv(cmd.Flags(), env); err != nil {
@@ -81,6 +82,7 @@ environment: PIGEON_SIGNING_KEY (Ed25519 PKCS #8 PEM, unless
 			}
 			cfg.SigningKeyPEM, _ = env(EnvPrefix + "SIGNING_KEY")
 			cfg.ProxyToken, _ = env(EnvPrefix + "PROXY_TOKEN")
+			cfg.APIToken, _ = env(EnvPrefix + "API_TOKEN")
 			r, err := app.ParseRole(role)
 			cfg.Role = r
 			return err
@@ -93,6 +95,8 @@ environment: PIGEON_SIGNING_KEY (Ed25519 PKCS #8 PEM, unless
 	f.StringVar(&role, "role", string(app.RoleAll), "process role: all, api or worker")
 	f.StringVar(&cfg.HTTPAddr, "http-addr", ":8080", "address of the API, hooks and health endpoints")
 	addStoreFlags(f, &cfg)
+	f.StringVar(&cfg.RegionID, "region-id", "local", "region stamped on new projects")
+	f.BoolVar(&cfg.AllowBaselinePgVersion, "allow-baseline-pg-version", false, "allow projects on the internal PostgreSQL 17 baseline")
 	f.IntVar(&cfg.MaxWorkers, "max-workers", 0, "Operations a worker runs at once (0: the jobs default)")
 	f.StringVar(&cfg.SigningKeyFile, "signing-key-file", "", "Ed25519 signing key, PKCS #8 PEM (or PIGEON_SIGNING_KEY)")
 	f.StringVar(&cfg.SpecURL, "spec-url", "", "Pigeon's base URL as computes reach it, for the spec pull")

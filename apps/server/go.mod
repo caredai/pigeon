@@ -3,22 +3,30 @@ module github.com/caredai/pigeon/apps/server
 go 1.27
 
 require (
+	buf.build/go/protovalidate v1.4.1
+	connectrpc.com/connect v1.21.1
+	github.com/caredai/pigeon/libs/computeplan v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/control v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/core v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/crypto v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/jobs v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/neon v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/pgident v0.0.0-00010101000000-000000000000
+	github.com/caredai/pigeon/libs/proto v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/runtime/docker v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/store v0.0.0-00010101000000-000000000000
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.9
+	google.golang.org/protobuf v1.36.12
 )
 
 require (
+	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2 // indirect
+	cel.dev/cel-go v0.33.2 // indirect
+	cel.dev/expr v0.25.3 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
-	github.com/caredai/pigeon/libs/computeplan v0.0.0-00010101000000-000000000000 // indirect
+	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/containerd/errdefs v1.0.0 // indirect
 	github.com/containerd/errdefs/pkg v0.3.0 // indirect
 	github.com/distribution/reference v0.6.0 // indirect
@@ -51,9 +59,13 @@ require (
 	go.opentelemetry.io/otel v1.35.0 // indirect
 	go.opentelemetry.io/otel/metric v1.35.0 // indirect
 	go.opentelemetry.io/otel/trace v1.35.0 // indirect
+	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	golang.org/x/exp v0.0.0-20260820142414-ca536658362e // indirect
 	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.33.0 // indirect
+	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
+	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261123191846-1e707ab9fbc2 // indirect
 )
 
 replace (
@@ -64,6 +76,7 @@ replace (
 	github.com/caredai/pigeon/libs/jobs => ../../libs/jobs
 	github.com/caredai/pigeon/libs/neon => ../../libs/neon
 	github.com/caredai/pigeon/libs/pgident => ../../libs/pgident
+	github.com/caredai/pigeon/libs/proto => ../../libs/proto
 	github.com/caredai/pigeon/libs/runtime/docker => ../../libs/runtime/docker
 	github.com/caredai/pigeon/libs/store => ../../libs/store
 )

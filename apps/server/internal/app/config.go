@@ -35,6 +35,12 @@ type Config struct {
 	SigningKeyPEM  string
 	// ProxyToken authenticates the proxy (NEON_PROXY_TO_CONTROLPLANE_TOKEN).
 	ProxyToken string
+	// APIToken is the static API key of the public control API.
+	APIToken string
+	// RegionID is stamped on every new project.
+	RegionID string
+	// AllowBaselinePgVersion lets projects use the internal PG 17 baseline.
+	AllowBaselinePgVersion bool
 	// SpecURL is Pigeon's base URL as computes reach it
 	// (compute_ctl --control-plane-uri), without a trailing slash.
 	SpecURL string
@@ -92,6 +98,8 @@ func (c *Config) Validate() error {
 	}
 	if c.Role.servesAPI() {
 		need(c.ProxyToken != "", "proxy token (PIGEON_PROXY_TOKEN)")
+		need(c.APIToken != "", "API token (PIGEON_API_TOKEN)")
+		need(c.RegionID != "", "region ID (--region-id)")
 		need(c.Storage.PageserverURL != "", "pageserver URL (--pageserver-url)")
 		need(len(c.Storage.Safekeepers) > 0, "safekeepers (--safekeepers)")
 	}

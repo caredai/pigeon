@@ -13,6 +13,7 @@ import (
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/control/controltest"
@@ -447,9 +448,20 @@ func TestBranchesEndpointsAndOperations(t *testing.T) {
 	wantCode(t, "malformed LSN", err, connect.CodeInvalidArgument)
 	rs.SetSourceLsn("0/169AD58")
 	rs.SetPreserveUnderName("dev_old")
+	rs.SetSourceTimestamp(timestamppb.New(time.Now().Add(-time.Minute)))
+	_, err = c.branches.RestoreBranch(ctx, rs)
+	wantCode(t, "LSN and timestamp", err, connect.CodeInvalidArgument)
+	rs.ClearSourceLsn()
+	_, err = c.branches.RestoreBranch(ctx, rs)
+	wantCode(t, "timestamp without storage_controller", err, connect.CodeFailedPrecondition)
+	rs.ClearSourceTimestamp()
+	rs.SetSourceLsn("0/169AD58")
 	rsr, err := c.branches.RestoreBranch(ctx, rs)
 	if err != nil || len(rsr.GetOperations()) != 3 {
 		t.Fatalf("restore branch: %v %v", rsr, err)
+	}
+	if ops := rsr.GetOperations(); ops[0].HasDependsOn() || ops[1].GetDependsOn() != ops[0].GetId() || ops[2].GetDependsOn() != ops[0].GetId() {
+		t.Fatalf("restore dependencies: %v", ops)
 	}
 	c.store.FinishOperations()
 

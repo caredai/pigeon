@@ -113,6 +113,13 @@ func (s branchServer) RestoreBranch(ctx context.Context, req *branchv1.RestoreBr
 		}
 		in.SourceLsn = lsn
 	}
+	if req.HasSourceTimestamp() {
+		ts := req.GetSourceTimestamp()
+		if err := ts.CheckValid(); err != nil {
+			return nil, fmt.Errorf("%w: source_timestamp: %w", core.ErrInvalidArgument, err)
+		}
+		in.SourceTimestamp = ts.AsTime()
+	}
 	res, err := s.svc.RestoreBranch(ctx, idempotency(ctx), in)
 	if err != nil {
 		return nil, err

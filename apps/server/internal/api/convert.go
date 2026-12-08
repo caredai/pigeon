@@ -250,6 +250,9 @@ func operationToProto(op *core.Operation) *operationv1.Operation {
 	if op.Error != "" {
 		out.SetError(op.Error)
 	}
+	if op.DependsOn != "" {
+		out.SetDependsOn(op.DependsOn)
+	}
 	out.SetCreateTime(timestamp(op.CreatedAt))
 	out.SetUpdateTime(timestamp(op.UpdatedAt))
 	return out

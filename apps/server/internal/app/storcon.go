@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"net/http"
 	"time"
 
+	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/neon/storcon"
 )
@@ -15,6 +17,9 @@ const (
 	storconTimeout = 2 * time.Minute
 	// storconNodeTimeout bounds a node lookup while serving notify-attach.
 	storconNodeTimeout = 5 * time.Second
+	// storconHistoryTimeout bounds get_lsn_by_timestamp, which an API
+	// request waits for; the pageserver binary-searches the history.
+	storconHistoryTimeout = 30 * time.Second
 	// storconTokenTTL is the lifetime of a token minted per request.
 	storconTokenTTL = 5 * time.Minute
 )
@@ -34,4 +39,18 @@ type tokenFunc func(ctx context.Context, scope storcon.Scope) (string, error)
 
 func (f tokenFunc) Token(ctx context.Context, scope storcon.Scope) (string, error) {
 	return f(ctx, scope)
+}
+
+// historyReader is the storage_controller client the Service resolves
+// restore timestamps with, or nil without a controller URL (the static
+// topology of an api replica), where such restores fail.
+func historyReader(cfg Config, signer *crypto.Signer) core.HistoryReader {
+	if cfg.Storage.ControllerURL == "" {
+		return nil
+	}
+	return storcon.NewStorage(&storcon.Client{
+		BaseURL: cfg.Storage.ControllerURL,
+		HTTP:    &http.Client{Timeout: storconHistoryTimeout},
+		Tokens:  StorconTokens(signer),
+	})
 }

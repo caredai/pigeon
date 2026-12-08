@@ -182,7 +182,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 		if err != nil {
 			return nil, err
 		}
-		svc = control.New(coreStore, p.jobs, serviceConfig(cfg, invalidator))
+		svc = control.New(coreStore, p.jobs, serviceConfig(cfg, invalidator, historyReader(cfg, signer)))
 		sweeper = control.NewSweeper(svc, runtime, control.SweeperConfig{
 			Activity:   ComputeCtlActivity(signer, hc),
 			StaleAfter: cfg.ComputeStaleAfter,
@@ -197,7 +197,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 			if err != nil {
 				return nil, err
 			}
-			svc = control.New(coreStore, enqueuer, serviceConfig(cfg, invalidator))
+			svc = control.New(coreStore, enqueuer, serviceConfig(cfg, invalidator, historyReader(cfg, signer)))
 		}
 		a, err := api.New(api.Config{Service: svc, Token: cfg.APIToken, ProxyDomain: cfg.ProxyDomain, Log: log})
 		if err != nil {
@@ -235,10 +235,13 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 	return p, nil
 }
 
-func serviceConfig(cfg Config, inv *cache.Invalidator) control.Config {
+func serviceConfig(cfg Config, inv *cache.Invalidator, history core.HistoryReader) control.Config {
 	c := control.Config{RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion, RoleSecret: roleSecret}
 	if inv != nil {
 		c.Invalidator = inv
+	}
+	if history != nil {
+		c.History = history
 	}
 	return c
 }

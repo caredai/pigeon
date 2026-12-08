@@ -451,3 +451,78 @@ func (c *client) do(ctx context.Context, method, path string, in, out any) error
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
+
+// Event is a Docker container event (GET /events).
+type Event struct {
+	// Action is "create", "start", "die", "destroy", ...
+	Action string
+	// ID is the container ID and Attributes its labels and name.
+	ID         string
+	Attributes map[string]string
+	Time       time.Time
+}
+
+// ContainerEvents returns the container events between since and until
+// (both inclusive, to the nanosecond) whose
+// containers carry every label in labels ("key=value"). It reads past
+// events only, so until should not be in the future. Without a reachable
+// Docker daemon it returns an error wrapping ErrUnavailable.
+func ContainerEvents(ctx context.Context, since, until time.Time, labels ...string) ([]Event, error) {
+	c, err := newClient()
+	if err != nil {
+		return nil, err
+	}
+	return c.containerEvents(ctx, since, until, labels)
+}
+
+// timestamp formats t as the Docker API's seconds.nanoseconds: whole
+// seconds would drop the events of until's last second.
+func timestamp(t time.Time) string {
+	return fmt.Sprintf("%d.%09d", t.Unix(), t.Nanosecond())
+}
+
+func (c *client) containerEvents(ctx context.Context, since, until time.Time, labels []string) ([]Event, error) {
+	filters, err := json.Marshal(map[string][]string{"type": {"container"}, "label": labels})
+	if err != nil {
+		return nil, err
+	}
+	q := url.Values{
+		"since":   {timestamp(since)},
+		"until":   {timestamp(until)},
+		"filters": {string(filters)},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/events?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: events: %w", ErrUnavailable, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, &statusError{code: resp.StatusCode, msg: strings.TrimSpace(string(b))}
+	}
+	// The body is a stream of JSON objects, which ends at until.
+	var out []Event
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var m struct {
+			Action string
+			Actor  struct {
+				ID         string
+				Attributes map[string]string
+			}
+			TimeNano int64 `json:"timeNano"`
+		}
+		err := dec.Decode(&m)
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("events: %w", err)
+		}
+		out = append(out, Event{Action: m.Action, ID: m.Actor.ID, Attributes: m.Actor.Attributes, Time: time.Unix(0, m.TimeNano)})
+	}
+}

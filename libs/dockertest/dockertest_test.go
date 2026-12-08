@@ -73,6 +73,48 @@ func TestContainers(t *testing.T) {
 	}
 }
 
+// The events of a container this test starts and removes: other test
+// binaries may start dockertest containers at the same time, so the test
+// counts only its own container's events.
+func TestContainerEvents(t *testing.T) {
+	if os.Getenv(dockertest.EnvDocker) != "1" {
+		t.Skip(dockertest.EnvDocker + " not set")
+	}
+	image := os.Getenv(dockertest.EnvValkeyImage)
+	if image == "" {
+		image = dockertest.DefaultValkeyImage
+	}
+	ctx := context.Background()
+	since := time.Now()
+	c, err := dockertest.Start(ctx, dockertest.ValkeySpec(image))
+	if errors.Is(err, dockertest.ErrUnavailable) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Remove(ctx); err != nil {
+		t.Fatal(err)
+	}
+	evs, err := dockertest.ContainerEvents(ctx, since, time.Now(), dockertest.Label+"=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := map[string]int{}
+	for _, ev := range evs {
+		if ev.ID != c.ID {
+			continue
+		}
+		actions[ev.Action]++
+		if ev.Attributes[dockertest.Label] != "1" || ev.Time.Before(since.Truncate(time.Second)) {
+			t.Errorf("event %+v", ev)
+		}
+	}
+	if actions["create"] != 1 || actions["start"] != 1 || actions["destroy"] != 1 {
+		t.Errorf("events of %s: %v, want one create, start and destroy", c.ID, actions)
+	}
+}
+
 func TestMissingImages(t *testing.T) {
 	if os.Getenv(dockertest.EnvDocker) != "1" {
 		t.Skip("set " + dockertest.EnvDocker + "=1")

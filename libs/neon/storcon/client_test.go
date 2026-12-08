@@ -145,3 +145,41 @@ func TestErrors(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestGetTimelineAndNode(t *testing.T) {
+	c, rec := server(t, 200, `{"tenant_id":"1a2b3344556677881122334455667788","timeline_id":"aa223344556677881122334455667788",
+		"ancestor_timeline_id":null,"ancestor_lsn":null,"last_record_lsn":"0/1696A20","pg_version":19}`)
+	info, err := c.GetTimeline(context.Background(), tenant, timeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.method != "GET" || rec.path != timelinePath(tenant, timeline) || info.AncestorTimelineID != nil || info.LastRecordLsn != 0x1696A20 {
+		t.Fatalf("%+v %+v", rec, info)
+	}
+
+	var scope Scope
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/control/v1/node/7" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":7,"availability":"Active","scheduling":"Active","availability_zone_id":"az-1",
+			"listen_http_addr":"ps-7","listen_http_port":9898,"listen_pg_addr":"ps-7","listen_pg_port":6400}`)
+	}))
+	t.Cleanup(srv.Close)
+	c = &Client{BaseURL: srv.URL, Tokens: scopeRecorder{&scope}}
+	n, err := c.GetNode(context.Background(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scope != ScopeInfra || *n != (Node{ID: 7, AvailabilityZoneID: "az-1", ListenPgAddr: "ps-7", ListenPgPort: 6400, ListenHTTPAddr: "ps-7", ListenHTTPPort: 9898}) {
+		t.Fatalf("%s %+v", scope, n)
+	}
+}
+
+type scopeRecorder struct{ last *Scope }
+
+func (s scopeRecorder) Token(_ context.Context, scope Scope) (string, error) {
+	*s.last = scope
+	return "tok", nil
+}

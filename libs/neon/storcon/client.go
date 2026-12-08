@@ -25,6 +25,8 @@ type Scope string
 const (
 	ScopePageServerAPI Scope = "pageserverapi"
 	ScopeAdmin         Scope = "admin"
+	// ScopeInfra reads the node registry (/control/v1/node).
+	ScopeInfra Scope = "infra"
 )
 
 // TokenSource returns a bearer token for scope. Pigeon signs EdDSA JWTs
@@ -246,8 +248,21 @@ func timelinePath(tenant pgident.TenantID, timeline pgident.TimelineID) string {
 	return "/v1/tenant/" + tenant.String() + "/timeline/" + timeline.String()
 }
 
+// GetTimeline reads a timeline through the tenant passthrough (GET
+// /v1/tenant/:tenant_id/timeline/:timeline_id, served by shard zero).
+func (c *Client) GetTimeline(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) (*TimelineInfo, error) {
+	var info TimelineInfo
+	if err := c.do(ctx, http.MethodGet, timelinePath(tenant, timeline), ScopePageServerAPI, nil, &info); err != nil {
+		return nil, err
+	}
+	return &info, nil
+}
+
 // DeleteTimeline deletes a timeline. It fails while the timeline has
-// children.
+// children. The storage controller waits up to about 25 seconds for the
+// pageserver to finish and then answers 409, which means "still deleting,
+// ask again" (storage_controller/src/http.rs deletion_wrapper); a deleted
+// timeline answers 404.
 func (c *Client) DeleteTimeline(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) error {
 	return c.do(ctx, http.MethodDelete, timelinePath(tenant, timeline), ScopePageServerAPI, nil, nil)
 }
@@ -305,4 +320,24 @@ func (c *Client) GetLsnByTimestamp(ctx context.Context, tenant pgident.TenantID,
 		return nil, err
 	}
 	return &r, nil
+}
+
+// Node is the subset of controller_api::NodeDescribeResponse Pigeon reads.
+type Node struct {
+	ID                 uint64 `json:"id"`
+	AvailabilityZoneID string `json:"availability_zone_id"`
+	ListenPgAddr       string `json:"listen_pg_addr"`
+	ListenPgPort       uint16 `json:"listen_pg_port"`
+	ListenHTTPAddr     string `json:"listen_http_addr"`
+	ListenHTTPPort     uint16 `json:"listen_http_port"`
+}
+
+// GetNode describes a pageserver (GET /control/v1/node/:node_id, Infra
+// scope).
+func (c *Client) GetNode(ctx context.Context, id uint64) (*Node, error) {
+	var n Node
+	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/control/v1/node/%d", id), ScopeInfra, nil, &n); err != nil {
+		return nil, err
+	}
+	return &n, nil
 }

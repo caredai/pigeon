@@ -114,7 +114,10 @@ func mutate[T any](s *Service, ctx context.Context, idem Idempotency, method str
 	// A concurrent request with the same key may have committed while this
 	// one ran: under READ COMMITTED its record was invisible at the start,
 	// and its writes made fn fail (a taken name, a lock) or the insert of
-	// the key lose. If so, answer as that request did.
+	// the key lose. If so, answer as that request did, and only with what
+	// it stored: out may still hold this request's result, whose unstored
+	// fields (a generated password) do not match the winner's writes.
+	out = zero
 	var replayed bool
 	if rerr := s.store.ReadTx(ctx, func(tx core.Tx) error {
 		var err error

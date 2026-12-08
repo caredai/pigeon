@@ -8,7 +8,7 @@
 
 Pigeon 是一个用 Go 编写的单区域、多租户 **Serverless PostgreSQL 控制面**，构建在 Neon 数据面之上（pageserver、safekeeper、storage_controller、proxy、`compute_ctl`、NeonVM）。所有多租户相关的内容都归 Pigeon：项目、分支、端点、操作、计量，以及面向上游云平台的开放 API。存储和线协议归 Neon。Pigeon **只支持 PostgreSQL 19**。
 
-当前状态（2026-12）：仓库里**只有设计文档**，Go 代码尚未搭建。修改任何内容之前先读以下文档：
+当前状态（2026-12-07）：仓库里有设计文档和 Phase 0 的 Go 脚手架（`apps/server`、`libs/{proto,core,computeplan,pgident}`、`tools/nx-go`）。修改任何内容之前先读以下文档：
 
 | 文档 | 用途 |
 | :--- | :--- |
@@ -160,7 +160,7 @@ docker exec -u nonroot -w /work/neon pigeon-pg19-dev bash -lc \
 - 显式 SQL，不用 ORM：Atlas 管理 `libs/store/schema/` 中的 schema，查询用 `sqlc` + `pgx/v5`，主键用 UUIDv7。
 - 所有改变数据面状态的写操作都是一个 `Operation`，由 River 执行，并且和业务写入在同一事务里入队。唯一的同步例外是 proxy 热路径（认证、唤醒）。
 - 只有 `apps/server` 初始化 OTel SDK。控制面指标不得带 `project_id` / `branch_id` 标签。
-- 计划中的验证命令（路线图 Phase 0）是 `pnpm nx affected -t build test lint tidy-check buf-lint`。在它就绪之前，按模块运行 `go test ./...` 和 `golangci-lint run`。
+- 验证：先执行一次 `pnpm install`，再运行 `pnpm nx affected -t build test lint tidy-check buf-lint`（全量用 `pnpm nx run-many -t …`）。`mise install` 安装锁定版本的工具链。每个模块也可以单独运行 `go test ./...` 和 `golangci-lint run`。修改 `.proto` 后，在 `libs/proto` 中运行 `buf generate` 并提交 `gen/`。
 
 ## 文档约定
 

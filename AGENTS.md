@@ -8,7 +8,7 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 Pigeon is a single-region, multi-tenant **serverless PostgreSQL control plane** written in Go, on top of the Neon data plane (pageserver, safekeeper, storage_controller, proxy, `compute_ctl`, NeonVM). Pigeon owns everything multi-tenant: projects, branches, endpoints, operations, metering, and the open APIs for upstream cloud platforms. Neon owns storage and the wire protocol. Pigeon supports **only PostgreSQL 19**.
 
-Current state (2026-12): the repository contains **design documents only**; no Go code is scaffolded yet. Read these before changing anything:
+Current state (2026-12-07): the repository contains the design documents and the Phase 0 Go scaffold (`apps/server`, `libs/{proto,core,computeplan,pgident}`, `tools/nx-go`). Read these before changing anything:
 
 | Document | What it is for |
 | :--- | :--- |
@@ -155,7 +155,7 @@ These rules come from [architecture](docs/architecture.md) §1.3 and §3.1; that
 - Explicit SQL, no ORM: Atlas schema in `libs/store/schema/`, `sqlc` + `pgx/v5`, UUIDv7 keys.
 - Every mutation of data-plane state is an `Operation` executed by River and enqueued in the same transaction as the business write. The proxy hot path (auth, wake-up) is the only synchronous exception.
 - Only `apps/server` initializes the OTel SDK. Control-plane metrics never carry `project_id` / `branch_id` labels.
-- Planned verification command (from roadmap Phase 0): `pnpm nx affected -t build test lint tidy-check buf-lint`. Until it exists, run `go test ./...` and `golangci-lint run` per module.
+- Verification: `pnpm install` once, then `pnpm nx affected -t build test lint tidy-check buf-lint` (or `pnpm nx run-many -t …` for everything). `mise install` sets up the pinned toolchain. Each module also works on its own with `go test ./...` and `golangci-lint run`. After editing a `.proto`, run `buf generate` in `libs/proto` and commit `gen/`.
 
 ## Documentation Conventions
 

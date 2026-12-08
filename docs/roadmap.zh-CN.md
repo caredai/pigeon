@@ -36,6 +36,7 @@
 - 初始化 `go.work`、`mise.toml`、`nx.json`、`package.json`、`pnpm-workspace.yaml`、`tools/nx-go/` 与 `.golangci.yml`（配置 `depguard` 依赖边界）。
 - 搭建 `libs/proto`（`edition = "2023"`、Opaque API、`buf lint`、`protovalidate`），验证 `pnpm nx affected -t build test lint tidy-check buf-lint`。
 - 核实并锁定 Connect-Go 的大版本与模块路径；评估“多模块 + Nx”与“单模块 + `internal` 包”的维护成本并定案。
+- 2026-12-07 状态：以上三项已完成。选定多模块 + Nx；Connect-Go 锁定为 `connectrpc.com/connect` v1.21.1；`libs/computeplan`、`libs/pgident` 以及 `libs/core` 中的 `Operation` 状态机已提前落地，`apps/server` 提供 `/healthz` 与 `/readyz`。`pnpm nx run-many` 下所有目标通过。
 - 搭建 `libs/dockertest` 与 `deploy/compose/`，本地一键拉起 `pigeon + neon`（`pageserver`、`safekeeper`、`storage_controller`、`proxy`、Valkey、MinIO）测试栈。
 - 锁定 Neon 兼容基线（`neon` @ `fa504217c`、`neon-autoscaling` @ `a4bce09e`，见架构 §5.1），录制 `cplane-v1`、storcon 回调、ComputeSpec 拉取与三路计量推送的请求/响应样例作为契约测试夹具；此前标为“待确认”的 Proxy 缓存失效、计量载荷、按时间戳查 LSN 三项已对照源码核实。
 - 建立 PostgreSQL 内核分支工作流（[内核分支文档](postgres-fork.zh-CN.md) §3）：为 `neon-postgres` 添加 `upstream-pg` 远端、建立补丁台账；开发与 CI 暂以 v17 为基线（不对外提供），PG 19 移植作为并行工作流推进（见下文）。

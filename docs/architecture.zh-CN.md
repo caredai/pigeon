@@ -28,7 +28,7 @@ Pigeon 是一个开源的、**单 Region 自治的 Serverless PostgreSQL 控制�
 ### 1.3 工程约定
 
 1. **禁止 CGO**：所有 Go 二进制均以 `CGO_ENABLED=0` 构建。
-2. **独立 Go 模块 + Nx 编排**：`apps/*` 与 `libs/*` 下每个目录都是独立 Go 模块，汇总于 `go.work` 并保留相对路径 `replace`，使 `GOWORK=off go mod tidy` 与 `go test ./...` 可脱离 Nx 独立运行。Nx（`tools/nx-go`）仅用于多 Go 模块的 `affected` 增量构建与缓存，不含任何业务 TypeScript 代码。（待评估：`depguard` 已能约束分层，若多模块维护成本过高，可收敛为单模块 + `internal` 包，Phase 0 结束前定案。）
+2. **独立 Go 模块 + Nx 编排**：`apps/*` 与 `libs/*` 下每个目录都是独立 Go 模块，汇总于 `go.work` 并保留相对路径 `replace`，使 `GOWORK=off go mod tidy` 与 `go test ./...` 可脱离 Nx 独立运行。Nx（`tools/nx-go`）仅用于多 Go 模块的 `affected` 增量构建与缓存，不含任何业务 TypeScript 代码。（2026-12-07 定案：采用多模块 + Nx，已在 Phase 0 搭建。`.golangci.yml` 中的 `depguard` 约束模块内与模块间的分层。）
 3. **契约先行**：`libs/proto` 是对外控制面 API 与计量载荷的唯一事实来源。
 4. **强制依赖方向**：通过 `.golangci.yml` 中的 `depguard` 在 Lint 阶段硬性约束模块依赖。
 5. **显式 SQL，拒绝 ORM**：`libs/store/schema/` 中的声明式 SQL 是唯一事实来源，由 Atlas 生成不可变迁移，经 `sqlc` + `pgx/v5` 生成类型安全的 Go 代码。
@@ -42,7 +42,7 @@ Pigeon 是一个开源的、**单 Region 自治的 Serverless PostgreSQL 控制�
 | 维度 | 选型 | 选型理由（针对 Pigeon 场景） |
 | :--- | :--- | :--- |
 | **语言与工具链** | **Go 1.27+（`CGO_ENABLED=0`）**、`go.work`、`mise.toml`、**Nx**（`tools/nx-go`） | 静态单二进制部署极简；现代标准库（`log/slog`、`iter.Seq`、`testing/synctest`、`net/http` 路由模式）；`mise` 锁定全团队工具版本；Nx 提供多模块 `affected` 增量测试与缓存。 |
-| **契约与 RPC** | **Protobuf `edition = "2023"`（Opaque API）**、**Buf**、**Connect-Go**（`connectrpc.com/connect`，大版本与模块路径在 Phase 0 核实锁定）、**`protovalidate`** | `buf breaking` 保障跨 Region 灰度发布兼容；Connect 协议走标准 HTTP/1.1 & HTTP/2，跨公网/LB 穿透性极好；拦截器自动校验请求。长时操作遵循 AIP-151 `Operation` 模式。 |
+| **契约与 RPC** | **Protobuf `edition = "2023"`（Opaque API）**、**Buf**、**Connect-Go**（`connectrpc.com/connect` v1.21.1，当前大版本为 v1，2026-12-07 核实并锁定）、**`protovalidate`** | `buf breaking` 保障跨 Region 灰度发布兼容；Connect 协议走标准 HTTP/1.1 & HTTP/2，跨公网/LB 穿透性极好；拦截器自动校验请求。长时操作遵循 AIP-151 `Operation` 模式。 |
 | **REST & OpenAPI** | **`connectrpc.com/vanguard`**、`protoc-gen-connect-openapi` | 基于 `google.api.http` 注解，从同一 `http.Handler` 同时提供 Connect、gRPC、gRPC-Web 与 AIP 风格 REST/JSON。 |
 | **数据面回调** | 标准库 **`net/http`** | 原生实现 Neon 数据面要求的 HTTP 接口：Proxy `cplane-v1` 协议（`get_endpoint_access_control`、`wake_compute`、`endpoints/{id}/jwks`）、`compute_ctl` Spec 拉取、`storage_controller` 回调（`notify-attach`、`notify-safekeepers`、`import_complete`）、pageserver/proxy/autoscaler-agent 计量推送接收，以及 `/healthz`、`/readyz`、`/metrics`。各接口载荷与错误语义见 §5.1。 |
 | **元数据存储** | **PostgreSQL 17/18**、**`pgx/v5`**、**`sqlc`**、**Atlas**、**UUIDv7** | 零反射强类型查询；声明式 schema → 版本化迁移；UUIDv7 天然时间有序、索引友好。 |

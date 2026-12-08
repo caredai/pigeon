@@ -1,0 +1,164 @@
+package hook
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/neon/cplane"
+	"github.com/caredai/pigeon/libs/pgident"
+)
+
+// The proxy's cplane-v1 API. Contract: ../neon
+// proxy/src/control_plane/client/cplane_proxy_v1.rs (do_get_auth_req,
+// do_wake_compute, do_get_endpoint_jwks) and messages.rs, checked at neon
+// 9df141174 on 2026-12-07. Each call is a GET of one path segment below
+// --auth-endpoint with "Authorization: Bearer <token>" and X-Request-ID.
+// Error bodies carry a Reason that decides whether the proxy retries; a
+// not-found reason on get_endpoint_access_control means "no secret", which
+// fails authentication without an error.
+
+// retryAfter is the retry_info delay for transient failures.
+const retryAfter = 500 * time.Millisecond
+
+// proxyAuth checks the proxy's bearer token.
+func (h *Handler) proxyAuth(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok, ok := bearer(r)
+		if !ok || !tokenEqual(tok, h.cfg.ProxyToken) {
+			cplane.NewError(http.StatusUnauthorized, cplane.ReasonUnknown, "invalid control-plane token", "").Write(w)
+			return
+		}
+		next(w, r)
+	})
+}
+
+func (h *Handler) proxyLog(r *http.Request) *slog.Logger {
+	return h.cfg.Log.With("request_id", r.Header.Get("X-Request-ID"), "session_id", r.URL.Query().Get("session_id"))
+}
+
+// endpointID validates the endpoint part of an endpointish value.
+func endpointID(endpointish string) (id string, pooled bool, err error) {
+	id, pooled = pgident.SplitEndpointish(endpointish)
+	if err := pgident.ValidateEndpointID(id); err != nil {
+		return "", false, err
+	}
+	return id, pooled, nil
+}
+
+func notFound(endpointish string) *cplane.Error {
+	return cplane.NewError(http.StatusNotFound, cplane.ReasonEndpointNotFound,
+		"endpoint "+endpointish+" not found", "endpoint "+endpointish+" not found")
+}
+
+// proxyError maps a control error onto the proxy's reasons.
+func proxyError(log *slog.Logger, endpointish string, err error) *cplane.Error {
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return notFound(endpointish)
+	case errors.Is(err, control.ErrEndpointDisabled):
+		return cplane.NewError(http.StatusNotAcceptable, cplane.ReasonEndpointDisabled, err.Error(),
+			"endpoint is disabled")
+	case errors.Is(err, core.ErrLimitExceeded):
+		return cplane.NewError(http.StatusLocked, cplane.ReasonActiveEndpointsLimit, err.Error(),
+			"the project's limit of active computes is reached")
+	case errors.Is(err, control.ErrComputeBusy):
+		return cplane.NewError(http.StatusConflict, cplane.ReasonRunningOperations, err.Error(),
+			"endpoint is busy, retry shortly").WithRetry(retryAfter)
+	case errors.Is(err, control.ErrComputeNotReady), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		log.Warn("compute not ready", "err", err)
+		return cplane.NewError(http.StatusServiceUnavailable, cplane.ReasonUnknown, err.Error(),
+			"compute is starting, retry shortly").WithRetry(retryAfter)
+	}
+	log.Error("cplane request failed", "err", err)
+	return cplane.NewError(http.StatusServiceUnavailable, cplane.ReasonUnknown, "internal error", "").WithRetry(retryAfter)
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// accessControl serves
+// GET get_endpoint_access_control?session_id&application_name&endpointish&role.
+func (h *Handler) accessControl(w http.ResponseWriter, r *http.Request) {
+	log := h.proxyLog(r)
+	req, err := cplane.ParseAccessControlRequest(r.URL.Query())
+	if err != nil {
+		cplane.NewError(http.StatusBadRequest, cplane.ReasonUnknown, err.Error(), "").Write(w)
+		return
+	}
+	id, _, err := endpointID(req.Endpointish)
+	if err != nil {
+		notFound(req.Endpointish).Write(w)
+		return
+	}
+	ac, err := h.cfg.Computes.AccessControl(r.Context(), id, req.Role)
+	if err != nil {
+		proxyError(log, req.Endpointish, err).Write(w)
+		return
+	}
+	writeJSON(w, cplane.AccessControl{RoleSecret: ac.RoleSecret, ProjectID: ac.ProjectID, AllowedIPs: ac.AllowedIPs})
+}
+
+// wakeCompute serves
+// GET wake_compute?session_id&application_name&endpointish[&options[k]=v].
+// It blocks until the compute is ready (architecture §4.4).
+func (h *Handler) wakeCompute(w http.ResponseWriter, r *http.Request) {
+	log := h.proxyLog(r)
+	req, err := cplane.ParseWakeComputeRequest(r.URL.Query())
+	if err != nil {
+		cplane.NewError(http.StatusBadRequest, cplane.ReasonUnknown, err.Error(), "").Write(w)
+		return
+	}
+	id, pooled, err := endpointID(req.Endpointish)
+	if err != nil {
+		notFound(req.Endpointish).Write(w)
+		return
+	}
+	if req.Options["lsn"] != "" || req.Options["timestamp"] != "" {
+		cplane.NewError(http.StatusBadRequest, cplane.ReasonWrongLsnOrTimestamp, "time travel is not supported",
+			"time travel connections (neon_lsn, neon_timestamp) are not supported yet").Write(w)
+		return
+	}
+	start := h.cfg.Now()
+	wake, err := h.cfg.Computes.WakeCompute(r.Context(), id)
+	if err != nil {
+		proxyError(log, req.Endpointish, err).Write(w)
+		return
+	}
+	addr := wake.Compute.PostgresAddr
+	if pooled {
+		addr = wake.Compute.PoolerAddr
+	}
+	if addr == "" {
+		cplane.NewError(http.StatusBadRequest, cplane.ReasonUnknown, "compute has no pooler address",
+			"connection pooling is not available for this endpoint").Write(w)
+		return
+	}
+	cold := cplane.ColdStartWarm
+	if wake.Cold {
+		cold = cplane.ColdStartPoolMiss
+	}
+	log.Info("woke compute", "endpoint_id", id, "compute_id", wake.Compute.ComputeID, "cold", wake.Cold,
+		"duration", h.cfg.Now().Sub(start))
+	writeJSON(w, cplane.WakeCompute{
+		Address: addr,
+		Aux: cplane.Aux{
+			EndpointID: id, ProjectID: wake.Endpoint.ProjectID, BranchID: wake.Endpoint.BranchID,
+			ComputeID: wake.Compute.ComputeID, ColdStartInfo: cold,
+		},
+	})
+}
+
+// endpointJWKS serves GET endpoints/{endpoint_id}/jwks. Pigeon has no
+// JWT-authenticated roles yet (pg_session_jwt, Data API), so the list is
+// empty.
+func (h *Handler) endpointJWKS(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, cplane.JWKSResponse{JWKS: []cplane.JWKSSettings{}})
+}

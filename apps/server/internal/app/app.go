@@ -77,10 +77,14 @@ func serve(ctx context.Context, cfg Config, log *slog.Logger, ln net.Listener) e
 	return nil
 }
 
-// NewMux returns the health endpoints. /healthz reports liveness; /readyz
+// NewMux returns the health endpoints plus whatever each register adds
+// (for example hook.Handler.Register). /healthz reports liveness; /readyz
 // reports 503 until ready is set and again during shutdown.
-func NewMux(ready *atomic.Bool) *http.ServeMux {
+func NewMux(ready *atomic.Bool, register ...func(*http.ServeMux)) *http.ServeMux {
 	mux := http.NewServeMux()
+	for _, r := range register {
+		r(mux)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
 	})

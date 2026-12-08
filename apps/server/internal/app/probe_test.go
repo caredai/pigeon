@@ -1,0 +1,63 @@
+package app
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/crypto"
+)
+
+func TestComputeCtlProbe(t *testing.T) {
+	signer, err := crypto.GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status atomic.Value
+	status.Store(`{"status":"init"}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		var c crypto.ComputeClaims
+		if r.URL.Path != "/status" || crypto.Verify(tok, crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}}, &c) != nil || c.ComputeID != "compute-1" {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(status.Load().(string)))
+	}))
+	defer srv.Close()
+
+	probe := ComputeCtlProbe(signer, srv.Client())
+	inst := core.ComputeInstance{ComputeID: "compute-1", HTTPAddr: strings.TrimPrefix(srv.URL, "http://")}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		body    string
+		ready   bool
+		failure bool
+	}{
+		{`{"status":"init"}`, false, false},
+		{`{"status":"configuration_pending"}`, false, false},
+		{`{"status":"running"}`, true, false},
+		{`{"status":"failed","error":"bad spec"}`, false, true},
+		{`{"status":"terminated"}`, false, true},
+	} {
+		status.Store(tc.body)
+		ready, err := probe(ctx, inst)
+		if ready != tc.ready || (err != nil) != tc.failure {
+			t.Errorf("%s: ready %v err %v", tc.body, ready, err)
+		}
+	}
+	// Not reachable yet, or no address: not ready, not failed.
+	for _, c := range []core.ComputeInstance{{ComputeID: "compute-1"}, {ComputeID: "compute-1", HTTPAddr: "127.0.0.1:1"}} {
+		if ready, err := probe(ctx, c); ready || err != nil {
+			t.Errorf("%+v: ready %v err %v", c, ready, err)
+		}
+	}
+	// A token for another compute is refused, which is not readiness.
+	if ready, err := probe(ctx, core.ComputeInstance{ComputeID: "compute-2", HTTPAddr: inst.HTTPAddr}); ready || err != nil {
+		t.Errorf("other compute: ready %v err %v", ready, err)
+	}
+}

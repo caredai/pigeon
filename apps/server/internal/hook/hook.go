@@ -1,0 +1,99 @@
+// Package hook serves the HTTP interfaces the Neon data plane calls on
+// Pigeon (architecture §3, §5.1): compute_ctl's spec pull and the proxy's
+// cplane-v1 API. Handlers translate between Neon's wire contracts
+// (libs/neon) and the control services (libs/control); they hold no
+// business logic of their own.
+package hook
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/crypto"
+)
+
+// Computes is the part of control.Computes the handlers use.
+type Computes interface {
+	AccessControl(ctx context.Context, endpointID, role string) (control.AccessControl, error)
+	WakeCompute(ctx context.Context, endpointID string) (control.Wake, error)
+	ComputeConfig(ctx context.Context, computeID string) (control.ComputeConfig, error)
+}
+
+var _ Computes = (*control.Computes)(nil)
+
+// Config wires the handlers.
+type Config struct {
+	Computes Computes
+	// Topology locates each tenant's pageservers and safekeepers.
+	Topology Topology
+	// JWKS verifies the tokens computes present when they pull their spec
+	// and is handed to compute_ctl to verify Pigeon's own calls. During a
+	// key rotation it holds the old and the new key.
+	JWKS crypto.JWKS
+	// ProxyToken is the bearer token the proxy sends
+	// (NEON_PROXY_TO_CONTROLPLANE_TOKEN).
+	ProxyToken string
+	// Log defaults to slog.Default().
+	Log *slog.Logger
+	// Now defaults to time.Now.
+	Now func() time.Time
+}
+
+// Handler serves the hooks.
+type Handler struct {
+	cfg  Config
+	jwks []byte
+}
+
+// New checks cfg and returns a Handler.
+func New(cfg Config) (*Handler, error) {
+	switch {
+	case cfg.Computes == nil || cfg.Topology == nil:
+		return nil, errors.New("hook: Computes and Topology are required")
+	case len(cfg.JWKS.Keys) == 0:
+		return nil, errors.New("hook: JWKS has no keys")
+	case cfg.ProxyToken == "":
+		return nil, errors.New("hook: ProxyToken is required")
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	jwks, err := marshalJWKS(cfg.JWKS)
+	if err != nil {
+		return nil, err
+	}
+	return &Handler{cfg: cfg, jwks: jwks}, nil
+}
+
+// ProxyPrefix is the base of the cplane-v1 routes. Start the proxy with
+// --auth-backend control-plane --auth-endpoint http://<pigeon>/proxy/api/v1
+// (no trailing slash: the proxy appends one path segment).
+const ProxyPrefix = "/proxy/api/v1"
+
+// Register adds the routes to mux.
+func (h *Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /compute/api/v2/computes/{compute_id}/spec", h.spec)
+	mux.Handle("GET "+ProxyPrefix+"/get_endpoint_access_control", h.proxyAuth(h.accessControl))
+	mux.Handle("GET "+ProxyPrefix+"/wake_compute", h.proxyAuth(h.wakeCompute))
+	mux.Handle("GET "+ProxyPrefix+"/endpoints/{endpoint_id}/jwks", h.proxyAuth(h.endpointJWKS))
+}
+
+// bearer returns the token of an "Authorization: Bearer" header.
+func bearer(r *http.Request) (string, bool) {
+	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return tok, ok && tok != ""
+}
+
+// tokenEqual compares in constant time.
+func tokenEqual(got, want string) bool {
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}

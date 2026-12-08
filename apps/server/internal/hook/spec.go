@@ -1,0 +1,116 @@
+package hook
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/crypto"
+	"github.com/caredai/pigeon/libs/neon/computespec"
+)
+
+func marshalJWKS(jwks crypto.JWKS) ([]byte, error) { return json.Marshal(jwks) }
+
+// spec serves compute_ctl's spec pull:
+//
+//	GET /compute/api/v2/computes/{compute_id}/spec
+//	Authorization: Bearer <NEON_CONTROL_PLANE_TOKEN>
+//
+// Contract: ../neon compute_tools/src/spec.rs (get_spec_from_control_plane,
+// do_control_plane_request), checked at neon 9df141174 on 2026-12-07.
+// compute_ctl makes 3 attempts 100 ms apart and retries only 502 and 503;
+// any other non-200 status is fatal, and so is a 200 whose status is
+// "attached" without a spec. So: a bad token is 401, a compute that is not
+// the endpoint's current one is 404 (the stale compute exits), and
+// transient failures are 503.
+//
+// The token is a crypto.SpecToken bound to the compute ID; the runtime
+// puts it in the compute's environment (core.ComputeLaunch.SpecToken).
+func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	computeID := r.PathValue("compute_id")
+	log := h.cfg.Log.With("compute_id", computeID)
+
+	tok, ok := bearer(r)
+	if !ok {
+		http.Error(w, "missing bearer token", http.StatusUnauthorized)
+		return
+	}
+	if err := crypto.VerifyComputeToken(tok, h.cfg.JWKS, crypto.SpecAudience, computeID, h.cfg.Now()); err != nil {
+		log.Warn("spec pull: bad token", "err", err)
+		http.Error(w, "invalid token", http.StatusUnauthorized)
+		return
+	}
+
+	cc, err := h.cfg.Computes.ComputeConfig(ctx, computeID)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		log.Info("spec pull: not the current compute", "err", err)
+		http.Error(w, "unknown compute", http.StatusNotFound)
+		return
+	case err != nil:
+		log.Error("spec pull: compute config", "err", err)
+		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	st, err := h.cfg.Topology.Storage(ctx, cc.Project.TenantID, cc.Branch.CurrentTimelineID)
+	if err != nil {
+		log.Error("spec pull: storage topology", "err", err)
+		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	spec, err := computespec.Build(specInput(&cc, &st))
+	if err != nil {
+		// Bad stored state; retrying will not fix it.
+		log.Error("spec pull: build spec", "endpoint_id", cc.Endpoint.ID, "err", err)
+		http.Error(w, "cannot build spec", http.StatusInternalServerError)
+		return
+	}
+	resp := computespec.ConfigResponse{
+		Spec:             spec,
+		Status:           computespec.StatusAttached,
+		ComputeCtlConfig: computespec.ComputeCtlConfig{JWKS: h.jwks},
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		log.Warn("spec pull: write response", "err", err)
+		return
+	}
+	log.Info("spec pulled", "endpoint_id", cc.Endpoint.ID)
+}
+
+// specInput maps the control-plane state onto computespec.Input.
+func specInput(cc *control.ComputeConfig, st *Storage) computespec.Input {
+	mode := computespec.Mode{Kind: computespec.ModePrimary}
+	if cc.Endpoint.Type == core.EndpointReadOnly {
+		mode.Kind = computespec.ModeReplica
+	}
+	roles := make([]computespec.Role, 0, len(cc.Roles))
+	for _, r := range cc.Roles {
+		roles = append(roles, computespec.Role{Name: r.Name, EncryptedPassword: &r.SCRAMVerifier})
+	}
+	dbs := make([]computespec.Database, 0, len(cc.Databases))
+	for _, d := range cc.Databases {
+		dbs = append(dbs, computespec.Database{Name: d.Name, Owner: d.Owner})
+	}
+	return computespec.Input{
+		ProjectID:             cc.Project.ID,
+		BranchID:              cc.Branch.ID,
+		EndpointID:            cc.Endpoint.ID,
+		TenantID:              cc.Project.TenantID,
+		TimelineID:            cc.Branch.CurrentTimelineID,
+		Mode:                  mode,
+		Pageservers:           st.Pageservers,
+		StripeSize:            st.StripeSize,
+		Safekeepers:           st.Safekeepers,
+		SafekeepersGeneration: st.SafekeepersGeneration,
+		StorageAuthToken:      st.StorageAuthToken,
+		Roles:                 roles,
+		Databases:             dbs,
+		Settings:              cc.Settings,
+		PgBouncer:             cc.PgBouncer,
+		SuspendTimeoutSeconds: cc.SuspendTimeoutSeconds,
+	}
+}

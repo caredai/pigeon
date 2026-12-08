@@ -1,0 +1,116 @@
+package hook_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/caredai/pigeon/apps/server/internal/hook"
+	"github.com/caredai/pigeon/libs/crypto"
+	"github.com/caredai/pigeon/libs/neon/computespec"
+	"github.com/caredai/pigeon/libs/pgident"
+)
+
+func specPath(computeID string) string { return "/compute/api/v2/computes/" + computeID + "/spec" }
+
+func TestSpecPull(t *testing.T) {
+	e := newEnv(t, nil, nil)
+	w, err := e.cpu.WakeCompute(context.Background(), e.proj.Endpoint.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := w.Compute.ComputeID
+	launches := e.rt.Launches()
+	if len(launches) != 1 || launches[0].SpecToken == "" {
+		t.Fatalf("launches: %+v", launches)
+	}
+
+	// The token the runtime handed the compute is accepted.
+	rec := e.get(specPath(id), launches[0].SpecToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	resp := decode[computespec.ConfigResponse](t, rec)
+	s := resp.Spec
+	if resp.Status != computespec.StatusAttached || s == nil {
+		t.Fatalf("response: %+v", resp)
+	}
+	if *s.EndpointID != e.proj.Endpoint.ID || *s.ProjectID != e.proj.Project.ID || *s.BranchID != e.proj.Branch.ID ||
+		*s.TenantID != e.proj.Project.TenantID || *s.TimelineID != e.proj.Branch.CurrentTimelineID {
+		t.Errorf("identity: %+v", s)
+	}
+	if s.Mode.Kind != computespec.ModePrimary || len(s.SafekeeperConnstrings) != 3 || s.PageserverConnectionInfo == nil {
+		t.Errorf("storage: mode %v safekeepers %v pageservers %+v", s.Mode, s.SafekeeperConnstrings, s.PageserverConnectionInfo)
+	}
+	if len(s.Cluster.Roles) != 1 || s.Cluster.Roles[0].Name != "owner" || s.Cluster.Roles[0].EncryptedPassword == nil ||
+		len(s.Cluster.Databases) != 1 || s.Cluster.Databases[0].Owner != "owner" {
+		t.Errorf("cluster: %+v", s.Cluster)
+	}
+	if s.PgbouncerSettings["pool_mode"] != "transaction" || s.SuspendTimeoutSeconds != 300 {
+		t.Errorf("settings: pgbouncer %v suspend %d", s.PgbouncerSettings, s.SuspendTimeoutSeconds)
+	}
+	var jwks crypto.JWKS
+	if err := json.Unmarshal(resp.ComputeCtlConfig.JWKS, &jwks); err != nil || len(jwks.Keys) != 1 || jwks.Keys[0].Kid != e.signer.KeyID() {
+		t.Errorf("jwks: %s %v", resp.ComputeCtlConfig.JWKS, err)
+	}
+
+	now := time.Now()
+	other, _ := e.signer.SpecToken("compute-other", now, time.Hour)
+	ctlTok, _ := e.signer.ComputeToken(id, now, time.Hour)
+	expired, _ := e.signer.SpecToken(id, now.Add(-2*time.Hour), time.Hour)
+	for name, tok := range map[string]string{
+		"no token": "", "other compute": other, "compute_ctl audience": ctlTok, "expired": expired, "garbage": "x.y.z",
+	} {
+		if rec := e.get(specPath(id), tok); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s: status %d", name, rec.Code)
+		}
+	}
+
+	// A compute that is not the endpoint's current one gets 404, which
+	// compute_ctl does not retry.
+	stale, _ := e.signer.SpecToken("compute-stale", now, time.Hour)
+	if rec := e.get(specPath("compute-stale"), stale); rec.Code != http.StatusNotFound {
+		t.Errorf("stale compute: %d", rec.Code)
+	}
+}
+
+func TestSpecPullFailures(t *testing.T) {
+	tok := func(e *env, id string) string {
+		s, _ := e.signer.SpecToken(id, time.Now(), time.Hour)
+		return s
+	}
+
+	// Transient store failures are 503, which compute_ctl retries.
+	e := newEnv(t, stub{err: errors.New("connection reset")}, nil)
+	if rec := e.get(specPath("compute-1"), tok(e, "compute-1")); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("store failure: %d", rec.Code)
+	}
+
+	e = newEnv(t, nil, topoFunc(func() (hook.Storage, error) { return hook.Storage{}, errors.New("storcon down") }))
+	w, err := e.cpu.WakeCompute(context.Background(), e.proj.Endpoint.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.get(specPath(w.Compute.ComputeID), tok(e, w.Compute.ComputeID)); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("topology failure: %d", rec.Code)
+	}
+
+	// A primary without safekeepers cannot get a valid spec.
+	e = newEnv(t, nil, hook.StaticTopology{Pageservers: testTopology.Pageservers})
+	w, err = e.cpu.WakeCompute(context.Background(), e.proj.Endpoint.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.get(specPath(w.Compute.ComputeID), tok(e, w.Compute.ComputeID)); rec.Code != http.StatusInternalServerError {
+		t.Errorf("invalid spec: %d", rec.Code)
+	}
+}
+
+type topoFunc func() (hook.Storage, error)
+
+func (f topoFunc) Storage(context.Context, pgident.TenantID, pgident.TimelineID) (hook.Storage, error) {
+	return f()
+}

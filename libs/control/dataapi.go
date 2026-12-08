@@ -624,7 +624,7 @@ func fetchJWKS(ctx context.Context, u string) ([]byte, error) {
 }
 
 // postgrestLaunch is the PostgREST configuration of d
-// (https://docs.postgrest.org/en/v13/references/configuration.html).
+// (https://docs.postgrest.org/en/stable/references/configuration.html).
 // The schema cache listener (db-channel) is on only with auto reload: its
 // connection never idles, so the compute never suspends. Pool
 // connections close after 30 s idle, letting the compute suspend;

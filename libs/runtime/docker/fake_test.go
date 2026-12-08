@@ -174,6 +174,16 @@ func (f *fakeAPI) ContainerList(_ context.Context, o client.ContainerListOptions
 	return client.ContainerListResult{Items: out}, nil
 }
 
+func (f *fakeAPI) ContainerKill(_ context.Context, id string, o client.ContainerKillOptions) (client.ContainerKillResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("kill %s %s", id, o.Signal)
+	if f.find(id) == nil {
+		return client.ContainerKillResult{}, notFoundError{"container " + id}
+	}
+	return client.ContainerKillResult{}, nil
+}
+
 func (f *fakeAPI) ImageInspect(_ context.Context, ref string, _ ...client.ImageInspectOption) (client.ImageInspectResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

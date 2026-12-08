@@ -41,6 +41,7 @@ func TestServeFlagsAndEnv(t *testing.T) {
 		"PIGEON_STORCON_URL":          "http://storcon:1234",
 		"PIGEON_STORCON_HOOK_TOKEN":   "hook-secret",
 		"PIGEON_TOPOLOGY":             "storcon",
+		"PIGEON_STORAGE_AUTH":         "true",
 	}
 	cfg, err := run(t, env, "serve", "--spec-url", "http://flag:8080", "--role", "api")
 	if err != nil {
@@ -53,7 +54,8 @@ func TestServeFlagsAndEnv(t *testing.T) {
 		t.Errorf("env values: %+v", cfg)
 	}
 	if cfg.SigningKeyPEM != "PEM" || cfg.ProxyToken != "secret" || cfg.APIToken != "api-secret" ||
-		cfg.Storage.HookToken != "hook-secret" || cfg.Storage.Topology != app.TopologyStorcon || cfg.Version != Version {
+		cfg.Storage.HookToken != "hook-secret" || cfg.Storage.Topology != app.TopologyStorcon || cfg.Version != Version ||
+		!cfg.Storage.Auth || cfg.Storage.TokenTTL != 0 {
 		t.Errorf("secrets: %+v", cfg)
 	}
 	if cfg.SpecTokenTTL != 24*time.Hour || cfg.RiverSchema != "river" || cfg.Docker.HostIP != "127.0.0.1" || cfg.RegionID != "local" {

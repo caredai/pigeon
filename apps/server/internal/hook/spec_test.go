@@ -114,3 +114,39 @@ type topoFunc func() (hook.Storage, error)
 func (f topoFunc) Storage(context.Context, pgident.TenantID, pgident.TimelineID) (hook.Storage, error) {
 	return f()
 }
+
+// With TenantTokens, every spec carries a "tenant" scope token for the
+// project's tenant; a minting failure is transient (503).
+func TestSpecPullStorageToken(t *testing.T) {
+	var e *env
+	mint := func(tenant pgident.TenantID) (string, error) {
+		return e.signer.TenantToken(tenant.String(), time.Now(), 0)
+	}
+	e = newEnv(t, nil, hook.TenantTokens{Topology: testTopology, Mint: func(tenant pgident.TenantID) (string, error) { return mint(tenant) }})
+	w, err := e.cpu.WakeCompute(context.Background(), e.proj.Endpoint.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := w.Compute.ComputeID
+	tok, _ := e.signer.SpecToken(id, time.Now(), time.Hour)
+	rec := e.get(specPath(id), tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	s := decode[computespec.ConfigResponse](t, rec).Spec
+	if s == nil || s.StorageAuthToken == nil {
+		t.Fatalf("no storage token: %+v", s)
+	}
+	var c crypto.StorageClaims
+	if err := crypto.Verify(*s.StorageAuthToken, crypto.JWKS{Keys: []crypto.JWK{e.signer.JWK()}}, &c); err != nil {
+		t.Fatal(err)
+	}
+	if c != (crypto.StorageClaims{TenantID: e.proj.Project.TenantID.String(), Scope: crypto.ScopeTenant}) {
+		t.Errorf("claims %+v", c)
+	}
+
+	mint = func(pgident.TenantID) (string, error) { return "", errors.New("no key") }
+	if rec := e.get(specPath(id), tok); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("mint failure: %d", rec.Code)
+	}
+}

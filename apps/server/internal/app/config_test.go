@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
@@ -10,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/caredai/pigeon/libs/crypto"
+	"github.com/caredai/pigeon/libs/pgident"
 )
 
 func testKeyPEM(t *testing.T) string {
@@ -150,5 +154,44 @@ func TestConfigSigner(t *testing.T) {
 	cfg.SigningKeyFile, cfg.SigningKeyPEM = "", "garbage"
 	if _, err := cfg.signer(); err == nil {
 		t.Error("bad PEM accepted")
+	}
+}
+
+func TestStorageAuthTopology(t *testing.T) {
+	signer, err := crypto.GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant := pgident.TenantID{1, 2, 3}
+	base := validConfig(t, RoleAll).Storage
+
+	st, err := base.topology(nil, signer).Storage(context.Background(), tenant, pgident.TimelineID{4})
+	if err != nil || st.StorageAuthToken != "" {
+		t.Fatalf("without --storage-auth: %q %v", st.StorageAuthToken, err)
+	}
+
+	for _, ttl := range []time.Duration{0, time.Hour} {
+		s := base
+		s.Auth, s.TokenTTL = true, ttl
+		st, err := s.topology(nil, signer).Storage(context.Background(), tenant, pgident.TimelineID{4})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.Pageservers) != 1 || len(st.Safekeepers) != 1 {
+			t.Errorf("storage lost: %+v", st)
+		}
+		var c crypto.StorageClaims
+		if err := crypto.Verify(st.StorageAuthToken, crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}}, &c); err != nil {
+			t.Fatal(err)
+		}
+		if c.Scope != crypto.ScopeTenant || c.TenantID != tenant.String() || (ttl == 0) != (c.ExpiresAt == 0) {
+			t.Errorf("ttl %s: claims %+v", ttl, c)
+		}
+	}
+
+	c := validConfig(t, RoleAll)
+	c.Storage.TokenTTL = -time.Second
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "storage token TTL") {
+		t.Errorf("negative storage token TTL: %v", err)
 	}
 }

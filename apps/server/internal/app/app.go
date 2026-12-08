@@ -31,6 +31,7 @@ import (
 	"github.com/caredai/pigeon/libs/jobs"
 	"github.com/caredai/pigeon/libs/neon/computespec"
 	"github.com/caredai/pigeon/libs/neon/storcon"
+	"github.com/caredai/pigeon/libs/pgident"
 	"github.com/caredai/pigeon/libs/runtime/docker"
 	"github.com/caredai/pigeon/libs/store"
 )
@@ -182,7 +183,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 
 	hc := &http.Client{}
 	jwks := crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}}
-	topology := cfg.Storage.topology(coreStore)
+	topology := cfg.Storage.topology(coreStore, signer)
 	configure, err := ComputeCtlConfigurer(signer, hc, topology, jwks)
 	if err != nil {
 		return nil, err
@@ -420,17 +421,24 @@ func openTracedPool(ctx context.Context, url string, tel *telemetry.Telemetry) (
 // topology is where compute specs find each tenant's storage: the
 // static single-pageserver topology, or the placements and safekeepers
 // storage_controller reports with notify-attach and notify-safekeepers,
-// falling back to --pageserver-url and --safekeepers.
-func (s StorageConfig) topology(store core.Store) hook.Topology {
+// falling back to --pageserver-url and --safekeepers. With --storage-auth
+// every Storage also carries a tenant token signed by signer.
+func (s StorageConfig) topology(store core.Store, signer *crypto.Signer) hook.Topology {
 	static := hook.StaticTopology{Safekeepers: s.Safekeepers}
 	if s.PageserverURL != "" {
 		static.Pageservers = []computespec.Shard{{PageserverID: s.PageserverID, LibpqURL: s.PageserverURL}}
 	}
-	if s.topologyKind() == TopologyStatic {
-		return static
+	var t hook.Topology = static
+	if s.topologyKind() != TopologyStatic {
+		placements := control.NewPlacements(store)
+		t = hook.StoredTopology{Shards: placements, Safekeepers: placements, Static: static, Fallback: s.PageserverURL != ""}
 	}
-	placements := control.NewPlacements(store)
-	return hook.StoredTopology{Shards: placements, Safekeepers: placements, Static: static, Fallback: s.PageserverURL != ""}
+	if !s.Auth {
+		return t
+	}
+	return hook.TenantTokens{Topology: t, Mint: func(tenant pgident.TenantID) (string, error) {
+		return signer.TenantToken(tenant.String(), time.Now(), s.TokenTTL)
+	}}
 }
 
 func serve(ctx context.Context, cfg Config, log *slog.Logger, ln net.Listener, p *process) error {

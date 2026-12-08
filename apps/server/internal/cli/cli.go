@@ -57,7 +57,7 @@ func newRoot(stdout, stderr io.Writer, env lookupEnv, serve, migrate runFunc) *c
 			fmt.Fprintln(cmd.OutOrStdout(), Version)
 		},
 	})
-	root.AddCommand(newServe(stderr, env, serve), newMigrate(stderr, env, migrate))
+	root.AddCommand(newServe(stderr, env, serve), newMigrate(stderr, env, migrate), newToken(env))
 	return root
 }
 
@@ -129,6 +129,8 @@ PIGEON_STORCON_HOOK_TOKEN (storage_controller's --control-plane-jwt-token).`,
 	f.StringVar(&cfg.Storage.PageserverURL, "pageserver-url", "", "pageserver libpq address, postgresql://host:port (with --topology storcon: the fallback for tenants not reported yet)")
 	f.Uint64Var(&cfg.Storage.PageserverID, "pageserver-id", 1, "pageserver node ID")
 	f.StringSliceVar(&cfg.Storage.Safekeepers, "safekeepers", nil, "safekeeper host:port list, comma-separated (with --topology storcon: for timelines not reported yet)")
+	f.BoolVar(&cfg.Storage.Auth, "storage-auth", false, "put a tenant-scoped storage JWT in every compute spec, for pageservers and safekeepers that check JWTs")
+	f.DurationVar(&cfg.Storage.TokenTTL, "storage-token-ttl", 0, "lifetime of those tokens (0: no expiry; a compute keeps its token while it runs)")
 	return cmd
 }
 

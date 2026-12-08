@@ -165,6 +165,16 @@ type StorageConfig struct {
 	// TopologyStorcon they apply to timelines storage_controller has not
 	// reported safekeepers for.
 	Safekeepers []string
+	// Auth puts a "tenant" scope storage token, signed with the signing
+	// key, in every compute spec (storage_auth_token): required when the
+	// pageservers and safekeepers validate JWTs against Pigeon's public
+	// key.
+	Auth bool
+	// TokenTTL is the lifetime of those tokens; 0 omits exp. A compute
+	// keeps its token for its lifetime (compute_ctl exports it as
+	// NEON_AUTH_TOKEN when PostgreSQL starts), so a TTL must exceed the
+	// longest-running compute.
+	TokenTTL time.Duration
 }
 
 func (s StorageConfig) topologyKind() string {
@@ -216,6 +226,9 @@ func (c *Config) Validate() error {
 			(u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			errs = append(errs, fmt.Errorf("storage controller URL (--storcon-url) %q must be an http(s) URL", c.Storage.ControllerURL))
 		}
+	}
+	if c.Storage.TokenTTL < 0 {
+		errs = append(errs, fmt.Errorf("storage token TTL %s must be 0 (no expiry) or positive", c.Storage.TokenTTL))
 	}
 	if c.SpecTokenTTL <= 0 || c.WakeTimeout <= 0 {
 		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))

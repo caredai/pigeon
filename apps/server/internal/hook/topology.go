@@ -62,7 +62,8 @@ var _ SafekeeperSource = control.Placements{}
 // (the spec pull answers 503, apply_config retries). A timeline with no
 // reported safekeepers gets Static's, without a generation: that is a
 // timeline whose membership storage_controller has never changed, or
-// one it does not manage. The storage token always comes from Static.
+// one it does not manage. StorageAuthToken is Static's (empty in
+// practice); TenantTokens sets a per-tenant one.
 type StoredTopology struct {
 	Shards      ShardSource
 	Safekeepers SafekeeperSource
@@ -100,5 +101,33 @@ func (t StoredTopology) Storage(ctx context.Context, tenant pgident.TenantID, ti
 	default:
 		st.Safekeepers, st.SafekeepersGeneration = sks.Addrs(), sks.Generation
 	}
+	return st, nil
+}
+
+// TenantTokens sets StorageAuthToken on every Storage of Topology to the
+// token Mint returns for the tenant: a "tenant" scope storage JWT
+// (crypto.Signer.TenantToken), which the pageserver and safekeepers accept
+// for that tenant only (../neon pageserver/src/auth.rs and
+// safekeeper/src/auth.rs check_permission). compute_ctl hands it to
+// PostgreSQL as NEON_AUTH_TOKEN and uses it as the libpq password for
+// basebackup and LSN leases (compute_tools/src/compute.rs), so a token
+// minted per spec covers that compute's lifetime only if it does not
+// expire first.
+type TenantTokens struct {
+	Topology
+	Mint func(tenant pgident.TenantID) (string, error)
+}
+
+// Storage implements Topology.
+func (t TenantTokens) Storage(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) (Storage, error) {
+	st, err := t.Topology.Storage(ctx, tenant, timeline)
+	if err != nil {
+		return Storage{}, err
+	}
+	tok, err := t.Mint(tenant)
+	if err != nil {
+		return Storage{}, fmt.Errorf("storage token for tenant %s: %w", tenant, err)
+	}
+	st.StorageAuthToken = tok
 	return st, nil
 }

@@ -30,6 +30,7 @@ func validInput(t *testing.T) Input {
 		TenantID:    tenant,
 		TimelineID:  timeline,
 		Mode:        Mode{Kind: ModePrimary},
+		PgVersion:   19,
 		Pageservers: []Shard{{PageserverID: 1, LibpqURL: "postgresql://ps-1:6400"}},
 		Safekeepers: []string{"sk-1:5454", "sk-2:5454", "sk-3:5454"},
 		Roles:       []Role{{Name: "app", EncryptedPassword: &pw}},
@@ -154,6 +155,36 @@ func TestDefaultSettings(t *testing.T) {
 	}
 }
 
+// The per-version defaults follow the project's major version: 17 and
+// newer get io_combine_limit, 15 and newer recovery_prefetch on replicas,
+// and 19, which the manifest does not list, takes 17's entry.
+func TestDefaultSettingsPerVersion(t *testing.T) {
+	for _, tc := range []struct {
+		version           int
+		mode              ModeKind
+		combine, prefetch string
+	}{
+		{19, ModePrimary, "1", ""},
+		{19, ModeReplica, "1", "off"},
+		{18, ModeStatic, "1", "off"},
+		{17, ModeReplica, "1", "off"},
+		{16, ModeReplica, "", "off"},
+		{14, ModeReplica, "", ""},
+	} {
+		in := validInput(t)
+		in.PgVersion, in.Mode = tc.version, Mode{Kind: tc.mode, Lsn: pgident.Lsn(0x1000)}
+		s, err := Build(in)
+		if err != nil {
+			t.Fatalf("v%d: %v", tc.version, err)
+		}
+		got := settingValues(s)
+		if got["io_combine_limit"] != tc.combine || got["recovery_prefetch"] != tc.prefetch || got["listen_addresses"] != "*" {
+			t.Errorf("v%d mode %d: io_combine_limit %q recovery_prefetch %q listen_addresses %q",
+				tc.version, tc.mode, got["io_combine_limit"], got["recovery_prefetch"], got["listen_addresses"])
+		}
+	}
+}
+
 func TestBuildRejects(t *testing.T) {
 	md5 := "md5abcdef"
 	for name, mutate := range map[string]func(*Input){
@@ -172,6 +203,8 @@ func TestBuildRejects(t *testing.T) {
 		"pgbouncer newline":           func(in *Input) { in.PgBouncer["x"] = "1\ny=2" },
 		"deleted role still listed":   func(in *Input) { in.DeleteRoles = []string{"app"} },
 		"deleted db still listed":     func(in *Input) { in.DeleteDatabases = []string{"appdb"} },
+		"no pg version":               func(in *Input) { in.PgVersion = 0 },
+		"pg version below manifest":   func(in *Input) { in.PgVersion = 13 },
 		"unquoted option": func(in *Input) {
 			v := "C'; DROP TABLE t; --"
 			in.Databases[0].Options = []GenericOption{{Name: "LC_COLLATE", Value: &v, Vartype: "enum"}}

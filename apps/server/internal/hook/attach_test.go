@@ -142,7 +142,7 @@ func TestNotifyAttach(t *testing.T) {
 	// The spec builder accepts it.
 	if _, err := computespec.Build(computespec.Input{
 		ProjectID: "p", BranchID: "b", EndpointID: "ep-x", TenantID: tenant, TimelineID: pgident.NewTimelineID(),
-		Mode: computespec.Mode{Kind: computespec.ModePrimary}, Pageservers: st.Pageservers, StripeSize: st.StripeSize,
+		Mode: computespec.Mode{Kind: computespec.ModePrimary}, PgVersion: 19, Pageservers: st.Pageservers, StripeSize: st.StripeSize,
 		Safekeepers: st.Safekeepers,
 	}); err != nil {
 		t.Fatalf("spec from the split: %v", err)

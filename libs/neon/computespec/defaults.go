@@ -14,9 +14,7 @@ package computespec
 // value (control_plane/src/endpoint.rs).
 const PreloadLibraries = "neon"
 
-// commonSettings is pg_settings.common, plus shared_preload_libraries and
-// per_version["17"].common (io_combine_limit), which Pigeon applies to
-// PostgreSQL 19 as well: the manifest has no entry for 19 yet.
+// commonSettings is pg_settings.common plus shared_preload_libraries.
 // hot_standby is left out: compute_ctl writes it for replicas and static
 // computes, and PostgreSQL ignores it on a primary.
 var commonSettings = map[string]string{
@@ -48,25 +46,61 @@ var commonSettings = map[string]string{
 	"superuser_reserved_connections":      "7",
 	"synchronous_standby_names":           "walproposer",
 	"shared_preload_libraries":            PreloadLibraries,
-	"io_combine_limit":                    "1",
 }
 
-// replicaSettings is per_version["17"].replica, for read replicas and
-// static computes.
-var replicaSettings = map[string]string{
-	"recovery_prefetch": "off",
+// versionSettings is one pg_settings.per_version entry: common applies to
+// every compute of that major version, replica on top of it to read
+// replicas and static computes.
+type versionSettings struct {
+	common, replica map[string]string
 }
 
-// baseSettings returns the default settings for a compute in mode m.
-func baseSettings(m ModeKind) map[string]string {
-	out := make(map[string]string, len(commonSettings)+len(replicaSettings))
-	for k, v := range commonSettings {
-		out[k] = v
+// perVersion is pg_settings.per_version. The manifest has no entry above
+// 17 (checked 2026-12-08, ../neon image/v19 61d37a414, same file as
+// 632cde7f1), so a newer major takes the newest entry below it: PostgreSQL
+// 19 gets 17's, whose settings (the read-stream io_combine_limit, and
+// recovery_prefetch) still exist in 19.
+var perVersion = map[int]versionSettings{
+	17: {
+		common:  map[string]string{"io_combine_limit": "1"},
+		replica: map[string]string{"recovery_prefetch": "off"},
+	},
+	16: {replica: map[string]string{"recovery_prefetch": "off"}},
+	15: {replica: map[string]string{"recovery_prefetch": "off"}},
+	14: {},
+}
+
+// manifestVersion returns the perVersion key that applies to PostgreSQL
+// major version v: v itself, or the newest entry below it. ok is false
+// for versions older than every entry.
+func manifestVersion(v int) (key int, ok bool) {
+	for k := range perVersion {
+		if k <= v && k > key {
+			key, ok = k, true
+		}
 	}
-	if m != ModePrimary {
-		for k, v := range replicaSettings {
+	return key, ok
+}
+
+// baseSettings returns the default settings for a compute of PostgreSQL
+// major version v in mode m; ok is false if the manifest covers no such
+// version.
+func baseSettings(v int, m ModeKind) (map[string]string, bool) {
+	key, ok := manifestVersion(v)
+	if !ok {
+		return nil, false
+	}
+	pv := perVersion[key]
+	out := make(map[string]string, len(commonSettings)+len(pv.common)+len(pv.replica))
+	for _, src := range []map[string]string{commonSettings, pv.common} {
+		for k, v := range src {
 			out[k] = v
 		}
 	}
-	return out
+	if m != ModePrimary {
+		for k, v := range pv.replica {
+			out[k] = v
+		}
+	}
+	return out, true
 }

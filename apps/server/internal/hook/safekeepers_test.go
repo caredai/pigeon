@@ -109,7 +109,7 @@ func TestNotifySafekeepers(t *testing.T) {
 	// The spec carries them with the generation.
 	spec, err := computespec.Build(computespec.Input{
 		ProjectID: "p", BranchID: "b", EndpointID: "ep-x", TenantID: tenant, TimelineID: timeline,
-		Mode: computespec.Mode{Kind: computespec.ModePrimary}, Pageservers: st.Pageservers,
+		Mode: computespec.Mode{Kind: computespec.ModePrimary}, PgVersion: 19, Pageservers: st.Pageservers,
 		Safekeepers: st.Safekeepers, SafekeepersGeneration: st.SafekeepersGeneration,
 	})
 	if err != nil || spec.SafekeepersGeneration == nil || *spec.SafekeepersGeneration != 3 || len(spec.SafekeeperConnstrings) != 2 {

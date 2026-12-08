@@ -208,7 +208,7 @@ func TestComputeCtlConfigurer(t *testing.T) {
 	}
 	verifier := "SCRAM-SHA-256$4096:c2FsdA==$c3RvcmVk:c2VydmVy"
 	cc := control.ComputeConfig{
-		Project:          core.Project{ID: "proj-1", TenantID: pgident.NewTenantID()},
+		Project:          core.Project{ID: "proj-1", TenantID: pgident.NewTenantID(), PgVersion: core.PgVersionGA},
 		Branch:           core.Branch{ID: "br-1", CurrentTimelineID: pgident.NewTimelineID()},
 		Endpoint:         core.Endpoint{ID: "ep-cool-darkness-123456", Type: core.EndpointReadWrite, ComputeID: "compute-1"},
 		Roles:            []core.Role{{Name: "alice", SCRAMVerifier: verifier}},

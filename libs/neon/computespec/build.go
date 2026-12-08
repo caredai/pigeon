@@ -22,6 +22,9 @@ type Input struct {
 	TenantID   pgident.TenantID
 	TimelineID pgident.TimelineID
 	Mode       Mode
+	// PgVersion is the PostgreSQL major version of the project; it selects
+	// the per-version defaults (defaults.go).
+	PgVersion int
 
 	// Pageservers holds one entry per shard; an unsharded tenant has one
 	// shard with Number 0 and Count 0.
@@ -193,7 +196,11 @@ func Build(in Input) (*Spec, error) {
 		delta = append(delta, DeltaOp{Action: DeltaDeleteRole, Name: name})
 	}
 
-	merged := baseSettings(in.Mode.Kind)
+	merged, ok := baseSettings(in.PgVersion, in.Mode.Kind)
+	if !ok {
+		fail("PostgreSQL version %d: no compute defaults", in.PgVersion)
+		merged = map[string]string{}
+	}
 	for name, v := range in.Settings {
 		if !settingName.MatchString(name) || reservedSettings[name] {
 			fail("setting %q: invalid or managed by compute_ctl", name)

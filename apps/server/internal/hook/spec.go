@@ -105,6 +105,7 @@ func SpecInput(cc *control.ComputeConfig, st *Storage) computespec.Input {
 		TenantID:              cc.Project.TenantID,
 		TimelineID:            cc.Branch.CurrentTimelineID,
 		Mode:                  mode,
+		PgVersion:             cc.Project.PgVersion,
 		Pageservers:           st.Pageservers,
 		StripeSize:            st.StripeSize,
 		Safekeepers:           st.Safekeepers,

@@ -112,7 +112,7 @@
 
 ### Phase 3 — 扩展工作流与数据面增值能力
 
-- **数据脱敏工作流（Data Anonymization）**：基于 `anon` 扩展实现静态脱敏状态机（`created → initialized → anonymizing → anonymized`，以及 `initialization_error`、`error`）与外键级联临时调整；dalibo 上游 `anon` 3.4.0 已支持 PG 19，工作量只是升级版本并 rebase Neon 的 `anon_v2.patch`（[postgres-fork §2.4](postgres-fork.zh-CN.md)）。
+- **数据脱敏工作流（Data Anonymization）**：基于 `anon` 扩展实现静态脱敏状态机（`created → initialized → anonymizing → anonymized`，以及 `initialization_error`、`error`）与外键级联临时调整；dalibo 上游 `anon` 3.4.0 已支持 PG 19，工作量只是升级版本并 rebase Neon 的 `anon_v2.patch`（[postgres-fork §2.4](postgres-fork.zh-CN.md)）。2026-12-08 状态：已完成（architecture §4.1「脱敏分支」）。`AnonymizationService` 创建脱敏分支（父分支 HEAD 的子分支），读取和替换其脱敏规则（anon 安全标签），启动脱敏并报告状态；`initialize_anonymized_branch` 在每个数据库中安装 anon（`neon.allow_unstable_extensions`），`anonymize_branch` 以一个事务脱敏每个数据库，引用被脱敏列的外键在运行期间被替换为 `ON UPDATE CASCADE` 副本，之后恢复并重新校验。两者都像 Schema-only 分支一样，在临时 compute 上以会被封存的内部超级用户运行；分支在进入 `anonymized` 之前不接受连接，父分支从不被修改。已在 PG 19 compute 镜像的 anon 3.4.0 上验证，并在 `deploy/compose` 上端到端验证。未完成：脱敏分支上的 Time Travel 与基于 LSN 的子分支、脱敏 compute 的固定规格与超时、脱敏函数对唯一约束和触发器的影响、初始化瞬时故障的重试，以及 PG 17 基线镜像上的 anon。
 - **托管 Data API**：按分支编排 PostgREST 实例、外部 JWKS 管理（依赖 `pg_session_jwt`，Ed25519）、Schema 缓存刷新与安全/性能 Advisors 检查；与 IP 白名单互斥；`pg_session_jwt` 的 `main` 已支持 PG 19，在发布 tag 前先固定该 commit（[postgres-fork §2.4](postgres-fork.zh-CN.md)）。
 - **Snapshots 与定时快照**：根分支快照生命周期与定时保留策略。状态 2026-12-08：已完成（架构 §4.1「快照与定时备份」）。`SnapshotService` 为根分支创建（头部、LSN 或时间戳）、列出、重命名、设置过期和删除快照，将快照恢复到新的根分支（`detach_ancestor` 使其 Timeline 在存储中成为根）或恢复到已有分支（保留备份分支），并维护按天、周、月的定时备份计划及各自的保留期，由周期任务 `snapshot_scheduler`（`--snapshot-interval`）执行；`ProjectLimits.max_snapshots` 限制其数量。快照是源 Timeline 的子 Timeline，在存储中归档，并让分叉点免于 GC。待办：单独的快照存储计量指标，以及恢复后的 PITR 冷却期。
 

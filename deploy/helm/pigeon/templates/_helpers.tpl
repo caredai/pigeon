@@ -71,6 +71,19 @@ what the chart derives, then .Values.config, then .Values.<role>.config.
 {{- $_ := set $flags "metering-addr" (printf ":%v" $v.metering.port) -}}
 {{- end -}}
 {{- $_ := set $flags "signing-key-file" "/etc/pigeon/signing/signing-key.pem" -}}
+{{- $tt := $v.tenantTelemetry -}}
+{{- if eq $role "worker" -}}
+{{- $_ := set $flags "tenant-metrics-interval" $tt.metricsInterval -}}
+{{- end -}}
+{{- if $tt.logs.enabled -}}
+{{- if ne $v.runtime "neonvm" -}}
+{{- fail "tenantTelemetry.logs.enabled needs runtime: neonvm (Docker computes run no rsyslogd)" -}}
+{{- end -}}
+{{- $_ := set $flags "tenant-logs-export-host" (printf "%s-logs.%s.svc.cluster.local:%v" (include "pigeon.fullname" $root) $root.Release.Namespace $tt.logs.port) -}}
+{{- if eq $role "worker" -}}
+{{- $_ := set $flags "tenant-logs-addr" (printf ":%v" $tt.logs.port) -}}
+{{- end -}}
+{{- end -}}
 {{- if eq $role "api" -}}
 {{- $tls := $v.api.tls -}}
 {{- if $tls.enabled -}}
@@ -156,6 +169,9 @@ what the chart derives, then .Values.config, then .Values.<role>.config.
 {{- end }}
 {{- if and (eq $role "worker") $keys.webhookSecret }}
 {{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_WEBHOOK_SECRET" "key" $keys.webhookSecret "optional" true) }}
+{{- end }}
+{{- if $keys.secretsKey }}
+{{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_SECRETS_KEY" "key" $keys.secretsKey "optional" true) }}
 {{- end }}
 {{- if $v.metrics.enabled }}
 - name: OTEL_METRICS_EXPORTER

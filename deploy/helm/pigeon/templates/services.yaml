@@ -111,3 +111,30 @@ spec:
       targetPort: metrics
       protocol: TCP
 {{- end }}
+{{- if and .Values.worker.enabled .Values.tenantTelemetry.logs.enabled }}
+---
+# Syslog receiver of the computes' Postgres logs (logs_export_host). It
+# accepts only the addresses of running computes whose project exports
+# logs.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pigeon.fullname" . }}-logs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pigeon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+  {{- with .Values.tenantTelemetry.logs.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "pigeon.roleSelectorLabels" (dict "root" . "role" "worker") | nindent 4 }}
+  ports:
+    - name: tenant-logs
+      port: {{ .Values.tenantTelemetry.logs.port }}
+      targetPort: tenant-logs
+      protocol: TCP
+{{- end }}

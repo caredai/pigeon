@@ -55,6 +55,7 @@ names are configurable under `secrets.keys`.
 | `proxy-token` | `PIGEON_PROXY_TOKEN` | api | equals the neon chart's `proxy-token` |
 | `storcon-hook-token` | `PIGEON_STORCON_HOOK_TOKEN` | api, optional | equals the neon chart's `storcon-hook-token` (`--topology storcon`) |
 | `webhook-secret` | `PIGEON_WEBHOOK_SECRET` | worker, optional | `whsec_<base64>` (with `config.webhook-url`) |
+| `secrets-key` | `PIGEON_SECRETS_KEY` | both, optional | base64 of 32 random bytes; seals stored secrets such as tenant telemetry export headers (exports with headers are refused without it). Losing it loses those secrets |
 | `valkey-url` | `PIGEON_VALKEY_URL` | api, optional | `redis://[user:password@]host:port`; without it the cache bus falls back to PostgreSQL `LISTEN/NOTIFY` |
 
 Values are used verbatim, so create them without a trailing newline:
@@ -68,6 +69,7 @@ kubectl -n pigeon create secret generic pigeon \
   --from-literal=proxy-token="$(openssl rand -hex 32)" \
   --from-literal=storcon-hook-token="$(openssl rand -hex 32)" \
   --from-literal=webhook-secret="whsec_$(openssl rand -base64 32)" \
+  --from-literal=secrets-key="$(openssl rand -base64 32)" \
   --from-literal=valkey-url='redis://:...@valkey-primary.valkey:6379'
 ```
 
@@ -184,6 +186,23 @@ the policy also admits the API/hooks port (`httpFrom`, default anyone: every
 request is authenticated) and the metrics port (`metricsFrom`, default
 anyone). It needs a CNI that enforces NetworkPolicy. The neon chart's
 `pigeon.meteringURL` must name the `<release>-metering` Service.
+
+## Tenant telemetry
+
+Projects export their computes' metrics and Postgres logs to their own
+OTLP/HTTP receivers (`TelemetryService`, architecture §4.6). The worker
+scrapes the computes' exporters every `tenantTelemetry.metricsInterval`
+(default `1m`, `0s` turns it off). With `tenantTelemetry.logs.enabled` (needs
+`runtime: neonvm`), the worker pods also run a syslog receiver behind Service
+`<fullname>-logs` on `tenantTelemetry.logs.port` (default 10514), and computes
+of projects that export logs forward their Postgres log there
+(`logs_export_host`). The stream is plain TCP without credentials, so the
+receiver accepts only the addresses of running computes whose project exports
+logs; the compute VMs must be able to reach the worker pods on that port.
+
+The worker calls the tenants' receivers on the internet: it needs egress to
+them, and it refuses private, loopback and link-local addresses and plain
+http.
 
 ## Metrics
 

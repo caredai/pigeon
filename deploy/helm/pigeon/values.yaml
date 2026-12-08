@@ -61,6 +61,10 @@ secrets:
     storconHookToken: storcon-hook-token
     # PIGEON_WEBHOOK_SECRET, whsec_<base64> (worker role, --webhook-url). Optional.
     webhookSecret: webhook-secret
+    # PIGEON_SECRETS_KEY, base64 of 32 random bytes (both roles): seals
+    # stored secrets such as the headers of tenant telemetry exports.
+    # Optional: without it, exports with headers are refused.
+    secretsKey: secrets-key
     # PIGEON_VALKEY_URL, redis://[user:password@]host:port (api role). Optional:
     # without it the cache bus falls back to PostgreSQL LISTEN/NOTIFY.
     valkeyUrl: valkey-url
@@ -211,6 +215,23 @@ metering:
   port: 8081
   service:
     annotations: {}
+
+# Tenant telemetry (architecture §4.6): projects export their computes'
+# metrics and Postgres logs to their own OTLP/HTTP receivers
+# (TelemetryService). The worker scrapes the computes' exporters every
+# metricsInterval (--tenant-metrics-interval; "0s" turns it off).
+tenantTelemetry:
+  metricsInterval: 1m
+  # The worker's syslog receiver for the computes' Postgres logs
+  # (--tenant-logs-addr), behind Service <fullname>-logs, which computes
+  # get as logs_export_host (--tenant-logs-export-host). Needs
+  # runtime: neonvm. The receiver accepts only the addresses of running
+  # computes whose project exports logs.
+  logs:
+    enabled: false
+    port: 10514
+    service:
+      annotations: {}
 
 networkPolicy:
   # One NetworkPolicy for the api pods. Every port they serve must be

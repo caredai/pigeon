@@ -73,6 +73,11 @@ spec:
               containerPort: {{ $.Values.metering.port }}
               protocol: TCP
             {{- end }}
+            {{- if and (eq $role "worker") $.Values.tenantTelemetry.logs.enabled }}
+            - name: tenant-logs
+              containerPort: {{ $.Values.tenantTelemetry.logs.port }}
+              protocol: TCP
+            {{- end }}
             {{- if $.Values.metrics.enabled }}
             - name: metrics
               containerPort: {{ $.Values.metrics.port }}

@@ -125,10 +125,10 @@ PIGEON_STORCON_HOOK_TOKEN (storage_controller's --control-plane-jwt-token).`,
 	f.StringVar(&cfg.Docker.Instance, "docker-instance", "default", "label that tells apart Pigeon instances sharing a Docker daemon")
 	f.BoolVar(&cfg.Docker.EnforceLimits, "docker-enforce-limits", false, "cap compute CPU and memory at the endpoint's maximum CU")
 	f.StringVar(&cfg.Storage.ControllerURL, "storcon-url", "", "storage_controller HTTP API, http://host:port (worker; api too with --topology storcon)")
-	f.StringVar(&cfg.Storage.Topology, "topology", app.TopologyStatic, "where compute specs find each tenant's pageservers: static (--pageserver-url) or storcon (storage_controller's notify-attach)")
+	f.StringVar(&cfg.Storage.Topology, "topology", app.TopologyStatic, "where compute specs find each tenant's pageservers and safekeepers: static (--pageserver-url, --safekeepers) or storcon (storage_controller's notify-attach and notify-safekeepers)")
 	f.StringVar(&cfg.Storage.PageserverURL, "pageserver-url", "", "pageserver libpq address, postgresql://host:port (with --topology storcon: the fallback for tenants not reported yet)")
 	f.Uint64Var(&cfg.Storage.PageserverID, "pageserver-id", 1, "pageserver node ID")
-	f.StringSliceVar(&cfg.Storage.Safekeepers, "safekeepers", nil, "safekeeper host:port list, comma-separated")
+	f.StringSliceVar(&cfg.Storage.Safekeepers, "safekeepers", nil, "safekeeper host:port list, comma-separated (with --topology storcon: for timelines not reported yet)")
 	return cmd
 }
 

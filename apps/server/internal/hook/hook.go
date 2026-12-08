@@ -1,8 +1,9 @@
 // Package hook serves the HTTP interfaces the Neon data plane calls on
 // Pigeon (architecture §3, §5.1): compute_ctl's spec pull, the proxy's
-// cplane-v1 API and storage_controller's notify-attach hook. Handlers translate between Neon's wire contracts
-// (libs/neon) and the control services (libs/control); they hold no
-// business logic of their own.
+// cplane-v1 API and storage_controller's notify-attach and
+// notify-safekeepers hooks. Handlers translate between Neon's wire
+// contracts (libs/neon) and the control services (libs/control); they
+// hold no business logic of their own.
 package hook
 
 import (
@@ -44,7 +45,8 @@ type Config struct {
 	// ProxyToken is the bearer token the proxy sends
 	// (NEON_PROXY_TO_CONTROLPLANE_TOKEN).
 	ProxyToken string
-	// Storcon, if set, serves storage_controller's notify-attach hook.
+	// Storcon, if set, serves storage_controller's notify-attach and
+	// notify-safekeepers hooks.
 	Storcon *StorconHook
 	// Middleware, if set, wraps every route where it is registered, so
 	// the request carries its pattern (telemetry.HTTPMiddleware). It sits
@@ -71,8 +73,8 @@ func New(cfg Config) (*Handler, error) {
 		return nil, errors.New("hook: JWKS has no keys")
 	case cfg.ProxyToken == "":
 		return nil, errors.New("hook: ProxyToken is required")
-	case cfg.Storcon != nil && (cfg.Storcon.Attacher == nil || cfg.Storcon.Nodes == nil || cfg.Storcon.Token == ""):
-		return nil, errors.New("hook: Storcon needs Attacher, Nodes and Token")
+	case cfg.Storcon != nil && (cfg.Storcon.Notifier == nil || cfg.Storcon.Nodes == nil || cfg.Storcon.Token == ""):
+		return nil, errors.New("hook: Storcon needs Notifier, Nodes and Token")
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
@@ -106,6 +108,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	handle("GET "+ProxyPrefix+"/endpoints/{endpoint_id}/jwks", h.proxyAuth(h.endpointJWKS))
 	if h.cfg.Storcon != nil {
 		handle("PUT "+StorconPrefix+storcon.NotifyAttachPath, http.HandlerFunc(h.notifyAttach))
+		handle("PUT "+StorconPrefix+storcon.NotifySafekeepersPath, http.HandlerFunc(h.notifySafekeepers))
 	}
 }
 

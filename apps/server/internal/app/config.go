@@ -137,8 +137,9 @@ const (
 	// TopologyStatic puts every tenant on the one pageserver of
 	// --pageserver-url: the local single-pageserver setup.
 	TopologyStatic = "static"
-	// TopologyStorcon takes each tenant's pageservers from what
-	// storage_controller reports with notify-attach.
+	// TopologyStorcon takes each tenant's pageservers and each
+	// timeline's safekeepers from what storage_controller reports with
+	// notify-attach and notify-safekeepers.
 	TopologyStorcon = "storcon"
 )
 
@@ -152,15 +153,17 @@ type StorageConfig struct {
 	ControllerURL string
 	// Topology is TopologyStatic (default) or TopologyStorcon.
 	Topology string
-	// HookToken is the bearer token storage_controller sends to
-	// notify-attach (its --control-plane-jwt-token); TopologyStorcon only.
+	// HookToken is the bearer token storage_controller sends to its
+	// hooks (its --control-plane-jwt-token); TopologyStorcon only.
 	HookToken string
 	// PageserverURL is the pageserver's libpq address,
 	// postgresql://host:port. With TopologyStorcon it is optional: the
 	// fallback for tenants storage_controller has not reported yet.
 	PageserverURL string
 	PageserverID  uint64
-	// Safekeepers are "host:port" of the safekeepers.
+	// Safekeepers are "host:port" of the safekeepers. With
+	// TopologyStorcon they apply to timelines storage_controller has not
+	// reported safekeepers for.
 	Safekeepers []string
 }
 
@@ -197,8 +200,9 @@ func (c *Config) Validate() error {
 	case TopologyStatic:
 		need(c.Storage.PageserverURL != "", "pageserver URL (--pageserver-url)")
 	case TopologyStorcon:
-		// The api role serves notify-attach, which looks up pageservers
-		// in storage_controller's node registry.
+		// The api role serves notify-attach and notify-safekeepers, which
+		// look up pageservers and safekeepers in storage_controller's
+		// registries.
 		needStorcon = true
 		if c.Role.servesAPI() {
 			need(c.Storage.HookToken != "", "storage_controller hook token (PIGEON_STORCON_HOOK_TOKEN) for --topology storcon")

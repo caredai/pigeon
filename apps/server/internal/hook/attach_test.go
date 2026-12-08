@@ -22,7 +22,8 @@ import (
 
 const storconToken = "storcon-secret"
 
-// nodes is a hook.Nodes over a map; a missing node fails.
+// nodes is a hook.Nodes over a map; a missing node fails. A node serves
+// as a safekeeper too, at its libpq address.
 type nodes map[uint64]storcon.Node
 
 func (n nodes) GetNode(_ context.Context, id uint64) (*storcon.Node, error) {
@@ -33,13 +34,21 @@ func (n nodes) GetNode(_ context.Context, id uint64) (*storcon.Node, error) {
 	return &node, nil
 }
 
+func (n nodes) GetSafekeeper(ctx context.Context, id uint64) (*storcon.Safekeeper, error) {
+	node, err := n.GetNode(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &storcon.Safekeeper{ID: id, Host: node.ListenPgAddr, Port: int32(node.ListenPgPort)}, nil
+}
+
 func newAttachEnv(t *testing.T, ns nodes) (*env, *http.ServeMux) {
 	t.Helper()
 	e := newEnv(t, nil, nil)
 	h, err := hook.New(hook.Config{
 		Computes: e.cpu, Topology: testTopology, JWKS: crypto.JWKS{Keys: []crypto.JWK{e.signer.JWK()}},
 		ProxyToken: proxyToken, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Storcon: &hook.StorconHook{Attacher: e.svc, Nodes: ns, Token: storconToken},
+		Storcon: &hook.StorconHook{Notifier: e.svc, Nodes: ns, Token: storconToken},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +59,11 @@ func newAttachEnv(t *testing.T, ns nodes) (*env, *http.ServeMux) {
 }
 
 func put(mux *http.ServeMux, token, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPut, hook.StorconPrefix+storcon.NotifyAttachPath, strings.NewReader(body))
+	return putPath(mux, storcon.NotifyAttachPath, token, body)
+}
+
+func putPath(mux *http.ServeMux, path, token, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPut, hook.StorconPrefix+path, strings.NewReader(body))
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

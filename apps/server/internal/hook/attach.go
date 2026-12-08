@@ -15,27 +15,31 @@ import (
 
 // StorconPrefix is the base of storage_controller's compute hooks. Start
 // it with --control-plane-url http://<pigeon>/storcon; it appends
-// /notify-attach (storage_controller/src/compute_hook.rs).
+// /notify-attach and /notify-safekeepers
+// (storage_controller/src/compute_hook.rs).
 const StorconPrefix = "/storcon"
 
-// Attacher is the part of control.Service the notify-attach hook uses.
-type Attacher interface {
+// Notifier is the part of control.Service the storage_controller hooks
+// use.
+type Notifier interface {
 	NotifyAttach(ctx context.Context, ts core.TenantShards) (control.AttachResult, error)
+	NotifySafekeepers(ctx context.Context, ts core.TimelineSafekeepers) (control.SafekeepersResult, error)
 }
 
-var _ Attacher = (*control.Service)(nil)
+var _ Notifier = (*control.Service)(nil)
 
-// Nodes looks up a pageserver in storage_controller's node registry;
-// *storcon.Client implements it.
+// Nodes looks up pageservers and safekeepers in storage_controller's
+// registries; *storcon.Client implements it.
 type Nodes interface {
 	GetNode(ctx context.Context, id uint64) (*storcon.Node, error)
+	GetSafekeeper(ctx context.Context, id uint64) (*storcon.Safekeeper, error)
 }
 
 var _ Nodes = (*storcon.Client)(nil)
 
 // StorconHook configures the storage_controller hooks.
 type StorconHook struct {
-	Attacher Attacher
+	Notifier Notifier
 	Nodes    Nodes
 	// Token is the bearer token storage_controller sends: its
 	// --control-plane-jwt-token (CONTROL_PLANE_JWT_TOKEN).
@@ -68,13 +72,13 @@ func (h *Handler) notifyAttach(w http.ResponseWriter, r *http.Request) {
 	sc := h.cfg.Storcon
 	tok, ok := bearer(r)
 	if !ok || !tokenEqual(tok, sc.Token) {
-		h.cfg.Log.Warn("notify-attach: bad token")
+		h.cfg.Log.WarnContext(ctx, "notify-attach: bad token")
 		http.Error(w, "invalid token", http.StatusUnauthorized)
 		return
 	}
 	req, err := storcon.DecodeNotifyAttach(r.Body)
 	if err != nil {
-		h.cfg.Log.Warn("notify-attach: bad request", "err", err)
+		h.cfg.Log.WarnContext(ctx, "notify-attach: bad request", "err", err)
 		http.Error(w, err.Error(), storcon.HookStatus(err))
 		return
 	}
@@ -82,9 +86,9 @@ func (h *Handler) notifyAttach(w http.ResponseWriter, r *http.Request) {
 	ts, err := h.placement(ctx, &req)
 	if err == nil {
 		var res control.AttachResult
-		res, err = sc.Attacher.NotifyAttach(ctx, ts)
+		res, err = sc.Notifier.NotifyAttach(ctx, ts)
 		if err == nil {
-			log.Info("notify-attach", "shards", len(ts.Shards), "moved", res.Moved, "operations", len(res.Operations))
+			log.InfoContext(ctx, "notify-attach", "shards", len(ts.Shards), "moved", res.Moved, "operations", len(res.Operations))
 			w.WriteHeader(http.StatusOK)
 			return
 		}
@@ -93,7 +97,7 @@ func (h *Handler) notifyAttach(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	status := storcon.HookStatus(err)
-	log.Error("notify-attach failed", "status", status, "err", err)
+	log.ErrorContext(ctx, "notify-attach failed", "status", status, "err", err)
 	http.Error(w, err.Error(), status)
 }
 

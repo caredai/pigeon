@@ -131,7 +131,7 @@ func TestNewChecksConfig(t *testing.T) {
 		"no keys":     func(c *hook.Config) { c.JWKS = crypto.JWKS{} },
 		"no token":    func(c *hook.Config) { c.ProxyToken = "" },
 		"storcon without a token": func(c *hook.Config) {
-			c.Storcon = &hook.StorconHook{Attacher: control.New(controltest.NewStore(), &controltest.Jobs{}, control.Config{}), Nodes: nodes{}}
+			c.Storcon = &hook.StorconHook{Notifier: control.New(controltest.NewStore(), &controltest.Jobs{}, control.Config{}), Nodes: nodes{}}
 		},
 	} {
 		c := ok
@@ -162,7 +162,7 @@ func TestMiddlewareWrapsEveryRoute(t *testing.T) {
 	h, err := hook.New(hook.Config{
 		Computes: e.cpu, Topology: testTopology, JWKS: crypto.JWKS{Keys: []crypto.JWK{e.signer.JWK()}},
 		ProxyToken: proxyToken, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Storcon: &hook.StorconHook{Attacher: e.svc, Nodes: nodes{}, Token: storconToken},
+		Storcon: &hook.StorconHook{Notifier: e.svc, Nodes: nodes{}, Token: storconToken},
 		Middleware: func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				patterns = append(patterns, r.Pattern)

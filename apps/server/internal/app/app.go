@@ -277,7 +277,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		}
 		if cfg.Storage.topologyKind() == TopologyStorcon {
 			hcfg.Storcon = &hook.StorconHook{
-				Attacher: svc,
+				Notifier: svc,
 				// storage_controller gives a notification 10 s
 				// (compute_hook.rs NOTIFY_REQUEST_TIMEOUT).
 				Nodes: &storcon.Client{
@@ -415,8 +415,9 @@ func openTracedPool(ctx context.Context, url string, tel *telemetry.Telemetry) (
 }
 
 // topology is where compute specs find each tenant's storage: the
-// static single-pageserver topology, or the placements storage_controller
-// reports with notify-attach, falling back to --pageserver-url if set.
+// static single-pageserver topology, or the placements and safekeepers
+// storage_controller reports with notify-attach and notify-safekeepers,
+// falling back to --pageserver-url and --safekeepers.
 func (s StorageConfig) topology(store core.Store) hook.Topology {
 	static := hook.StaticTopology{Safekeepers: s.Safekeepers}
 	if s.PageserverURL != "" {
@@ -425,7 +426,8 @@ func (s StorageConfig) topology(store core.Store) hook.Topology {
 	if s.topologyKind() == TopologyStatic {
 		return static
 	}
-	return hook.StoredTopology{Shards: control.NewPlacements(store), Static: static, Fallback: s.PageserverURL != ""}
+	placements := control.NewPlacements(store)
+	return hook.StoredTopology{Shards: placements, Safekeepers: placements, Static: static, Fallback: s.PageserverURL != ""}
 }
 
 func serve(ctx context.Context, cfg Config, log *slog.Logger, ln net.Listener, p *process) error {

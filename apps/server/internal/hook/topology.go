@@ -46,16 +46,28 @@ type ShardSource interface {
 
 var _ ShardSource = control.Placements{}
 
+// SafekeeperSource reads the safekeepers storage_controller reported with
+// notify-safekeepers; control.Placements implements it.
+type SafekeeperSource interface {
+	TimelineSafekeepers(ctx context.Context, timeline pgident.TimelineID) (core.TimelineSafekeepers, error)
+}
+
+var _ SafekeeperSource = control.Placements{}
+
 // StoredTopology takes each tenant's pageservers from the placement
-// storage_controller reported with notify-attach (architecture §5.1). The
-// safekeepers and the storage token still come from Static: Pigeon does
-// not consume notify-safekeepers. A tenant with no placement yet gets
-// Static's pageservers if Fallback is set, and an error otherwise (the
-// spec pull answers 503, apply_config retries).
+// storage_controller reported with notify-attach, and, if Safekeepers is
+// set, each timeline's safekeepers and their generation from
+// notify-safekeepers (architecture §5.1). A tenant with no placement yet
+// gets Static's pageservers if Fallback is set, and an error otherwise
+// (the spec pull answers 503, apply_config retries). A timeline with no
+// reported safekeepers gets Static's, without a generation: that is a
+// timeline whose membership storage_controller has never changed, or
+// one it does not manage. The storage token always comes from Static.
 type StoredTopology struct {
-	Shards   ShardSource
-	Static   StaticTopology
-	Fallback bool
+	Shards      ShardSource
+	Safekeepers SafekeeperSource
+	Static      StaticTopology
+	Fallback    bool
 }
 
 // Storage implements Topology.
@@ -64,18 +76,29 @@ func (t StoredTopology) Storage(ctx context.Context, tenant pgident.TenantID, ti
 	ts, err := t.Shards.TenantShards(ctx, tenant)
 	switch {
 	case errors.Is(err, core.ErrNotFound) && t.Fallback:
-		return st, nil
 	case errors.Is(err, core.ErrNotFound):
 		return Storage{}, fmt.Errorf("storage_controller has not reported where tenant %s is attached", tenant)
 	case err != nil:
 		return Storage{}, err
+	default:
+		st.Pageservers = make([]computespec.Shard, 0, len(ts.Shards))
+		for _, sh := range ts.Shards {
+			st.Pageservers = append(st.Pageservers, computespec.Shard{
+				Number: sh.Number, Count: ts.Count, PageserverID: sh.NodeID, LibpqURL: sh.PageserverURL,
+			})
+		}
+		st.StripeSize = ts.StripeSize
 	}
-	st.Pageservers = make([]computespec.Shard, 0, len(ts.Shards))
-	for _, sh := range ts.Shards {
-		st.Pageservers = append(st.Pageservers, computespec.Shard{
-			Number: sh.Number, Count: ts.Count, PageserverID: sh.NodeID, LibpqURL: sh.PageserverURL,
-		})
+	if t.Safekeepers == nil {
+		return st, nil
 	}
-	st.StripeSize = ts.StripeSize
+	sks, err := t.Safekeepers.TimelineSafekeepers(ctx, timeline)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+	case err != nil:
+		return Storage{}, err
+	default:
+		st.Safekeepers, st.SafekeepersGeneration = sks.Addrs(), sks.Generation
+	}
 	return st, nil
 }

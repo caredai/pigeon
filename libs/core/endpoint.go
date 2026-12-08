@@ -51,8 +51,10 @@ func (s ComputeState) CanTransition(next ComputeState) bool {
 	return false
 }
 
-// IsRunning reports whether a compute VM may exist in state s and so counts
-// toward max_active_computes (for non-default branches).
+// IsRunning reports whether a compute counts toward max_active_computes (for
+// non-default branches). A failed compute is not counted, but its VM may
+// still exist: it keeps its ComputeID until the reaper moves it through
+// suspending to idle.
 func (s ComputeState) IsRunning() bool {
 	switch s {
 	case ComputeStarting, ComputeActive, ComputeRestarting, ComputeSuspending:

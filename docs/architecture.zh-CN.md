@@ -231,7 +231,7 @@ Project (1:1 Neon Tenant, pg_version 创建后不可变且当前只接受 19, re
 
 ### 4.4 Compute 生命周期
 
-- **状态**：`init → starting → active → suspending → idle`，以及 `restarting`、`failed`；每次状态迁移递增 `generation`，ComputeSpec 下发、挂起、唤醒都携带 generation 以防并发竞态（例如挂起与 Proxy 唤醒交错）。每次启动生成新的 `compute_id`，旧 `compute_id` 的 Spec 请求与回调一律拒绝。
+- **状态**：`init → starting → active → suspending → idle`，以及 `restarting`、`failed`；每次状态迁移递增 `generation`，ComputeSpec 下发、挂起、唤醒都携带 generation 以防并发竞态（例如挂起与 Proxy 唤醒交错）。每次启动生成新的 `compute_id`，旧 `compute_id` 的 Spec 请求与回调一律拒绝。`failed` 状态的 Endpoint 保留 `compute_id`，因为其 NeonVM 可能仍在：由后台 worker 经部分索引 `endpoints_failed_idx` 扫描并回收（`failed → suspending → idle`），不等下次唤醒。
 - **Spec 下发**：NeonVM 内的 `compute_ctl` 以 `--control-plane-uri` + `--compute-id` 启动，主动拉取 `GET /compute/api/v2/computes/{compute_id}/spec`（Bearer 令牌），Pigeon 返回 `{spec, status: "attached", compute_ctl_config: {jwks, tls}}`；运行中的变更通过 `POST /configure {spec}` 推送。`/configure` **只做 reload**，任何需重启参数都必须走 Pigeon 的重启 Operation。
 - **唤醒路径必须同步**：Proxy `wake_compute` 不经 River 队列，由 API 进程直接调用 `ComputeRuntime`，并按 `endpoint_id` 做 singleflight 合并；目标是数百毫秒级冷启动。Proxy 自身对唤醒失败最多重试 8 次（100 ms 起、指数 1.6），Pigeon 在 Compute 仍在启动时应阻塞等待就绪而非过早返回地址。返回地址使用 NeonVM `status.extraNetIP`（`-pooler` 端点返回 `:6432`，否则 `:5432`）。唤醒后立即以 `min_cu` 起步。
 - **挂起判定**：`compute_ctl` 每 500 ms 更新一次 `last_active`（已内置豁免：客户端连接、`application_name != 'walproposer'` 的 walsender、活跃订阅、autovacuum worker），Pigeon 只需轮询 `GET /status` 并比较 `last_active` 与 `suspend_timeout_seconds`。`compute_ctl` **不会自行挂起**，判定与执行均由 Pigeon 负责：`POST /terminate?mode=fast`（返回最终 LSN）→ 删除 NeonVM → 递增 generation。

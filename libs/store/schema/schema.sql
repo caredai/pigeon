@@ -92,6 +92,9 @@ CREATE UNIQUE INDEX endpoints_compute_idx ON endpoints (compute_id) WHERE comput
 CREATE INDEX endpoints_project_idx ON endpoints (project_id) WHERE deleted_at IS NULL;
 -- The scale-to-zero worker scans running computes.
 CREATE INDEX endpoints_running_idx ON endpoints (state) WHERE state IN ('starting', 'active', 'restarting', 'suspending');
+-- A failed compute keeps its compute_id because its VM may still exist; the
+-- reaper scans these and moves them through suspending to idle.
+CREATE INDEX endpoints_failed_idx ON endpoints (updated_at) WHERE state = 'failed';
 
 -- Branch-scoped roles. Only SCRAM-SHA-256 verifiers are stored.
 CREATE TABLE roles (

@@ -10,8 +10,8 @@ import (
 
 // ErrLocked means a conflicting Operation on the same project, branch or
 // endpoint is still unfinished. The API layer maps it to ABORTED (REST
-// 423 Locked); the client retries with exponential backoff. Errors carrying
-// it are *LockedError.
+// 409 Conflict); the client retries with exponential backoff. Errors
+// carrying it are *LockedError.
 var ErrLocked = errors.New("locked by a running operation")
 
 // LockedError lists the unfinished Operations that block a request.

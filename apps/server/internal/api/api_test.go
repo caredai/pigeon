@@ -78,7 +78,8 @@ func newClients(t *testing.T, token string, opts ...connect.ClientOption) *clien
 	t.Cleanup(srv.Close)
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Protocols = new(http.Protocols)
-	tr.Protocols.SetHTTP1(true)
+	// With HTTP/1 enabled too, the transport would use it for http://
+	// URLs; gRPC needs HTTP/2.
 	tr.Protocols.SetUnencryptedHTTP2(true)
 	hc := &http.Client{Transport: bearer{token, tr}}
 	return &clients{
@@ -149,6 +150,13 @@ func TestAuthentication(t *testing.T) {
 	if _, err := g.projects.ListProjects(ctx, req); err != nil {
 		t.Fatalf("grpc: %v", err)
 	}
+	// And over gRPC-Web, through the same transcoder.
+	w := newClients(t, testToken, connect.WithGRPCWeb())
+	if _, err := w.projects.ListProjects(ctx, req); err != nil {
+		t.Fatalf("grpc-web: %v", err)
+	}
+	_, err := newClients(t, "", connect.WithGRPC()).projects.ListProjects(ctx, req)
+	wantCode(t, "grpc without token", err, connect.CodeUnauthenticated)
 }
 
 func TestValidation(t *testing.T) {

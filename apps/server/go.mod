@@ -5,6 +5,7 @@ go 1.27
 require (
 	buf.build/go/protovalidate v1.4.1
 	connectrpc.com/connect v1.21.1
+	connectrpc.com/vanguard v0.4.0
 	github.com/caredai/pigeon/libs/cache v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/computeplan v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/control v0.0.0-00010101000000-000000000000
@@ -65,7 +66,7 @@ require (
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/exp v0.0.0-20260820142414-ca536658362e // indirect
 	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.47.0 // indirect
+	golang.org/x/sys v0.48.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261123191846-1e707ab9fbc2 // indirect

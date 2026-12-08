@@ -1,5 +1,8 @@
 // Package api serves Pigeon's public control API (libs/proto) over
-// Connect, gRPC and gRPC-Web (architecture §5.2). Handlers translate
+// Connect, gRPC, gRPC-Web and REST/JSON (architecture §5.2). REST requests
+// follow each method's google.api.http rule and are transcoded to Connect
+// by connectrpc.com/vanguard in front of the same handlers, so they pass
+// the same interceptors. Handlers translate
 // between the protobuf contract and control.Service; they hold no business
 // logic of their own. Every RPC is authenticated, its request validated
 // with protovalidate, and control's errors mapped to Connect codes.
@@ -7,11 +10,13 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
 	"buf.build/go/protovalidate"
 	"connectrpc.com/connect"
+	"connectrpc.com/vanguard"
 
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/access/v1/accessv1connect"
@@ -43,6 +48,9 @@ type Handler struct {
 	proxyDomain string
 	log         *slog.Logger
 	opts        []connect.HandlerOption
+	// routes maps mux patterns to the Connect handlers and the REST
+	// transcoder.
+	routes map[string]http.Handler
 }
 
 // New checks cfg and returns a Handler.
@@ -68,14 +76,41 @@ func New(cfg Config) (*Handler, error) {
 		validateInterceptor(v),
 		errorInterceptor(cfg.Log),
 	)}
+	type service struct {
+		path    string
+		handler http.Handler
+	}
+	services := []service{}
+	add := func(path string, handler http.Handler) { services = append(services, service{path, handler}) }
+	add(projectv1connect.NewProjectServiceHandler(projectServer{h}, h.opts...))
+	add(branchv1connect.NewBranchServiceHandler(branchServer{h}, h.opts...))
+	add(endpointv1connect.NewEndpointServiceHandler(endpointServer{h}, h.opts...))
+	add(operationv1connect.NewOperationServiceHandler(operationServer{h}, h.opts...))
+	add(accessv1connect.NewAccessServiceHandler(accessServer{h}, h.opts...))
+	vs := make([]*vanguard.Service, 0, len(services))
+	h.routes = map[string]http.Handler{}
+	for _, svc := range services {
+		vs = append(vs, vanguard.NewService(svc.path, svc.handler))
+		h.routes[svc.path] = svc.handler
+	}
+	t, err := vanguard.NewTranscoder(vs)
+	if err != nil {
+		return nil, fmt.Errorf("api: REST transcoding: %w", err)
+	}
+	// Every google.api.http path in libs/proto lives under /v1/projects.
+	h.routes["/v1/projects"], h.routes["/v1/projects/"] = t, t
 	return h, nil
 }
 
-// Register adds the services to mux.
+// Register adds the services to mux. Connect, gRPC and gRPC-Web reach the
+// Connect handlers directly under "/<service>/", as before. REST requests
+// under /v1/projects go to the Vanguard transcoder, which matches them
+// against the google.api.http rules and calls the same handlers over
+// Connect, so they pass the same interceptors. REST errors become a
+// google.rpc.Status JSON body with Vanguard's HTTP status for the code (for
+// example NOT_FOUND 404, ABORTED 409, UNAUTHENTICATED 401).
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.Handle(projectv1connect.NewProjectServiceHandler(projectServer{h}, h.opts...))
-	mux.Handle(branchv1connect.NewBranchServiceHandler(branchServer{h}, h.opts...))
-	mux.Handle(endpointv1connect.NewEndpointServiceHandler(endpointServer{h}, h.opts...))
-	mux.Handle(operationv1connect.NewOperationServiceHandler(operationServer{h}, h.opts...))
-	mux.Handle(accessv1connect.NewAccessServiceHandler(accessServer{h}, h.opts...))
+	for path, handler := range h.routes {
+		mux.Handle(path, handler)
+	}
 }

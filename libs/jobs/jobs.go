@@ -115,6 +115,7 @@ type PgxTx interface {
 // handlers, executes them; when it has periodic tasks, it runs them.
 type Client struct {
 	river *river.Client[pgx.Tx]
+	store core.Store
 	cfg   Config
 }
 
@@ -161,7 +162,7 @@ func New(pool *pgxpool.Pool, store core.Store, cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("jobs: %w", err)
 	}
-	return &Client{river: c, cfg: cfg}, nil
+	return &Client{river: c, store: store, cfg: cfg}, nil
 }
 
 // Enqueue implements core.Jobs. tx must implement PgxTx. A job whose
@@ -179,17 +180,26 @@ func (c *Client) Enqueue(ctx context.Context, tx core.Tx, jobs ...core.Operation
 			OperationID: j.OperationID, ProjectID: j.ProjectID, Action: j.Action,
 		}}
 	}
-	var ptx pgx.Tx
-	if p, ok := tx.(PgxTx); ok {
-		ptx = p.PgxTx()
-	}
-	if ptx == nil {
-		return fmt.Errorf("jobs: transaction %T has no pgx transaction", tx)
+	ptx, err := pgxTxOf(tx)
+	if err != nil {
+		return err
 	}
 	if _, err := c.river.InsertManyTx(ctx, ptx, params); err != nil {
 		return fmt.Errorf("jobs: enqueue: %w", err)
 	}
 	return nil
+}
+
+// pgxTxOf returns the pgx transaction under a Store transaction.
+func pgxTxOf(tx core.Tx) (pgx.Tx, error) {
+	var ptx pgx.Tx
+	if p, ok := tx.(PgxTx); ok {
+		ptx = p.PgxTx()
+	}
+	if ptx == nil {
+		return nil, fmt.Errorf("jobs: transaction %T has no pgx transaction", tx)
+	}
+	return ptx, nil
 }
 
 // Start begins executing jobs. It returns at once; Stop ends the work.

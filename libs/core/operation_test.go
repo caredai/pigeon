@@ -46,6 +46,12 @@ func TestOperationTransition(t *testing.T) {
 	if err := op.Transition(OperationRunning, t0); err == nil {
 		t.Fatal("finished → running allowed")
 	}
+	// The stuck-operation sweep may fail any unfinished Operation.
+	for _, s := range []OperationStatus{OperationScheduling, OperationRunning, OperationError, OperationCancelling} {
+		if !s.CanTransition(OperationFailed) {
+			t.Errorf("%s → failed refused", s)
+		}
+	}
 }
 
 func TestOperationHandlerErrors(t *testing.T) {

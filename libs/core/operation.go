@@ -44,9 +44,10 @@ func (s OperationStatus) IsSuccess() bool {
 // operationTransitions lists the allowed status changes. Running Operations
 // may be retried (error → running) by the job runner, and a handler may find
 // mid-run that there is nothing to do (running → skipped); terminal success
-// and failure are final.
+// and failure are final. Every unfinished status may go to failed: the
+// stuck-operation sweep fails an Operation whose job is gone.
 var operationTransitions = map[OperationStatus][]OperationStatus{
-	OperationScheduling: {OperationRunning, OperationSkipped, OperationCancelling, OperationCancelled},
+	OperationScheduling: {OperationRunning, OperationSkipped, OperationFailed, OperationCancelling, OperationCancelled},
 	OperationRunning:    {OperationFinished, OperationSkipped, OperationFailed, OperationError, OperationCancelling},
 	OperationError:      {OperationRunning, OperationFailed, OperationCancelled},
 	OperationCancelling: {OperationCancelled, OperationFinished, OperationFailed},

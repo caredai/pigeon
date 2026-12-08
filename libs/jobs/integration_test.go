@@ -260,3 +260,63 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+func TestIntegrationFailStuckOperations(t *testing.T) {
+	pool, schema := newPool(t)
+	ctx := context.Background()
+	s := newMemStore(pool)
+	c, err := New(pool, s, Config{Schema: schema, Now: func() time.Time { return testNow }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := testNow.Add(-time.Hour)
+	at := func(o *core.Operation, st core.OperationStatus, when time.Time) *core.Operation {
+		o.Status, o.CreatedAt, o.UpdatedAt = st, when, when
+		return o
+	}
+	// Jobs that will still run: an available one, and one River retries.
+	queued := at(op("01", "b1", core.ActionStartCompute), core.OperationRunning, old)
+	retrying := at(op("02", "b2", core.ActionStartCompute), core.OperationError, old)
+	// Jobs that will never run again.
+	completed := at(op("03", "b3", core.ActionStartCompute), core.OperationRunning, old)
+	discarded := at(op("04", "b4", core.ActionStartCompute), core.OperationCancelling, old)
+	if err := enqueue(ctx, s, c, queued, retrying, completed, discarded); err != nil {
+		t.Fatal(err)
+	}
+	table := pgx.Identifier{schema, "river_job"}.Sanitize()
+	for id, state := range map[string]string{"02": "retryable", "03": "completed", "04": "discarded"} {
+		_, err := pool.Exec(ctx, "UPDATE "+table+" SET state = $1::text::"+pgx.Identifier{schema, "river_job_state"}.Sanitize()+", finalized_at = CASE WHEN $1::text IN ('completed', 'discarded') THEN now() END WHERE args->>'operation_id' = $2", state, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No job at all: old, recent, and an old one that already finished.
+	gone := at(op("05", "b5", core.ActionStartCompute), core.OperationScheduling, old)
+	recent := at(op("06", "b6", core.ActionStartCompute), core.OperationRunning, testNow.Add(-time.Minute))
+	finished := at(op("07", "b7", core.ActionStartCompute), core.OperationFinished, old)
+	s.add(t, gone, recent, finished)
+
+	n, err := c.FailStuckOperations(ctx, 30*time.Minute)
+	if err != nil || n != 3 {
+		t.Fatalf("failed %d: %v", n, err)
+	}
+	want := map[string]core.OperationStatus{
+		"01": core.OperationRunning, "02": core.OperationError, "03": core.OperationFailed, "04": core.OperationFailed,
+		"05": core.OperationFailed, "06": core.OperationRunning, "07": core.OperationFinished,
+	}
+	for id, st := range want {
+		if got := s.get(id); got.Status != st {
+			t.Errorf("%s: %s, want %s", id, got.Status, st)
+		}
+	}
+	if got := s.get("03").Error; !strings.Contains(got, "stuck in running") || !strings.Contains(got, "its job is completed") {
+		t.Errorf("error %q", got)
+	}
+	if got := s.get("05").Error; !strings.Contains(got, "has no job") {
+		t.Errorf("error %q", got)
+	}
+	// Nothing left to do.
+	if n, err := c.FailStuckOperations(ctx, 30*time.Minute); err != nil || n != 0 {
+		t.Fatalf("again: %d %v", n, err)
+	}
+}

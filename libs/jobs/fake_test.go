@@ -117,6 +117,17 @@ func (tx *memTx) UpdateOperationStatus(_ context.Context, op *core.Operation, fr
 	return true, nil
 }
 
+func (tx *memTx) ListStaleOperations(_ context.Context, before time.Time, limit int) ([]core.Operation, error) {
+	var out []core.Operation
+	for _, id := range sortedIDs(tx.ops) {
+		if op := tx.ops[id]; !op.Status.IsTerminal() && op.UpdatedAt.Before(before) {
+			out = append(out, op)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b core.Operation) int { return a.UpdatedAt.Compare(b.UpdatedAt) })
+	return out[:min(len(out), limit)], nil
+}
+
 func (tx *memTx) HasEarlierUnfinishedOperation(_ context.Context, op *core.Operation) (bool, error) {
 	for _, o := range tx.ops {
 		if o.ProjectID == op.ProjectID && o.ID < op.ID && !o.Status.IsTerminal() &&

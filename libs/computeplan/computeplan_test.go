@@ -129,8 +129,8 @@ func TestPostgresSettings(t *testing.T) {
 	if s["max_connections"] != "901" || s["max_worker_processes"] != "17" || s["superuser_reserved_connections"] != "7" {
 		t.Errorf("settings = %v", s)
 	}
-	if s["io_method"] != "sync" {
-		t.Errorf("io_method = %q", s["io_method"])
+	if _, ok := s["io_method"]; ok {
+		t.Errorf("io_method = %q, want the PostgreSQL default", s["io_method"])
 	}
 	if s["maintenance_work_mem"] != "65536kB" {
 		t.Errorf("maintenance_work_mem = %s", s["maintenance_work_mem"])

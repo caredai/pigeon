@@ -88,18 +88,13 @@ func PgBouncerSettings(b Bounds) map[string]string {
 }
 
 // PostgresSettings are the platform GUCs for ComputeSpec cluster.settings:
-// the CU-derived ones plus io_method. All but maintenance_work_mem need a
-// restart to change (see RequiresRestart). Values use PostgreSQL units: kB
-// for memory.
+// the CU-derived ones. All but maintenance_work_mem need a restart to change
+// (see RequiresRestart). Values use PostgreSQL units: kB for memory.
 //
-// io_method is "sync" because only then do PG 19 read streams issue
-// smgrprefetch advice, which the neon smgr turns into pipelined pageserver
-// requests; under "worker" neon_startreadv reads synchronously and read
-// streams (bitmap heap scans, sequential scans, VACUUM) get no prefetch.
-// Measured on v19 on 2026-12-08: a cold bitmap heap scan had 0 prefetch hits
-// under worker and was about 20 % slower even against a local pageserver.
-// Revisit when the neon smgr gets an asynchronous smgr_startreadv (PG 19
-// task N9).
+// io_method stays at PG 19's default, worker: the neon smgr declares that it
+// reads synchronously, so the buffer manager gives relations it owns the
+// io_method=sync read path (prefetch advice, then the read) under any
+// io_method, and only local files go to the I/O workers (PG 19 task N9).
 func PostgresSettings(b Bounds, l Limits) map[string]string {
 	s := map[string]string{
 		"max_connections":                strconv.Itoa(MaxConnections(b)),
@@ -107,7 +102,6 @@ func PostgresSettings(b Bounds, l Limits) map[string]string {
 		"max_worker_processes":           strconv.Itoa(MaxWorkerProcesses(b)),
 		"shared_buffers":                 strconv.FormatInt(SharedBuffersBytes(b, l)/kiB, 10) + "kB",
 		"maintenance_work_mem":           strconv.FormatInt(MaintenanceWorkMemKB(b), 10) + "kB",
-		"io_method":                      "sync",
 	}
 	if lfc := MaxFileCacheBytes(b, l); lfc > 0 {
 		s["neon.max_file_cache_size"] = strconv.FormatInt(lfc/miB, 10) + "MB"

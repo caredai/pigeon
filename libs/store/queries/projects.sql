@@ -25,3 +25,8 @@ WHERE id = @id AND deleted_at IS NULL;
 
 -- name: ListProjectsToPurge :many
 SELECT id, tenant_id FROM projects WHERE deleted_at < @before ORDER BY deleted_at LIMIT @batch;
+
+-- name: UpdateProject :execrows
+UPDATE projects
+SET name = @name, history_retention_seconds = @history_retention_seconds, limits = @limits, defaults = @defaults, updated_at = @updated_at
+WHERE id = @id AND deleted_at IS NULL;

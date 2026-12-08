@@ -270,3 +270,33 @@ func (q *Queries) SwapBranchTimeline(ctx context.Context, arg SwapBranchTimeline
 	}
 	return result.RowsAffected(), nil
 }
+
+const updateBranch = `-- name: UpdateBranch :execrows
+UPDATE branches
+SET name = $1, protected = $2, expires_at = $3, ttl_seconds = $4, updated_at = $5
+WHERE id = $6 AND deleted_at IS NULL
+`
+
+type UpdateBranchParams struct {
+	Name       string
+	Protected  bool
+	ExpiresAt  *time.Time
+	TtlSeconds *int64
+	UpdatedAt  time.Time
+	ID         uuid.UUID
+}
+
+func (q *Queries) UpdateBranch(ctx context.Context, arg UpdateBranchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateBranch,
+		arg.Name,
+		arg.Protected,
+		arg.ExpiresAt,
+		arg.TtlSeconds,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

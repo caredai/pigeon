@@ -30,3 +30,18 @@ WHERE e.project_id = @project_id AND e.deleted_at IS NULL AND NOT b.is_default
 -- name: InsertComputeEvent :exec
 INSERT INTO compute_events (id, project_id, branch_id, endpoint_id, compute_id, kind, cu, at)
 VALUES (@id, @project_id, @branch_id, @endpoint_id, @compute_id, @kind, @cu, @at);
+
+-- All of a project's live endpoints, or only one branch's.
+-- name: ListEndpoints :many
+SELECT * FROM endpoints
+WHERE project_id = @project_id AND deleted_at IS NULL
+  AND (sqlc.narg(branch_id)::uuid IS NULL OR branch_id = sqlc.narg(branch_id))
+ORDER BY id;
+
+-- name: UpdateEndpointSettings :execrows
+UPDATE endpoints
+SET min_cu = @min_cu, max_cu = @max_cu, suspend_timeout_seconds = @suspend_timeout_seconds, updated_at = @updated_at
+WHERE id = @id AND deleted_at IS NULL;
+
+-- name: SoftDeleteEndpoint :execrows
+UPDATE endpoints SET deleted_at = @deleted_at, updated_at = @deleted_at WHERE id = @id AND deleted_at IS NULL;

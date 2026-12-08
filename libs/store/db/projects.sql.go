@@ -189,6 +189,36 @@ func (q *Queries) SoftDeleteProject(ctx context.Context, arg SoftDeleteProjectPa
 	return result.RowsAffected(), nil
 }
 
+const updateProject = `-- name: UpdateProject :execrows
+UPDATE projects
+SET name = $1, history_retention_seconds = $2, limits = $3, defaults = $4, updated_at = $5
+WHERE id = $6 AND deleted_at IS NULL
+`
+
+type UpdateProjectParams struct {
+	Name                    string
+	HistoryRetentionSeconds int64
+	Limits                  []byte
+	Defaults                []byte
+	UpdatedAt               time.Time
+	ID                      uuid.UUID
+}
+
+func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateProject,
+		arg.Name,
+		arg.HistoryRetentionSeconds,
+		arg.Limits,
+		arg.Defaults,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateProjectLimits = `-- name: UpdateProjectLimits :exec
 UPDATE projects SET limits = $1, updated_at = $2 WHERE id = $3
 `

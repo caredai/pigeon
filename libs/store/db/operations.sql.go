@@ -174,7 +174,10 @@ func (q *Queries) ListUnfinishedOperations(ctx context.Context, projectID uuid.U
 const putIdempotencyKey = `-- name: PutIdempotencyKey :execrows
 INSERT INTO idempotency_keys (principal, key, request_hash, response, created_at, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6)
-ON CONFLICT DO NOTHING
+ON CONFLICT (principal, key) DO UPDATE
+SET request_hash = excluded.request_hash, response = excluded.response,
+    created_at = excluded.created_at, expires_at = excluded.expires_at
+WHERE idempotency_keys.expires_at <= excluded.created_at
 `
 
 type PutIdempotencyKeyParams struct {
@@ -186,6 +189,8 @@ type PutIdempotencyKeyParams struct {
 	ExpiresAt   time.Time
 }
 
+// Inserts a key, or takes over an expired one that was not purged yet.
+// Returns 0 rows if a live record holds the key.
 func (q *Queries) PutIdempotencyKey(ctx context.Context, arg PutIdempotencyKeyParams) (int64, error) {
 	result, err := q.db.Exec(ctx, putIdempotencyKey,
 		arg.Principal,

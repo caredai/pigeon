@@ -22,10 +22,15 @@ SELECT * FROM operations
 WHERE project_id = @project_id AND status IN ('scheduling', 'running', 'error', 'cancelling')
 ORDER BY id;
 
+-- Inserts a key, or takes over an expired one that was not purged yet.
+-- Returns 0 rows if a live record holds the key.
 -- name: PutIdempotencyKey :execrows
 INSERT INTO idempotency_keys (principal, key, request_hash, response, created_at, expires_at)
 VALUES (@principal, @key, @request_hash, @response, @created_at, @expires_at)
-ON CONFLICT DO NOTHING;
+ON CONFLICT (principal, key) DO UPDATE
+SET request_hash = excluded.request_hash, response = excluded.response,
+    created_at = excluded.created_at, expires_at = excluded.expires_at
+WHERE idempotency_keys.expires_at <= excluded.created_at;
 
 -- name: GetIdempotencyKey :one
 SELECT * FROM idempotency_keys WHERE principal = @principal AND key = @key AND expires_at > @now;

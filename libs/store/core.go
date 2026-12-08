@@ -1,0 +1,718 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/caredai/pigeon/libs/computeplan"
+	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/pgident"
+	"github.com/caredai/pigeon/libs/store/db"
+)
+
+// CoreStore implements core.Store over a pgx pool.
+type CoreStore struct {
+	pool *pgxpool.Pool
+}
+
+var _ core.Store = (*CoreStore)(nil)
+
+// NewCoreStore returns a core.Store over pool.
+func NewCoreStore(pool *pgxpool.Pool) *CoreStore { return &CoreStore{pool: pool} }
+
+// InTx implements core.Store.
+func (s *CoreStore) InTx(ctx context.Context, fn func(core.Tx) error) error {
+	return s.run(ctx, pgx.TxOptions{}, fn)
+}
+
+// ReadTx implements core.Store.
+func (s *CoreStore) ReadTx(ctx context.Context, fn func(core.Tx) error) error {
+	return s.run(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly}, fn)
+}
+
+func (s *CoreStore) run(ctx context.Context, opts pgx.TxOptions, fn func(core.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
+		return fn(&Tx{tx: tx, q: db.New(tx)})
+	})
+}
+
+// Tx implements core.Tx. PgxTx exposes the driver transaction so a
+// core.Jobs implementation (River) can insert jobs in it.
+type Tx struct {
+	tx pgx.Tx
+	q  *db.Queries
+}
+
+var _ core.Tx = (*Tx)(nil)
+
+// PgxTx returns the underlying transaction.
+func (t *Tx) PgxTx() pgx.Tx { return t.tx }
+
+// mapErr turns driver errors into core errors.
+func mapErr(err error, format string, args ...any) error {
+	if err == nil {
+		return nil
+	}
+	what := fmt.Sprintf(format, args...)
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return fmt.Errorf("store: %s: %w", what, core.ErrNotFound)
+	case errors.As(err, &pgErr) && pgErr.Code == "23505":
+		return fmt.Errorf("store: %s: %w: %s", what, core.ErrAlreadyExists, pgErr.ConstraintName)
+	}
+	return fmt.Errorf("store: %s: %w", what, err)
+}
+
+// affected maps "no row changed" to ErrNotFound.
+func affected(n int64, err error, format string, args ...any) error {
+	if err != nil {
+		return mapErr(err, format, args...)
+	}
+	if n == 0 {
+		return fmt.Errorf("store: %s: %w", fmt.Sprintf(format, args...), core.ErrNotFound)
+	}
+	return nil
+}
+
+// parseID parses a Pigeon UUID. A malformed ID cannot exist, so lookups
+// report it as ErrNotFound.
+func parseID(kind, s string) (uuid.UUID, error) {
+	id, err := uuid.Parse(s)
+	if err != nil {
+		return uuid.UUID{}, fmt.Errorf("store: %s %q: %w", kind, s, core.ErrNotFound)
+	}
+	return id, nil
+}
+
+func optID(s string) (*uuid.UUID, error) {
+	if s == "" {
+		return nil, nil
+	}
+	id, err := uuid.Parse(s)
+	if err != nil {
+		return nil, fmt.Errorf("store: invalid ID %q: %w", s, err)
+	}
+	return &id, nil
+}
+
+func idString(id *uuid.UUID) string {
+	if id == nil {
+		return ""
+	}
+	return id.String()
+}
+
+func optString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func derefString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// limitsJSON is the stored form of core.ProjectLimits (projects.limits).
+// Durations are seconds.
+type limitsJSON struct {
+	MinCU                    float64 `json:"min_cu"`
+	MaxCU                    float64 `json:"max_cu"`
+	AllowFixedSizeCompute    bool    `json:"allow_fixed_size_compute"`
+	SuspendTimeoutMinSeconds int64   `json:"suspend_timeout_min_seconds"`
+	SuspendTimeoutMaxSeconds int64   `json:"suspend_timeout_max_seconds"`
+	AllowDisableSuspend      bool    `json:"allow_disable_suspend"`
+	MaxActiveComputes        int     `json:"max_active_computes"`
+	HistoryRetentionMaxSecs  int64   `json:"history_retention_max_seconds"`
+	StorageQuotaBytes        int64   `json:"storage_quota_bytes"`
+	MaxSchemaOnlyBranchBytes int64   `json:"max_schema_only_branch_bytes"`
+	MaxBranches              int     `json:"max_branches"`
+	MaxUnarchivedBranches    int     `json:"max_unarchived_branches"`
+	MaxRootBranches          int     `json:"max_root_branches"`
+	MaxReadReplicasPerBranch int     `json:"max_read_replicas_per_branch"`
+	MaxRolesPerBranch        int     `json:"max_roles_per_branch"`
+	Suspended                bool    `json:"suspended"`
+}
+
+// defaultsJSON is the stored form of core.ProjectDefaults (projects.defaults).
+type defaultsJSON struct {
+	MinCU                 float64 `json:"min_cu"`
+	MaxCU                 float64 `json:"max_cu"`
+	SuspendTimeoutSeconds int64   `json:"suspend_timeout_seconds"`
+}
+
+// utc normalizes a timestamp read from PostgreSQL (pgx returns local time)
+// to UTC, the zone control writes.
+func utc(t time.Time) time.Time { return t.UTC() }
+
+func utcPtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
+}
+
+func seconds(d time.Duration) int64 { return int64(d / time.Second) }
+
+func fromSeconds(s int64) time.Duration { return time.Duration(s) * time.Second }
+
+func encodeLimits(l core.ProjectLimits) ([]byte, error) {
+	return json.Marshal(limitsJSON{
+		MinCU: float64(l.MinCU), MaxCU: float64(l.MaxCU), AllowFixedSizeCompute: l.AllowFixedSizeCompute,
+		SuspendTimeoutMinSeconds: seconds(l.SuspendTimeoutMin), SuspendTimeoutMaxSeconds: seconds(l.SuspendTimeoutMax),
+		AllowDisableSuspend: l.AllowDisableSuspend, MaxActiveComputes: l.MaxActiveComputes,
+		HistoryRetentionMaxSecs: seconds(l.HistoryRetentionMax), StorageQuotaBytes: l.StorageQuotaBytes,
+		MaxSchemaOnlyBranchBytes: l.MaxSchemaOnlyBranchBytes, MaxBranches: l.MaxBranches,
+		MaxUnarchivedBranches: l.MaxUnarchivedBranches, MaxRootBranches: l.MaxRootBranches,
+		MaxReadReplicasPerBranch: l.MaxReadReplicasPerBranch, MaxRolesPerBranch: l.MaxRolesPerBranch,
+		Suspended: l.Suspended,
+	})
+}
+
+func decodeLimits(b []byte) (core.ProjectLimits, error) {
+	var j limitsJSON
+	if err := json.Unmarshal(b, &j); err != nil {
+		return core.ProjectLimits{}, fmt.Errorf("store: decode limits: %w", err)
+	}
+	return core.ProjectLimits{
+		MinCU: computeplan.CU(j.MinCU), MaxCU: computeplan.CU(j.MaxCU), AllowFixedSizeCompute: j.AllowFixedSizeCompute,
+		SuspendTimeoutMin: fromSeconds(j.SuspendTimeoutMinSeconds), SuspendTimeoutMax: fromSeconds(j.SuspendTimeoutMaxSeconds),
+		AllowDisableSuspend: j.AllowDisableSuspend, MaxActiveComputes: j.MaxActiveComputes,
+		HistoryRetentionMax: fromSeconds(j.HistoryRetentionMaxSecs), StorageQuotaBytes: j.StorageQuotaBytes,
+		MaxSchemaOnlyBranchBytes: j.MaxSchemaOnlyBranchBytes, MaxBranches: j.MaxBranches,
+		MaxUnarchivedBranches: j.MaxUnarchivedBranches, MaxRootBranches: j.MaxRootBranches,
+		MaxReadReplicasPerBranch: j.MaxReadReplicasPerBranch, MaxRolesPerBranch: j.MaxRolesPerBranch,
+		Suspended: j.Suspended,
+	}, nil
+}
+
+func encodeDefaults(d core.ProjectDefaults) ([]byte, error) {
+	return json.Marshal(defaultsJSON{
+		MinCU: float64(d.Bounds.Min), MaxCU: float64(d.Bounds.Max), SuspendTimeoutSeconds: d.SuspendTimeoutSeconds,
+	})
+}
+
+func decodeDefaults(b []byte) (core.ProjectDefaults, error) {
+	var j defaultsJSON
+	if err := json.Unmarshal(b, &j); err != nil {
+		return core.ProjectDefaults{}, fmt.Errorf("store: decode defaults: %w", err)
+	}
+	return core.ProjectDefaults{
+		Bounds:                computeplan.Bounds{Min: computeplan.CU(j.MinCU), Max: computeplan.CU(j.MaxCU)},
+		SuspendTimeoutSeconds: j.SuspendTimeoutSeconds,
+	}, nil
+}
+
+func toProject(r db.Project) (core.Project, error) {
+	tenant, err := pgident.ParseTenantID(r.TenantID)
+	if err != nil {
+		return core.Project{}, fmt.Errorf("store: project %s: %w", r.ID, err)
+	}
+	limits, err := decodeLimits(r.Limits)
+	if err != nil {
+		return core.Project{}, err
+	}
+	defaults, err := decodeDefaults(r.Defaults)
+	if err != nil {
+		return core.Project{}, err
+	}
+	return core.Project{
+		ID:               r.ID.String(),
+		Name:             r.Name,
+		RegionID:         r.RegionID,
+		TenantID:         tenant,
+		PgVersion:        int(r.PgVersion),
+		HistoryRetention: fromSeconds(r.HistoryRetentionSeconds),
+		Limits:           limits,
+		Defaults:         defaults,
+		CreatedAt:        utc(r.CreatedAt),
+		UpdatedAt:        utc(r.UpdatedAt),
+		DeletedAt:        utcPtr(r.DeletedAt),
+	}, nil
+}
+
+// CreateProject implements core.Tx.
+func (t *Tx) CreateProject(ctx context.Context, p *core.Project) error {
+	id, err := uuid.Parse(p.ID)
+	if err != nil {
+		return fmt.Errorf("store: project ID: %w", err)
+	}
+	limits, err := encodeLimits(p.Limits)
+	if err != nil {
+		return err
+	}
+	defaults, err := encodeDefaults(p.Defaults)
+	if err != nil {
+		return err
+	}
+	return mapErr(t.q.CreateProject(ctx, db.CreateProjectParams{
+		ID: id, Name: p.Name, RegionID: p.RegionID, TenantID: p.TenantID.String(), PgVersion: int32(p.PgVersion),
+		HistoryRetentionSeconds: seconds(p.HistoryRetention), Limits: limits, Defaults: defaults, CreatedAt: p.CreatedAt,
+	}), "create project %s", p.ID)
+}
+
+// GetProject implements core.Tx.
+func (t *Tx) GetProject(ctx context.Context, id string) (core.Project, error) {
+	uid, err := parseID("project", id)
+	if err != nil {
+		return core.Project{}, err
+	}
+	r, err := t.q.GetProject(ctx, uid)
+	if err != nil {
+		return core.Project{}, mapErr(err, "project %s", id)
+	}
+	return toProject(r)
+}
+
+// LockProject implements core.Tx with SELECT … FOR UPDATE.
+func (t *Tx) LockProject(ctx context.Context, id string) (core.Project, error) {
+	uid, err := parseID("project", id)
+	if err != nil {
+		return core.Project{}, err
+	}
+	r, err := t.q.GetProjectForUpdate(ctx, uid)
+	if err != nil {
+		return core.Project{}, mapErr(err, "lock project %s", id)
+	}
+	return toProject(r)
+}
+
+// ListProjects implements core.Tx.
+func (t *Tx) ListProjects(ctx context.Context, p core.ListProjectsParams) ([]core.Project, error) {
+	after := uuid.Nil
+	if p.AfterID != "" {
+		var err error
+		if after, err = uuid.Parse(p.AfterID); err != nil {
+			return nil, fmt.Errorf("store: page token: %w", core.ErrInvalidArgument)
+		}
+	}
+	rows, err := t.q.ListProjects(ctx, db.ListProjectsParams{AfterID: after, ShowDeleted: p.ShowDeleted, PageSize: int32(p.Limit)})
+	if err != nil {
+		return nil, mapErr(err, "list projects")
+	}
+	out := make([]core.Project, 0, len(rows))
+	for _, r := range rows {
+		p, err := toProject(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// UpdateProject implements core.Tx.
+func (t *Tx) UpdateProject(ctx context.Context, p *core.Project) error {
+	id, err := parseID("project", p.ID)
+	if err != nil {
+		return err
+	}
+	limits, err := encodeLimits(p.Limits)
+	if err != nil {
+		return err
+	}
+	defaults, err := encodeDefaults(p.Defaults)
+	if err != nil {
+		return err
+	}
+	n, err := t.q.UpdateProject(ctx, db.UpdateProjectParams{
+		Name: p.Name, HistoryRetentionSeconds: seconds(p.HistoryRetention), Limits: limits, Defaults: defaults,
+		UpdatedAt: p.UpdatedAt, ID: id,
+	})
+	return affected(n, err, "update project %s", p.ID)
+}
+
+// SoftDeleteProject implements core.Tx.
+func (t *Tx) SoftDeleteProject(ctx context.Context, id string, at time.Time) error {
+	uid, err := parseID("project", id)
+	if err != nil {
+		return err
+	}
+	n, err := t.q.SoftDeleteProject(ctx, db.SoftDeleteProjectParams{DeletedAt: &at, ID: uid})
+	return affected(n, err, "delete project %s", id)
+}
+
+// CreateTimeline implements core.Tx.
+func (t *Tx) CreateTimeline(ctx context.Context, tl *core.Timeline) error {
+	pid, err := uuid.Parse(tl.ProjectID)
+	if err != nil {
+		return fmt.Errorf("store: project ID: %w", err)
+	}
+	arg := db.CreateTimelineParams{TimelineID: tl.ID.String(), ProjectID: pid, CreatedAt: tl.CreatedAt}
+	if !tl.AncestorTimelineID.IsZero() {
+		anc, lsn := tl.AncestorTimelineID.String(), int64(tl.AncestorLsn)
+		arg.AncestorTimelineID, arg.AncestorLsn = &anc, &lsn
+	}
+	return mapErr(t.q.CreateTimeline(ctx, arg), "create timeline %s", tl.ID)
+}
+
+func toBranch(r db.Branch) (core.Branch, error) {
+	tl, err := pgident.ParseTimelineID(r.CurrentTimelineID)
+	if err != nil {
+		return core.Branch{}, fmt.Errorf("store: branch %s: %w", r.ID, err)
+	}
+	b := core.Branch{
+		ID:                r.ID.String(),
+		ProjectID:         r.ProjectID.String(),
+		Name:              r.Name,
+		Kind:              core.BranchKind(r.Kind),
+		ParentID:          idString(r.ParentID),
+		CurrentTimelineID: tl,
+		Default:           r.IsDefault,
+		Protected:         r.Protected,
+		Archived:          r.Archived,
+		ExpiresAt:         utcPtr(r.ExpiresAt),
+		CreatedAt:         utc(r.CreatedAt),
+		UpdatedAt:         utc(r.UpdatedAt),
+	}
+	if r.TtlSeconds != nil {
+		b.TTL = fromSeconds(*r.TtlSeconds)
+	}
+	return b, nil
+}
+
+func ttlSeconds(b *core.Branch) *int64 {
+	if b.ExpiresAt == nil {
+		return nil
+	}
+	s := seconds(b.TTL)
+	return &s
+}
+
+// CreateBranch implements core.Tx.
+func (t *Tx) CreateBranch(ctx context.Context, b *core.Branch) error {
+	id, err := uuid.Parse(b.ID)
+	if err != nil {
+		return fmt.Errorf("store: branch ID: %w", err)
+	}
+	pid, err := uuid.Parse(b.ProjectID)
+	if err != nil {
+		return fmt.Errorf("store: project ID: %w", err)
+	}
+	parent, err := optID(b.ParentID)
+	if err != nil {
+		return err
+	}
+	return mapErr(t.q.CreateBranch(ctx, db.CreateBranchParams{
+		ID: id, ProjectID: pid, Name: b.Name, Kind: string(b.Kind), ParentID: parent,
+		CurrentTimelineID: b.CurrentTimelineID.String(), IsDefault: b.Default, Protected: b.Protected,
+		ExpiresAt: b.ExpiresAt, TtlSeconds: ttlSeconds(b), CreatedAt: b.CreatedAt,
+	}), "create branch %q", b.Name)
+}
+
+// GetBranch implements core.Tx.
+func (t *Tx) GetBranch(ctx context.Context, id string) (core.Branch, error) {
+	uid, err := parseID("branch", id)
+	if err != nil {
+		return core.Branch{}, err
+	}
+	r, err := t.q.GetBranch(ctx, uid)
+	if err != nil {
+		return core.Branch{}, mapErr(err, "branch %s", id)
+	}
+	return toBranch(r)
+}
+
+// ListBranches implements core.Tx.
+func (t *Tx) ListBranches(ctx context.Context, projectID string) ([]core.Branch, error) {
+	pid, err := parseID("project", projectID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.q.ListBranches(ctx, pid)
+	if err != nil {
+		return nil, mapErr(err, "list branches")
+	}
+	out := make([]core.Branch, 0, len(rows))
+	for _, r := range rows {
+		b, err := toBranch(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// CountBranches implements core.Tx.
+func (t *Tx) CountBranches(ctx context.Context, projectID string) (core.BranchCounts, error) {
+	pid, err := parseID("project", projectID)
+	if err != nil {
+		return core.BranchCounts{}, err
+	}
+	r, err := t.q.CountBranches(ctx, pid)
+	if err != nil {
+		return core.BranchCounts{}, mapErr(err, "count branches")
+	}
+	return core.BranchCounts{Total: int(r.Total), Unarchived: int(r.Unarchived), Roots: int(r.Roots)}, nil
+}
+
+// HasChildBranches implements core.Tx.
+func (t *Tx) HasChildBranches(ctx context.Context, id string) (bool, error) {
+	uid, err := parseID("branch", id)
+	if err != nil {
+		return false, err
+	}
+	ok, err := t.q.HasChildBranches(ctx, uid)
+	return ok, mapErr(err, "children of branch %s", id)
+}
+
+// UpdateBranch implements core.Tx.
+func (t *Tx) UpdateBranch(ctx context.Context, b *core.Branch) error {
+	id, err := parseID("branch", b.ID)
+	if err != nil {
+		return err
+	}
+	n, err := t.q.UpdateBranch(ctx, db.UpdateBranchParams{
+		Name: b.Name, Protected: b.Protected, ExpiresAt: b.ExpiresAt, TtlSeconds: ttlSeconds(b),
+		UpdatedAt: b.UpdatedAt, ID: id,
+	})
+	return affected(n, err, "update branch %s", b.ID)
+}
+
+// SoftDeleteBranch implements core.Tx.
+func (t *Tx) SoftDeleteBranch(ctx context.Context, id string, at time.Time) error {
+	uid, err := parseID("branch", id)
+	if err != nil {
+		return err
+	}
+	n, err := t.q.SoftDeleteBranch(ctx, db.SoftDeleteBranchParams{DeletedAt: &at, ID: uid})
+	return affected(n, err, "delete branch %s", id)
+}
+
+// CopyBranchAccess implements core.Tx. Roles go first: databases reference
+// their owner role.
+func (t *Tx) CopyBranchAccess(ctx context.Context, parentID, childID string, at time.Time) error {
+	parent, err := parseID("branch", parentID)
+	if err != nil {
+		return err
+	}
+	child, err := parseID("branch", childID)
+	if err != nil {
+		return err
+	}
+	if err := t.q.CopyRoles(ctx, db.CopyRolesParams{ChildID: child, Now: at, ParentID: parent}); err != nil {
+		return mapErr(err, "copy roles to branch %s", childID)
+	}
+	return mapErr(t.q.CopyDatabases(ctx, db.CopyDatabasesParams{ChildID: child, Now: at, ParentID: parent}),
+		"copy databases to branch %s", childID)
+}
+
+func toEndpoint(r db.Endpoint) core.Endpoint {
+	e := core.Endpoint{
+		ID:                    r.ID,
+		ProjectID:             r.ProjectID.String(),
+		BranchID:              r.BranchID.String(),
+		Type:                  core.EndpointType(r.Type),
+		Bounds:                computeplan.Bounds{Min: computeplan.CU(r.MinCu), Max: computeplan.CU(r.MaxCu)},
+		SuspendTimeoutSeconds: r.SuspendTimeoutSeconds,
+		State:                 core.ComputeState(r.State),
+		Generation:            uint64(r.Generation),
+		ComputeID:             derefString(r.ComputeID),
+		ImageVersion:          derefString(r.ImageVersion),
+		CreatedAt:             utc(r.CreatedAt),
+		UpdatedAt:             utc(r.UpdatedAt),
+	}
+	if r.LastStartedAt != nil {
+		e.LastStartedAt = utc(*r.LastStartedAt)
+	}
+	return e
+}
+
+// CreateEndpoint implements core.Tx. The endpoint starts in the init state
+// with generation 0 and no user pg_settings.
+func (t *Tx) CreateEndpoint(ctx context.Context, e *core.Endpoint) error {
+	pid, err := uuid.Parse(e.ProjectID)
+	if err != nil {
+		return fmt.Errorf("store: project ID: %w", err)
+	}
+	bid, err := uuid.Parse(e.BranchID)
+	if err != nil {
+		return fmt.Errorf("store: branch ID: %w", err)
+	}
+	return mapErr(t.q.CreateEndpoint(ctx, db.CreateEndpointParams{
+		ID: e.ID, ProjectID: pid, BranchID: bid, Type: string(e.Type),
+		MinCu: float64(e.Bounds.Min), MaxCu: float64(e.Bounds.Max), SuspendTimeoutSeconds: e.SuspendTimeoutSeconds,
+		PgSettings: []byte(`{}`), CreatedAt: e.CreatedAt,
+	}), "create endpoint %s", e.ID)
+}
+
+// GetEndpoint implements core.Tx.
+func (t *Tx) GetEndpoint(ctx context.Context, id string) (core.Endpoint, error) {
+	r, err := t.q.GetEndpoint(ctx, id)
+	if err != nil {
+		return core.Endpoint{}, mapErr(err, "endpoint %s", id)
+	}
+	return toEndpoint(r), nil
+}
+
+// ListEndpoints implements core.Tx.
+func (t *Tx) ListEndpoints(ctx context.Context, projectID, branchID string) ([]core.Endpoint, error) {
+	pid, err := parseID("project", projectID)
+	if err != nil {
+		return nil, err
+	}
+	var bid *uuid.UUID
+	if branchID != "" {
+		id, err := parseID("branch", branchID)
+		if err != nil {
+			return nil, err
+		}
+		bid = &id
+	}
+	rows, err := t.q.ListEndpoints(ctx, db.ListEndpointsParams{ProjectID: pid, BranchID: bid})
+	if err != nil {
+		return nil, mapErr(err, "list endpoints")
+	}
+	out := make([]core.Endpoint, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toEndpoint(r))
+	}
+	return out, nil
+}
+
+// UpdateEndpointSettings implements core.Tx.
+func (t *Tx) UpdateEndpointSettings(ctx context.Context, e *core.Endpoint) error {
+	n, err := t.q.UpdateEndpointSettings(ctx, db.UpdateEndpointSettingsParams{
+		MinCu: float64(e.Bounds.Min), MaxCu: float64(e.Bounds.Max), SuspendTimeoutSeconds: e.SuspendTimeoutSeconds,
+		UpdatedAt: e.UpdatedAt, ID: e.ID,
+	})
+	return affected(n, err, "update endpoint %s", e.ID)
+}
+
+// SoftDeleteEndpoint implements core.Tx.
+func (t *Tx) SoftDeleteEndpoint(ctx context.Context, id string, at time.Time) error {
+	n, err := t.q.SoftDeleteEndpoint(ctx, db.SoftDeleteEndpointParams{DeletedAt: &at, ID: id})
+	return affected(n, err, "delete endpoint %s", id)
+}
+
+func toOperation(r db.Operation) core.Operation {
+	return core.Operation{
+		ID:         r.ID.String(),
+		ProjectID:  r.ProjectID.String(),
+		BranchID:   idString(r.BranchID),
+		EndpointID: derefString(r.EndpointID),
+		Action:     core.OperationAction(r.Action),
+		Status:     core.OperationStatus(r.Status),
+		Error:      r.Error,
+		CreatedAt:  utc(r.CreatedAt),
+		UpdatedAt:  utc(r.UpdatedAt),
+	}
+}
+
+func toOperations(rows []db.Operation) []core.Operation {
+	out := make([]core.Operation, len(rows))
+	for i, r := range rows {
+		out[i] = toOperation(r)
+	}
+	return out
+}
+
+// CreateOperation implements core.Tx. The row starts in scheduling.
+func (t *Tx) CreateOperation(ctx context.Context, op *core.Operation) error {
+	if op.Status != core.OperationScheduling {
+		return fmt.Errorf("store: new operation %s in status %s", op.ID, op.Status)
+	}
+	id, err := uuid.Parse(op.ID)
+	if err != nil {
+		return fmt.Errorf("store: operation ID: %w", err)
+	}
+	pid, err := uuid.Parse(op.ProjectID)
+	if err != nil {
+		return fmt.Errorf("store: project ID: %w", err)
+	}
+	bid, err := optID(op.BranchID)
+	if err != nil {
+		return err
+	}
+	return mapErr(t.q.CreateOperation(ctx, db.CreateOperationParams{
+		ID: id, ProjectID: pid, BranchID: bid, EndpointID: optString(op.EndpointID),
+		Action: string(op.Action), CreatedAt: op.CreatedAt,
+	}), "create operation %s", op.ID)
+}
+
+// GetOperation implements core.Tx.
+func (t *Tx) GetOperation(ctx context.Context, projectID, id string) (core.Operation, error) {
+	pid, err := parseID("project", projectID)
+	if err != nil {
+		return core.Operation{}, err
+	}
+	oid, err := parseID("operation", id)
+	if err != nil {
+		return core.Operation{}, err
+	}
+	r, err := t.q.GetOperation(ctx, db.GetOperationParams{ProjectID: pid, ID: oid})
+	if err != nil {
+		return core.Operation{}, mapErr(err, "operation %s", id)
+	}
+	return toOperation(r), nil
+}
+
+// ListOperations implements core.Tx.
+func (t *Tx) ListOperations(ctx context.Context, projectID, beforeID string, limit int) ([]core.Operation, error) {
+	pid, err := parseID("project", projectID)
+	if err != nil {
+		return nil, err
+	}
+	before := uuid.Max
+	if beforeID != "" {
+		if before, err = uuid.Parse(beforeID); err != nil {
+			return nil, fmt.Errorf("store: page token: %w", core.ErrInvalidArgument)
+		}
+	}
+	rows, err := t.q.ListOperations(ctx, db.ListOperationsParams{ProjectID: pid, BeforeID: before, PageSize: int32(limit)})
+	if err != nil {
+		return nil, mapErr(err, "list operations")
+	}
+	return toOperations(rows), nil
+}
+
+// ListUnfinishedOperations implements core.Tx.
+func (t *Tx) ListUnfinishedOperations(ctx context.Context, projectID string) ([]core.Operation, error) {
+	pid, err := parseID("project", projectID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.q.ListUnfinishedOperations(ctx, pid)
+	if err != nil {
+		return nil, mapErr(err, "list unfinished operations")
+	}
+	return toOperations(rows), nil
+}
+
+// GetIdempotencyRecord implements core.Tx.
+func (t *Tx) GetIdempotencyRecord(ctx context.Context, principal, key string, now time.Time) (core.IdempotencyRecord, error) {
+	r, err := t.q.GetIdempotencyKey(ctx, db.GetIdempotencyKeyParams{Principal: principal, Key: key, Now: now})
+	if err != nil {
+		return core.IdempotencyRecord{}, mapErr(err, "idempotency key %q", key)
+	}
+	return core.IdempotencyRecord{
+		Principal: r.Principal, Key: r.Key, RequestHash: r.RequestHash, Response: r.Response,
+		CreatedAt: utc(r.CreatedAt), ExpiresAt: utc(r.ExpiresAt),
+	}, nil
+}
+
+// PutIdempotencyRecord implements core.Tx.
+func (t *Tx) PutIdempotencyRecord(ctx context.Context, r *core.IdempotencyRecord) (bool, error) {
+	n, err := t.q.PutIdempotencyKey(ctx, db.PutIdempotencyKeyParams{
+		Principal: r.Principal, Key: r.Key, RequestHash: r.RequestHash, Response: r.Response,
+		CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt,
+	})
+	if err != nil {
+		return false, mapErr(err, "store idempotency key %q", r.Key)
+	}
+	return n == 1, nil
+}

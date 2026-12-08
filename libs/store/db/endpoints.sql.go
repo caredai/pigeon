@@ -144,6 +144,56 @@ func (q *Queries) InsertComputeEvent(ctx context.Context, arg InsertComputeEvent
 	return err
 }
 
+const listEndpoints = `-- name: ListEndpoints :many
+SELECT id, project_id, branch_id, type, min_cu, max_cu, suspend_timeout_seconds, pg_settings, state, generation, compute_id, image_version, last_started_at, created_at, updated_at, deleted_at FROM endpoints
+WHERE project_id = $1 AND deleted_at IS NULL
+  AND ($2::uuid IS NULL OR branch_id = $2)
+ORDER BY id
+`
+
+type ListEndpointsParams struct {
+	ProjectID uuid.UUID
+	BranchID  *uuid.UUID
+}
+
+// All of a project's live endpoints, or only one branch's.
+func (q *Queries) ListEndpoints(ctx context.Context, arg ListEndpointsParams) ([]Endpoint, error) {
+	rows, err := q.db.Query(ctx, listEndpoints, arg.ProjectID, arg.BranchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Endpoint{}
+	for rows.Next() {
+		var i Endpoint
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.BranchID,
+			&i.Type,
+			&i.MinCu,
+			&i.MaxCu,
+			&i.SuspendTimeoutSeconds,
+			&i.PgSettings,
+			&i.State,
+			&i.Generation,
+			&i.ComputeID,
+			&i.ImageVersion,
+			&i.LastStartedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunningEndpoints = `-- name: ListRunningEndpoints :many
 SELECT id, project_id, branch_id, type, min_cu, max_cu, suspend_timeout_seconds, pg_settings, state, generation, compute_id, image_version, last_started_at, created_at, updated_at, deleted_at FROM endpoints
 WHERE state IN ('starting', 'active', 'restarting', 'suspending') AND deleted_at IS NULL
@@ -187,6 +237,23 @@ func (q *Queries) ListRunningEndpoints(ctx context.Context) ([]Endpoint, error) 
 	return items, nil
 }
 
+const softDeleteEndpoint = `-- name: SoftDeleteEndpoint :execrows
+UPDATE endpoints SET deleted_at = $1, updated_at = $1 WHERE id = $2 AND deleted_at IS NULL
+`
+
+type SoftDeleteEndpointParams struct {
+	DeletedAt *time.Time
+	ID        string
+}
+
+func (q *Queries) SoftDeleteEndpoint(ctx context.Context, arg SoftDeleteEndpointParams) (int64, error) {
+	result, err := q.db.Exec(ctx, softDeleteEndpoint, arg.DeletedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const transitionEndpoint = `-- name: TransitionEndpoint :execrows
 UPDATE endpoints
 SET state = $1, generation = generation + 1, compute_id = $2,
@@ -213,6 +280,34 @@ func (q *Queries) TransitionEndpoint(ctx context.Context, arg TransitionEndpoint
 		arg.UpdatedAt,
 		arg.ID,
 		arg.Generation,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateEndpointSettings = `-- name: UpdateEndpointSettings :execrows
+UPDATE endpoints
+SET min_cu = $1, max_cu = $2, suspend_timeout_seconds = $3, updated_at = $4
+WHERE id = $5 AND deleted_at IS NULL
+`
+
+type UpdateEndpointSettingsParams struct {
+	MinCu                 float64
+	MaxCu                 float64
+	SuspendTimeoutSeconds int64
+	UpdatedAt             time.Time
+	ID                    string
+}
+
+func (q *Queries) UpdateEndpointSettings(ctx context.Context, arg UpdateEndpointSettingsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateEndpointSettings,
+		arg.MinCu,
+		arg.MaxCu,
+		arg.SuspendTimeoutSeconds,
+		arg.UpdatedAt,
+		arg.ID,
 	)
 	if err != nil {
 		return 0, err

@@ -37,3 +37,8 @@ UPDATE branches SET deleted_at = @deleted_at, updated_at = @deleted_at WHERE id 
 -- name: ListExpiredBranches :many
 SELECT id, project_id FROM branches
 WHERE expires_at <= @now AND deleted_at IS NULL ORDER BY expires_at LIMIT @batch;
+
+-- name: UpdateBranch :execrows
+UPDATE branches
+SET name = @name, protected = @protected, expires_at = @expires_at, ttl_seconds = @ttl_seconds, updated_at = @updated_at
+WHERE id = @id AND deleted_at IS NULL;

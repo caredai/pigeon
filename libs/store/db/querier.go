@@ -37,6 +37,8 @@ type Querier interface {
 	InsertComputeEvent(ctx context.Context, arg InsertComputeEventParams) error
 	ListBranches(ctx context.Context, projectID uuid.UUID) ([]Branch, error)
 	ListDatabases(ctx context.Context, branchID uuid.UUID) ([]Database, error)
+	// All of a project's live endpoints, or only one branch's.
+	ListEndpoints(ctx context.Context, arg ListEndpointsParams) ([]Endpoint, error)
 	ListExpiredBranches(ctx context.Context, arg ListExpiredBranchesParams) ([]ListExpiredBranchesRow, error)
 	ListIPAllowRules(ctx context.Context, projectID uuid.UUID) ([]IpAllowRule, error)
 	// Newest first. Pass the last id of the previous page, or the max UUID.
@@ -48,8 +50,11 @@ type Querier interface {
 	ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, error)
 	ListRunningEndpoints(ctx context.Context) ([]Endpoint, error)
 	ListUnfinishedOperations(ctx context.Context, projectID uuid.UUID) ([]Operation, error)
+	// Inserts a key, or takes over an expired one that was not purged yet.
+	// Returns 0 rows if a live record holds the key.
 	PutIdempotencyKey(ctx context.Context, arg PutIdempotencyKeyParams) (int64, error)
 	SoftDeleteBranch(ctx context.Context, arg SoftDeleteBranchParams) (int64, error)
+	SoftDeleteEndpoint(ctx context.Context, arg SoftDeleteEndpointParams) (int64, error)
 	SoftDeleteProject(ctx context.Context, arg SoftDeleteProjectParams) (int64, error)
 	// The restore swap: compare-and-swap on the old timeline so two restores
 	// cannot both win.
@@ -57,7 +62,10 @@ type Querier interface {
 	// A state change wins only if nobody changed the endpoint since it was read
 	// (generation compare-and-swap).
 	TransitionEndpoint(ctx context.Context, arg TransitionEndpointParams) (int64, error)
+	UpdateBranch(ctx context.Context, arg UpdateBranchParams) (int64, error)
+	UpdateEndpointSettings(ctx context.Context, arg UpdateEndpointSettingsParams) (int64, error)
 	UpdateOperationStatus(ctx context.Context, arg UpdateOperationStatusParams) (int64, error)
+	UpdateProject(ctx context.Context, arg UpdateProjectParams) (int64, error)
 	UpdateProjectLimits(ctx context.Context, arg UpdateProjectLimitsParams) error
 	UpsertRole(ctx context.Context, arg UpsertRoleParams) error
 }

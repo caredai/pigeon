@@ -36,6 +36,9 @@ func New(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool, Queries: db.New(pool)}
 }
 
+// Pool returns the connection pool, e.g. for NewCoreStore.
+func (s *Store) Pool() *pgxpool.Pool { return s.pool }
+
 // InTx runs fn in a transaction and commits if fn returns nil. Business
 // writes, their Operations and River jobs share this transaction.
 func (s *Store) InTx(ctx context.Context, fn func(tx pgx.Tx, q *db.Queries) error) error {

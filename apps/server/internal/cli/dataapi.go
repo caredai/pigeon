@@ -1,0 +1,22 @@
+package cli
+
+import (
+	"time"
+
+	"github.com/spf13/pflag"
+
+	"github.com/caredai/pigeon/apps/server/internal/app"
+)
+
+// addDataAPIFlags adds the flags of the managed Data API (architecture
+// §4.7). It needs PIGEON_SECRETS_KEY.
+func addDataAPIFlags(f *pflag.FlagSet, cfg *app.Config) {
+	d := &cfg.DataAPI
+	f.StringVar(&d.URL, "data-api-url", "", "public base URL of the Data API gateway, e.g. https://api.example.com/data-api; its path is served on --http-addr (empty: Data API off)")
+	f.StringVar(&d.Image, "data-api-image", "", "PostgREST image (empty: the runtime's default, postgrest/postgrest:v16.7)")
+	f.StringVar(&d.ProxyAddr, "data-api-proxy-addr", "", "the proxy's libpq address as PostgREST reaches it, host:port")
+	f.StringVar(&d.ProxySSLMode, "data-api-proxy-sslmode", "require", "libpq sslmode of PostgREST towards the proxy")
+	f.StringVar(&d.Namespace, "data-api-namespace", "", "namespace of the PostgREST Deployments with --runtime neonvm (empty: --neonvm-namespace)")
+	f.DurationVar(&d.ReapInterval, "data-api-reap-interval", 5*time.Minute, "how often the worker stops PostgREST instances whose Data API is gone (0: never)")
+	f.BoolVar(&d.AllowInsecureJWKS, "data-api-allow-insecure-jwks", false, "fetch JWKS URLs over http and from private addresses (local stacks only)")
+}

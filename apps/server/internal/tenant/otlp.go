@@ -163,3 +163,42 @@ func (e *Exporter) Post(ctx context.Context, base string, headers map[string]str
 	}
 	return nil
 }
+
+// Get fetches a tenant-supplied URL, such as a Data API's JSON Web Key Set,
+// through the same address guard, and fails if the body exceeds limit
+// bytes.
+func (e *Exporter) Get(ctx context.Context, rawURL string, limit int64) ([]byte, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("tenant: URL: %w", err)
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || !e.allowInsecure) {
+		return nil, fmt.Errorf("tenant: URL scheme %q not allowed", u.Scheme)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "pigeon")
+	resp, err := e.client.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return nil, fmt.Errorf("tenant: GET %s: %w", u.Host, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("tenant: GET %s: HTTP %d", u.Host, resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("tenant: GET %s: %w", u.Host, err)
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("tenant: GET %s: response exceeds %d bytes", u.Host, limit)
+	}
+	return b, nil
+}

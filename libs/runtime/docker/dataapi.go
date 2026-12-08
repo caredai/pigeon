@@ -86,6 +86,22 @@ func NewDataAPI(api API, cfg DataAPIConfig) (*DataAPIRuntime, error) {
 	return &DataAPIRuntime{rt: rt, cfg: cfg}, nil
 }
 
+// NewDataAPIFromEnv returns a DataAPIRuntime on a Docker client
+// configured from the environment, and the client so the caller can close
+// it.
+func NewDataAPIFromEnv(cfg DataAPIConfig) (*DataAPIRuntime, *client.Client, error) {
+	c, err := client.New(client.FromEnv)
+	if err != nil {
+		return nil, nil, fmt.Errorf("docker: %w", err)
+	}
+	r, err := NewDataAPI(c, cfg)
+	if err != nil {
+		_ = c.Close()
+		return nil, nil, err
+	}
+	return r, c, nil
+}
+
 func (r *DataAPIRuntime) name(branchID string) string { return r.cfg.NamePrefix + branchID }
 
 func (r *DataAPIRuntime) owns(c container.InspectResponse) bool {

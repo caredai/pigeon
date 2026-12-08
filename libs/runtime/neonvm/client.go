@@ -11,6 +11,23 @@ import (
 // NewFromKubeconfig returns a Runtime whose client uses kubeconfig, or the
 // in-cluster service account when kubeconfig is empty.
 func NewFromKubeconfig(kubeconfig string, cfg Config) (*Runtime, error) {
+	dc, err := dynamicClient(kubeconfig)
+	if err != nil {
+		return nil, err
+	}
+	return New(dc, cfg)
+}
+
+// NewDataAPIFromKubeconfig is NewFromKubeconfig for a DataAPIRuntime.
+func NewDataAPIFromKubeconfig(kubeconfig string, cfg DataAPIConfig) (*DataAPIRuntime, error) {
+	dc, err := dynamicClient(kubeconfig)
+	if err != nil {
+		return nil, err
+	}
+	return NewDataAPI(dc, cfg)
+}
+
+func dynamicClient(kubeconfig string) (dynamic.Interface, error) {
 	var (
 		rc  *rest.Config
 		err error
@@ -27,5 +44,5 @@ func NewFromKubeconfig(kubeconfig string, cfg Config) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("neonvm: %w", err)
 	}
-	return New(dc, cfg)
+	return dc, nil
 }

@@ -11,6 +11,8 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -159,6 +161,8 @@ type assembly struct {
 	tel *telemetry.Telemetry
 	// runtime replaces the configured compute runtime; tests set it.
 	runtime core.ComputeRuntime
+	// dataAPIRuntime replaces the Data API's runtime; tests set it.
+	dataAPIRuntime core.DataAPIRuntime
 }
 
 // assemble connects to the store and wires the role's components.
@@ -255,6 +259,10 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 	if err != nil {
 		return nil, err
 	}
+	dataAPIRT, err := dataAPIRuntime(cfg, p, opts)
+	if err != nil {
+		return nil, err
+	}
 	computes := control.NewComputes(coreStore, runtime, control.ComputesConfig{
 		SpecURL: cfg.SpecURL,
 		// The runtime defaults to the same image; naming it here records
@@ -276,6 +284,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		Anonymizer:  anonymize.Engine{},
 
 		LogsExportHost: cfg.TenantTelemetry.LogsExportHost,
+		DataAPI:        computesDataAPI(cfg, dataAPIRT),
 	})
 
 	var (
@@ -311,9 +320,10 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		// which exists only after jobs.New; they run only after Start.
 		var sweeper *control.Sweeper
 		p.jobs, err = jobs.New(pool, coreStore, jobs.Config{
-			Schema:     cfg.RiverSchema,
-			Handlers:   handlers,
-			Periodic:   append(append(periodicTasks(cfg, func() *control.Sweeper { return sweeper }, func() *jobs.Client { return p.jobs }, log), metered...), tenantTasks...),
+			Schema:   cfg.RiverSchema,
+			Handlers: handlers,
+			Periodic: slices.Concat(periodicTasks(cfg, func() *control.Sweeper { return sweeper }, func() *jobs.Client { return p.jobs }, log),
+				metered, tenantTasks, dataAPITasks(cfg, computes, log)),
 			MaxWorkers: cfg.MaxWorkers,
 			Plugins:    riverOtel,
 			Logger:     log,
@@ -366,6 +376,9 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			Service: svc, Token: cfg.APIToken, ProxyDomain: cfg.ProxyDomain, Log: log,
 			Interceptors: []connect.Interceptor{otelInterceptor},
 		}
+		if cfg.DataAPI.enabled() {
+			acfg.DataAPIAdvisors = computes
+		}
 		if cfg.API.JWT.enabled() {
 			v, refresh, err := platformVerifier(ctx, cfg, log)
 			if err != nil {
@@ -415,6 +428,13 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			return nil, err
 		}
 		p.routes = append(p.routes, h.Register)
+		gw, err := dataAPIGateway(cfg, computes, log)
+		if err != nil {
+			return nil, err
+		}
+		if gw != nil {
+			p.routes = append(p.routes, gw)
+		}
 		if cfg.Metering.Addr != "" {
 			in := &metering.Ingester{Store: coreStore, Log: log}
 			mw := tel.HTTPMiddleware()
@@ -502,6 +522,9 @@ func maintenanceWebhook(cfg MeteringConfig) control.MaintenanceHook {
 func serviceConfig(cfg Config, inv *cache.Invalidator, history core.HistoryReader) control.Config {
 	c := control.Config{RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion, RoleSecret: roleSecret}
 	cfg.TenantTelemetry.serviceConfig(&c)
+	if cfg.DataAPI.enabled() {
+		c.DataAPIURL = strings.TrimSuffix(cfg.DataAPI.URL, "/")
+	}
 	if inv != nil {
 		c.Invalidator = inv
 	}

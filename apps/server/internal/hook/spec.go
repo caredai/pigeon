@@ -117,6 +117,27 @@ func SpecInput(cc *control.ComputeConfig, st *Storage, pw *Prewarm) (computespec
 			Options: []computespec.GenericOption{{Name: "SUPERUSER"}},
 		})
 	}
+	var plain []string
+	var jwks *computespec.JWKSSettings
+	if d := cc.DataAPI; d != nil {
+		// The Data API's admin prepares the database (libs/neon/dataapi)
+		// as a superuser, for the same reason; Pigeon reaches it on the
+		// compute directly, never through the proxy. The authenticator,
+		// PostgREST's login role, must not bypass RLS: listed in
+		// local_proxy_config, compute_ctl creates it as a plain role.
+		roles = append(roles, computespec.Role{
+			Name: d.Admin.Name, EncryptedPassword: &d.Admin.SCRAMVerifier,
+			Options: []computespec.GenericOption{{Name: "SUPERUSER"}},
+		})
+		if a := d.Authenticator; a != nil {
+			roles = append(roles, computespec.Role{Name: a.Name, EncryptedPassword: &a.SCRAMVerifier})
+			plain = []string{a.Name}
+			jwks = &computespec.JWKSSettings{ID: "pigeon-data-api", ProviderName: d.ProviderName, JWKSURL: d.JWKSURL}
+			if d.JWTAudience != "" {
+				jwks.JWTAudience = &d.JWTAudience
+			}
+		}
+	}
 	for _, r := range cc.Roles {
 		roles = append(roles, computespec.Role{Name: r.Name, EncryptedPassword: &r.SCRAMVerifier})
 	}
@@ -147,6 +168,8 @@ func SpecInput(cc *control.ComputeConfig, st *Storage, pw *Prewarm) (computespec
 		DropSubscriptions:     cc.InheritedData && mode.Kind == computespec.ModePrimary,
 		LogsExportHost:        cc.LogsExportHost,
 		ExtraPreloadLibraries: cc.PreloadLibraries,
+		PlainRoles:            plain,
+		JWKS:                  jwks,
 	}
 	if pw == nil || pw.Addr == "" || mode.Kind != computespec.ModePrimary || cc.RestoreRole != nil {
 		return in, nil

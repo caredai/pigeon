@@ -79,7 +79,8 @@ static bearer token of the public API; optional with --jwt-jwks-url or
 PIGEON_STORCON_HOOK_TOKEN (storage_controller's --control-plane-jwt-token),
 with --webhook-url PIGEON_WEBHOOK_SECRET (whsec_<base64>, the Standard
 Webhooks signing secret), and PIGEON_SECRETS_KEY (base64 AES-256 key that
-seals stored secrets such as tenant telemetry export headers).`,
+seals stored secrets such as tenant telemetry export headers and the Data
+API's role passwords).`,
 		Args: cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if err := bindEnv(cmd.Flags(), env); err != nil {
@@ -177,6 +178,7 @@ seals stored secrets such as tenant telemetry export headers).`,
 	f.BoolVar(&cfg.Storage.Auth, "storage-auth", false, "put a tenant-scoped storage JWT in every compute spec, for pageservers and safekeepers that check JWTs")
 	f.DurationVar(&cfg.Storage.TokenTTL, "storage-token-ttl", 0, "lifetime of those tokens (0: no expiry; a compute keeps its token while it runs)")
 	addTenantTelemetryFlags(f, &cfg)
+	addDataAPIFlags(f, &cfg)
 	return cmd
 }
 

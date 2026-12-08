@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/caredai/pigeon/apps/server/internal/hook"
+	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/control/controltest"
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/neon/computespec"
@@ -258,5 +260,56 @@ func TestSpecInputStatic(t *testing.T) {
 	}
 	if _, err := computespec.Build(in); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSpecInputDataAPI(t *testing.T) {
+	e := newEnv(t, nil, nil)
+	ctx := context.Background()
+	w, err := e.cpu.WakeCompute(ctx, e.proj.Endpoint.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc, err := e.cpu.ComputeConfig(ctx, w.Compute.ComputeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := testTopology.Storage(ctx, cc.Project.TenantID, cc.Branch.CurrentTimelineID)
+	cc.DataAPI = &control.DataAPIRoles{
+		Admin:         core.Role{Name: core.DataAPIAdminRole, SCRAMVerifier: controltest.FakeVerifier},
+		Authenticator: &core.Role{Name: core.DataAPIAuthenticatorRole, SCRAMVerifier: controltest.FakeVerifier},
+		ProviderName:  "idp", JWKSURL: "https://idp.example/jwks.json", JWTAudience: "app",
+	}
+	in, err := hook.SpecInput(&cc, &st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := computespec.Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var admin, auth *computespec.Role
+	for i, r := range spec.Cluster.Roles {
+		switch r.Name {
+		case core.DataAPIAdminRole:
+			admin = &spec.Cluster.Roles[i]
+		case core.DataAPIAuthenticatorRole:
+			auth = &spec.Cluster.Roles[i]
+		}
+	}
+	if admin == nil || len(admin.Options) != 1 || admin.Options[0].Name != "SUPERUSER" || auth == nil || len(auth.Options) != 0 {
+		t.Fatalf("roles: %+v", spec.Cluster.Roles)
+	}
+	lp := spec.LocalProxyConfig
+	if lp == nil || len(lp.JWKS) != 1 || lp.JWKS[0].RoleNames[0] != core.DataAPIAuthenticatorRole ||
+		lp.JWKS[0].JWKSURL != "https://idp.example/jwks.json" || lp.JWKS[0].JWTAudience == nil || *lp.JWKS[0].JWTAudience != "app" {
+		t.Fatalf("local_proxy_config: %+v", lp)
+	}
+
+	// Disabled: only the admin stays, and nothing is plain.
+	cc.DataAPI.Authenticator = nil
+	in, err = hook.SpecInput(&cc, &st, nil)
+	if err != nil || len(in.PlainRoles) != 0 || in.JWKS != nil {
+		t.Fatalf("disabled: %+v %v", in, err)
 	}
 }

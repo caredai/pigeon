@@ -828,6 +828,9 @@ components:
           description: |
             0 = default (300 s), -1 = never suspend, else 60–604800.
             int64.gte = -1
+        pgSettings:
+          title: pg_settings
+          $ref: '#/components/schemas/pigeon.endpoint.v1.PgSettings'
       title: ComputeSettings
       additionalProperties: false
       description: Settings of a new compute; unset fields take the project defaults.
@@ -955,6 +958,13 @@ components:
             When the endpoint's compute last started; unset before its first
              start.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        pgSettings:
+          type: object
+          title: pg_settings
+          additionalProperties:
+            type: string
+            title: value
+          description: Tenant-tunable Postgres parameters (see PgSettings).
       title: Endpoint
       additionalProperties: false
       description: |-
@@ -1011,6 +1021,30 @@ components:
           title: endpoints
       title: ListEndpointsResponse
       additionalProperties: false
+    pigeon.endpoint.v1.PgSettings:
+      type: object
+      properties:
+        values:
+          type: object
+          title: values
+          maxProperties: 16
+          additionalProperties:
+            type: string
+            title: value
+            maxLength: 32
+      title: PgSettings
+      additionalProperties: false
+      description: |-
+        Postgres parameters a tenant may set on an endpoint: a vetted logging
+         allowlist, each with bounds (architecture §4.6):
+         log_min_duration_statement (-1–86400000 ms), log_statement
+         (none/ddl/mod/all), log_lock_waits, log_temp_files (-1–2147483647 kB),
+         log_autovacuum_min_duration (-1–86400000 ms), log_min_messages and
+         log_min_error_statement (warning/error/log/fatal/panic),
+         log_parameter_max_length and log_parameter_max_length_on_error
+         (-1–1048576 bytes), log_checkpoints and log_replication_commands. All
+         are reloadable, so a change applies without a restart. Other names and
+         out-of-range values are INVALID_ARGUMENT.
     pigeon.endpoint.v1.RestartEndpointRequest:
       type: object
       properties:
@@ -1068,6 +1102,12 @@ components:
           format: int64
           description: |
             int64.gte = -1
+        pgSettings:
+          title: pg_settings
+          description: |-
+            Replaces all of the endpoint's pg_settings; an empty message clears
+             them. A change applies with apply_config.
+          $ref: '#/components/schemas/pigeon.endpoint.v1.PgSettings'
       title: UpdateEndpointRequest
       required:
         - projectId
@@ -1369,6 +1409,30 @@ components:
           title: operations
       title: DeleteProjectResponse
       additionalProperties: false
+    pigeon.project.v1.DeleteTelemetryExportRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+      title: DeleteTelemetryExportRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.project.v1.DeleteTelemetryExportResponse:
+      type: object
+      properties:
+        export:
+          title: export
+          $ref: '#/components/schemas/pigeon.project.v1.TelemetryExport'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: DeleteTelemetryExportResponse
+      additionalProperties: false
     pigeon.project.v1.GetProjectRequest:
       type: object
       properties:
@@ -1387,6 +1451,25 @@ components:
           title: project
           $ref: '#/components/schemas/pigeon.project.v1.Project'
       title: GetProjectResponse
+      additionalProperties: false
+    pigeon.project.v1.GetTelemetryExportRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+      title: GetTelemetryExportRequest
+      required:
+        - projectId
+      additionalProperties: false
+    pigeon.project.v1.GetTelemetryExportResponse:
+      type: object
+      properties:
+        export:
+          title: export
+          $ref: '#/components/schemas/pigeon.project.v1.TelemetryExport'
+      title: GetTelemetryExportResponse
       additionalProperties: false
     pigeon.project.v1.ListProjectsRequest:
       type: object
@@ -1695,6 +1778,101 @@ components:
           description: 'Always empty: recovery starts no compute.'
       title: RecoverProjectResponse
       additionalProperties: false
+    pigeon.project.v1.SetTelemetryExportRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        otlpEndpoint:
+          type: string
+          title: otlp_endpoint
+          maxLength: 2048
+          format: uri
+          description: |-
+            https, unless the server allows plain http (for local stacks). No
+             user info, query or fragment.
+        headers:
+          type: object
+          title: headers
+          maxProperties: 16
+          additionalProperties:
+            type: string
+            title: value
+            maxLength: 4096
+          description: |-
+            Headers sent with every export request, typically the receiver's
+             credentials. Stored encrypted and never returned. They replace the
+             stored headers unless keep_headers is set.
+        keepHeaders:
+          type: boolean
+          title: keep_headers
+          description: |-
+            Keeps the stored headers. Refused when otlp_endpoint changes, so
+             stored credentials are never sent to another URL.
+        metrics:
+          type: boolean
+          title: metrics
+        logs:
+          type: boolean
+          title: logs
+      title: SetTelemetryExportRequest
+      required:
+        - projectId
+        - otlpEndpoint
+      additionalProperties: false
+      description: |
+        set_telemetry_export.keep_headers // keep_headers and headers are exclusive
+        set_telemetry_export.signals // export metrics, logs or both
+    pigeon.project.v1.SetTelemetryExportResponse:
+      type: object
+      properties:
+        export:
+          title: export
+          $ref: '#/components/schemas/pigeon.project.v1.TelemetryExport'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: SetTelemetryExportResponse
+      additionalProperties: false
+    pigeon.project.v1.TelemetryExport:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+        otlpEndpoint:
+          type: string
+          title: otlp_endpoint
+          description: |-
+            OTLP/HTTP base URL; Pigeon posts protobuf to /v1/metrics and /v1/logs
+             under it.
+        headerNames:
+          type: array
+          items:
+            type: string
+          title: header_names
+          description: Names of the headers sent with every export request, canonicalized.
+        metrics:
+          type: boolean
+          title: metrics
+        logs:
+          type: boolean
+          title: logs
+        createTime:
+          title: create_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updateTime:
+          title: update_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: TelemetryExport
+      additionalProperties: false
+      description: |-
+        A project's telemetry export. Header values are write-only: only their
+         names are returned.
     pigeon.project.v1.UpdateProjectRequest:
       type: object
       properties:
@@ -3410,6 +3588,12 @@ paths:
                   format: int64
                   description: |
                     int64.gte = -1
+                pgSettings:
+                  title: pg_settings
+                  description: |-
+                    Replaces all of the endpoint's pg_settings; an empty message clears
+                     them. A change applies with apply_config.
+                  $ref: '#/components/schemas/pigeon.endpoint.v1.PgSettings'
               title: UpdateEndpointRequest
               additionalProperties: false
         required: true
@@ -3877,6 +4061,137 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/pigeon.snapshot.v1.RestoreSnapshotResponse'
+  /v1/projects/{projectId}/telemetry_export:
+    get:
+      tags:
+        - TelemetryService
+      summary: GetTelemetryExport
+      description: NOT_FOUND when the project exports nothing.
+      operationId: pigeon.project.v1.TelemetryService.GetTelemetryExport
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.project.v1.GetTelemetryExportResponse'
+    put:
+      tags:
+        - TelemetryService
+      summary: SetTelemetryExport
+      description: |-
+        Creates or replaces the project's export. Turning logs on or off
+         reconfigures the running computes (apply_config); metrics follow at
+         the next scrape.
+      operationId: pigeon.project.v1.TelemetryService.SetTelemetryExport
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                otlpEndpoint:
+                  type: string
+                  title: otlp_endpoint
+                  maxLength: 2048
+                  format: uri
+                  description: |-
+                    https, unless the server allows plain http (for local stacks). No
+                     user info, query or fragment.
+                headers:
+                  type: object
+                  title: headers
+                  maxProperties: 16
+                  additionalProperties:
+                    type: string
+                    title: value
+                    maxLength: 4096
+                  description: |-
+                    Headers sent with every export request, typically the receiver's
+                     credentials. Stored encrypted and never returned. They replace the
+                     stored headers unless keep_headers is set.
+                keepHeaders:
+                  type: boolean
+                  title: keep_headers
+                  description: |-
+                    Keeps the stored headers. Refused when otlp_endpoint changes, so
+                     stored credentials are never sent to another URL.
+                metrics:
+                  type: boolean
+                  title: metrics
+                logs:
+                  type: boolean
+                  title: logs
+              title: SetTelemetryExportRequest
+              required:
+                - otlpEndpoint
+              additionalProperties: false
+              description: |
+                set_telemetry_export.keep_headers // keep_headers and headers are exclusive
+                set_telemetry_export.signals // export metrics, logs or both
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.project.v1.SetTelemetryExportResponse'
+    delete:
+      tags:
+        - TelemetryService
+      summary: DeleteTelemetryExport
+      description: Stops the export. NOT_FOUND when the project exports nothing.
+      operationId: pigeon.project.v1.TelemetryService.DeleteTelemetryExport
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.project.v1.DeleteTelemetryExportResponse'
 tags:
   - name: OperationService
   - name: AccessService
@@ -3887,4 +4202,12 @@ tags:
   - name: EndpointService
   - name: BranchService
   - name: ProjectService
+  - name: TelemetryService
+    description: |-
+      Tenant telemetry (architecture §4.6): a project may export its computes'
+       metrics and Postgres logs to an OTLP/HTTP receiver of its own. Metrics
+       are scraped from the computes' exporters, filtered to an allowlist of
+       metric families and labelled with project_id, branch_id, endpoint_id and
+       compute_id; logs are the Postgres server log. Time Travel and internal
+       computes export nothing.
   - name: SnapshotService

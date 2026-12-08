@@ -144,6 +144,7 @@ type Endpoint struct {
 	xxx_hidden_UpdateTime            *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=update_time,json=updateTime"`
 	xxx_hidden_ImageVersion          *string                `protobuf:"bytes,10,opt,name=image_version,json=imageVersion"`
 	xxx_hidden_LastStartTime         *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=last_start_time,json=lastStartTime"`
+	xxx_hidden_PgSettings            map[string]string      `protobuf:"bytes,12,rep,name=pg_settings,json=pgSettings" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	XXX_raceDetectHookData           protoimpl.RaceDetectHookData
 	XXX_presence                     [1]uint32
 	unknownFields                    protoimpl.UnknownFields
@@ -268,24 +269,31 @@ func (x *Endpoint) GetLastStartTime() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Endpoint) GetPgSettings() map[string]string {
+	if x != nil {
+		return x.xxx_hidden_PgSettings
+	}
+	return nil
+}
+
 func (x *Endpoint) SetId(v string) {
 	x.xxx_hidden_Id = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 12)
 }
 
 func (x *Endpoint) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 12)
 }
 
 func (x *Endpoint) SetBranchId(v string) {
 	x.xxx_hidden_BranchId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 12)
 }
 
 func (x *Endpoint) SetType(v Type) {
 	x.xxx_hidden_Type = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 12)
 }
 
 func (x *Endpoint) SetBounds(v *ComputeBounds) {
@@ -294,12 +302,12 @@ func (x *Endpoint) SetBounds(v *ComputeBounds) {
 
 func (x *Endpoint) SetSuspendTimeoutSeconds(v int64) {
 	x.xxx_hidden_SuspendTimeoutSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 12)
 }
 
 func (x *Endpoint) SetState(v ComputeState) {
 	x.xxx_hidden_State = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 12)
 }
 
 func (x *Endpoint) SetCreateTime(v *timestamppb.Timestamp) {
@@ -312,11 +320,15 @@ func (x *Endpoint) SetUpdateTime(v *timestamppb.Timestamp) {
 
 func (x *Endpoint) SetImageVersion(v string) {
 	x.xxx_hidden_ImageVersion = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 9, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 9, 12)
 }
 
 func (x *Endpoint) SetLastStartTime(v *timestamppb.Timestamp) {
 	x.xxx_hidden_LastStartTime = v
+}
+
+func (x *Endpoint) SetPgSettings(v map[string]string) {
+	x.xxx_hidden_PgSettings = v
 }
 
 func (x *Endpoint) HasId() bool {
@@ -468,6 +480,8 @@ type Endpoint_builder struct {
 	// When the endpoint's compute last started; unset before its first
 	// start.
 	LastStartTime *timestamppb.Timestamp
+	// Tenant-tunable Postgres parameters (see PgSettings).
+	PgSettings map[string]string
 }
 
 func (b0 Endpoint_builder) Build() *Endpoint {
@@ -475,37 +489,105 @@ func (b0 Endpoint_builder) Build() *Endpoint {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Id != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 12)
 		x.xxx_hidden_Id = b.Id
 	}
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 12)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	if b.BranchId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 12)
 		x.xxx_hidden_BranchId = b.BranchId
 	}
 	if b.Type != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 12)
 		x.xxx_hidden_Type = *b.Type
 	}
 	x.xxx_hidden_Bounds = b.Bounds
 	if b.SuspendTimeoutSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 12)
 		x.xxx_hidden_SuspendTimeoutSeconds = *b.SuspendTimeoutSeconds
 	}
 	if b.State != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 12)
 		x.xxx_hidden_State = *b.State
 	}
 	x.xxx_hidden_CreateTime = b.CreateTime
 	x.xxx_hidden_UpdateTime = b.UpdateTime
 	if b.ImageVersion != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 9, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 9, 12)
 		x.xxx_hidden_ImageVersion = b.ImageVersion
 	}
 	x.xxx_hidden_LastStartTime = b.LastStartTime
+	x.xxx_hidden_PgSettings = b.PgSettings
+	return m0
+}
+
+// Postgres parameters a tenant may set on an endpoint: a vetted logging
+// allowlist, each with bounds (architecture §4.6):
+// log_min_duration_statement (-1–86400000 ms), log_statement
+// (none/ddl/mod/all), log_lock_waits, log_temp_files (-1–2147483647 kB),
+// log_autovacuum_min_duration (-1–86400000 ms), log_min_messages and
+// log_min_error_statement (warning/error/log/fatal/panic),
+// log_parameter_max_length and log_parameter_max_length_on_error
+// (-1–1048576 bytes), log_checkpoints and log_replication_commands. All
+// are reloadable, so a change applies without a restart. Other names and
+// out-of-range values are INVALID_ARGUMENT.
+type PgSettings struct {
+	state             protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Values map[string]string      `protobuf:"bytes,1,rep,name=values" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *PgSettings) Reset() {
+	*x = PgSettings{}
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PgSettings) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PgSettings) ProtoMessage() {}
+
+func (x *PgSettings) ProtoReflect() protoreflect.Message {
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *PgSettings) GetValues() map[string]string {
+	if x != nil {
+		return x.xxx_hidden_Values
+	}
+	return nil
+}
+
+func (x *PgSettings) SetValues(v map[string]string) {
+	x.xxx_hidden_Values = v
+}
+
+type PgSettings_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Values map[string]string
+}
+
+func (b0 PgSettings_builder) Build() *PgSettings {
+	m0 := &PgSettings{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Values = b.Values
 	return m0
 }
 
@@ -522,7 +604,7 @@ type ComputeBounds struct {
 
 func (x *ComputeBounds) Reset() {
 	*x = ComputeBounds{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[1]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -534,7 +616,7 @@ func (x *ComputeBounds) String() string {
 func (*ComputeBounds) ProtoMessage() {}
 
 func (x *ComputeBounds) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[1]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -620,6 +702,7 @@ type ComputeSettings struct {
 	state                            protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Bounds                *ComputeBounds         `protobuf:"bytes,1,opt,name=bounds"`
 	xxx_hidden_SuspendTimeoutSeconds int64                  `protobuf:"varint,2,opt,name=suspend_timeout_seconds,json=suspendTimeoutSeconds"`
+	xxx_hidden_PgSettings            *PgSettings            `protobuf:"bytes,3,opt,name=pg_settings,json=pgSettings"`
 	XXX_raceDetectHookData           protoimpl.RaceDetectHookData
 	XXX_presence                     [1]uint32
 	unknownFields                    protoimpl.UnknownFields
@@ -628,7 +711,7 @@ type ComputeSettings struct {
 
 func (x *ComputeSettings) Reset() {
 	*x = ComputeSettings{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[2]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -640,7 +723,7 @@ func (x *ComputeSettings) String() string {
 func (*ComputeSettings) ProtoMessage() {}
 
 func (x *ComputeSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[2]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -665,13 +748,24 @@ func (x *ComputeSettings) GetSuspendTimeoutSeconds() int64 {
 	return 0
 }
 
+func (x *ComputeSettings) GetPgSettings() *PgSettings {
+	if x != nil {
+		return x.xxx_hidden_PgSettings
+	}
+	return nil
+}
+
 func (x *ComputeSettings) SetBounds(v *ComputeBounds) {
 	x.xxx_hidden_Bounds = v
 }
 
 func (x *ComputeSettings) SetSuspendTimeoutSeconds(v int64) {
 	x.xxx_hidden_SuspendTimeoutSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 2)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 3)
+}
+
+func (x *ComputeSettings) SetPgSettings(v *PgSettings) {
+	x.xxx_hidden_PgSettings = v
 }
 
 func (x *ComputeSettings) HasBounds() bool {
@@ -688,6 +782,13 @@ func (x *ComputeSettings) HasSuspendTimeoutSeconds() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
 }
 
+func (x *ComputeSettings) HasPgSettings() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_PgSettings != nil
+}
+
 func (x *ComputeSettings) ClearBounds() {
 	x.xxx_hidden_Bounds = nil
 }
@@ -697,12 +798,17 @@ func (x *ComputeSettings) ClearSuspendTimeoutSeconds() {
 	x.xxx_hidden_SuspendTimeoutSeconds = 0
 }
 
+func (x *ComputeSettings) ClearPgSettings() {
+	x.xxx_hidden_PgSettings = nil
+}
+
 type ComputeSettings_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Bounds *ComputeBounds
 	// 0 = default (300 s), -1 = never suspend, else 60–604800.
 	SuspendTimeoutSeconds *int64
+	PgSettings            *PgSettings
 }
 
 func (b0 ComputeSettings_builder) Build() *ComputeSettings {
@@ -711,9 +817,10 @@ func (b0 ComputeSettings_builder) Build() *ComputeSettings {
 	_, _ = b, x
 	x.xxx_hidden_Bounds = b.Bounds
 	if b.SuspendTimeoutSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 2)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 3)
 		x.xxx_hidden_SuspendTimeoutSeconds = *b.SuspendTimeoutSeconds
 	}
+	x.xxx_hidden_PgSettings = b.PgSettings
 	return m0
 }
 
@@ -731,7 +838,7 @@ type CreateEndpointRequest struct {
 
 func (x *CreateEndpointRequest) Reset() {
 	*x = CreateEndpointRequest{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[3]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -743,7 +850,7 @@ func (x *CreateEndpointRequest) String() string {
 func (*CreateEndpointRequest) ProtoMessage() {}
 
 func (x *CreateEndpointRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[3]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -896,7 +1003,7 @@ type CreateEndpointResponse struct {
 
 func (x *CreateEndpointResponse) Reset() {
 	*x = CreateEndpointResponse{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[4]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -908,7 +1015,7 @@ func (x *CreateEndpointResponse) String() string {
 func (*CreateEndpointResponse) ProtoMessage() {}
 
 func (x *CreateEndpointResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[4]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -982,7 +1089,7 @@ type GetEndpointRequest struct {
 
 func (x *GetEndpointRequest) Reset() {
 	*x = GetEndpointRequest{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[5]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -994,7 +1101,7 @@ func (x *GetEndpointRequest) String() string {
 func (*GetEndpointRequest) ProtoMessage() {}
 
 func (x *GetEndpointRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[5]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1090,7 +1197,7 @@ type GetEndpointResponse struct {
 
 func (x *GetEndpointResponse) Reset() {
 	*x = GetEndpointResponse{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[6]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1102,7 +1209,7 @@ func (x *GetEndpointResponse) String() string {
 func (*GetEndpointResponse) ProtoMessage() {}
 
 func (x *GetEndpointResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[6]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1161,7 +1268,7 @@ type ListEndpointsRequest struct {
 
 func (x *ListEndpointsRequest) Reset() {
 	*x = ListEndpointsRequest{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[7]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1173,7 +1280,7 @@ func (x *ListEndpointsRequest) String() string {
 func (*ListEndpointsRequest) ProtoMessage() {}
 
 func (x *ListEndpointsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[7]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1270,7 +1377,7 @@ type ListEndpointsResponse struct {
 
 func (x *ListEndpointsResponse) Reset() {
 	*x = ListEndpointsResponse{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[8]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1282,7 +1389,7 @@ func (x *ListEndpointsResponse) String() string {
 func (*ListEndpointsResponse) ProtoMessage() {}
 
 func (x *ListEndpointsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[8]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1326,6 +1433,7 @@ type UpdateEndpointRequest struct {
 	xxx_hidden_EndpointId            *string                `protobuf:"bytes,2,opt,name=endpoint_id,json=endpointId"`
 	xxx_hidden_Bounds                *ComputeBounds         `protobuf:"bytes,3,opt,name=bounds"`
 	xxx_hidden_SuspendTimeoutSeconds int64                  `protobuf:"varint,4,opt,name=suspend_timeout_seconds,json=suspendTimeoutSeconds"`
+	xxx_hidden_PgSettings            *PgSettings            `protobuf:"bytes,5,opt,name=pg_settings,json=pgSettings"`
 	XXX_raceDetectHookData           protoimpl.RaceDetectHookData
 	XXX_presence                     [1]uint32
 	unknownFields                    protoimpl.UnknownFields
@@ -1334,7 +1442,7 @@ type UpdateEndpointRequest struct {
 
 func (x *UpdateEndpointRequest) Reset() {
 	*x = UpdateEndpointRequest{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[9]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1346,7 +1454,7 @@ func (x *UpdateEndpointRequest) String() string {
 func (*UpdateEndpointRequest) ProtoMessage() {}
 
 func (x *UpdateEndpointRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[9]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1391,14 +1499,21 @@ func (x *UpdateEndpointRequest) GetSuspendTimeoutSeconds() int64 {
 	return 0
 }
 
+func (x *UpdateEndpointRequest) GetPgSettings() *PgSettings {
+	if x != nil {
+		return x.xxx_hidden_PgSettings
+	}
+	return nil
+}
+
 func (x *UpdateEndpointRequest) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 4)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 5)
 }
 
 func (x *UpdateEndpointRequest) SetEndpointId(v string) {
 	x.xxx_hidden_EndpointId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 4)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 5)
 }
 
 func (x *UpdateEndpointRequest) SetBounds(v *ComputeBounds) {
@@ -1407,7 +1522,11 @@ func (x *UpdateEndpointRequest) SetBounds(v *ComputeBounds) {
 
 func (x *UpdateEndpointRequest) SetSuspendTimeoutSeconds(v int64) {
 	x.xxx_hidden_SuspendTimeoutSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 4)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 5)
+}
+
+func (x *UpdateEndpointRequest) SetPgSettings(v *PgSettings) {
+	x.xxx_hidden_PgSettings = v
 }
 
 func (x *UpdateEndpointRequest) HasProjectId() bool {
@@ -1438,6 +1557,13 @@ func (x *UpdateEndpointRequest) HasSuspendTimeoutSeconds() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 3)
 }
 
+func (x *UpdateEndpointRequest) HasPgSettings() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_PgSettings != nil
+}
+
 func (x *UpdateEndpointRequest) ClearProjectId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_ProjectId = nil
@@ -1457,6 +1583,10 @@ func (x *UpdateEndpointRequest) ClearSuspendTimeoutSeconds() {
 	x.xxx_hidden_SuspendTimeoutSeconds = 0
 }
 
+func (x *UpdateEndpointRequest) ClearPgSettings() {
+	x.xxx_hidden_PgSettings = nil
+}
+
 type UpdateEndpointRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -1465,6 +1595,9 @@ type UpdateEndpointRequest_builder struct {
 	// Unset fields stay unchanged.
 	Bounds                *ComputeBounds
 	SuspendTimeoutSeconds *int64
+	// Replaces all of the endpoint's pg_settings; an empty message clears
+	// them. A change applies with apply_config.
+	PgSettings *PgSettings
 }
 
 func (b0 UpdateEndpointRequest_builder) Build() *UpdateEndpointRequest {
@@ -1472,18 +1605,19 @@ func (b0 UpdateEndpointRequest_builder) Build() *UpdateEndpointRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 4)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 5)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	if b.EndpointId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 4)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 5)
 		x.xxx_hidden_EndpointId = b.EndpointId
 	}
 	x.xxx_hidden_Bounds = b.Bounds
 	if b.SuspendTimeoutSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 4)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 5)
 		x.xxx_hidden_SuspendTimeoutSeconds = *b.SuspendTimeoutSeconds
 	}
+	x.xxx_hidden_PgSettings = b.PgSettings
 	return m0
 }
 
@@ -1497,7 +1631,7 @@ type UpdateEndpointResponse struct {
 
 func (x *UpdateEndpointResponse) Reset() {
 	*x = UpdateEndpointResponse{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[10]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1509,7 +1643,7 @@ func (x *UpdateEndpointResponse) String() string {
 func (*UpdateEndpointResponse) ProtoMessage() {}
 
 func (x *UpdateEndpointResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[10]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1583,7 +1717,7 @@ type DeleteEndpointRequest struct {
 
 func (x *DeleteEndpointRequest) Reset() {
 	*x = DeleteEndpointRequest{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[11]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1595,7 +1729,7 @@ func (x *DeleteEndpointRequest) String() string {
 func (*DeleteEndpointRequest) ProtoMessage() {}
 
 func (x *DeleteEndpointRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[11]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1692,7 +1826,7 @@ type DeleteEndpointResponse struct {
 
 func (x *DeleteEndpointResponse) Reset() {
 	*x = DeleteEndpointResponse{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[12]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1704,7 +1838,7 @@ func (x *DeleteEndpointResponse) String() string {
 func (*DeleteEndpointResponse) ProtoMessage() {}
 
 func (x *DeleteEndpointResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[12]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1778,7 +1912,7 @@ type RestartEndpointRequest struct {
 
 func (x *RestartEndpointRequest) Reset() {
 	*x = RestartEndpointRequest{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[13]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1790,7 +1924,7 @@ func (x *RestartEndpointRequest) String() string {
 func (*RestartEndpointRequest) ProtoMessage() {}
 
 func (x *RestartEndpointRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[13]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1887,7 +2021,7 @@ type RestartEndpointResponse struct {
 
 func (x *RestartEndpointResponse) Reset() {
 	*x = RestartEndpointResponse{}
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[14]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1899,7 +2033,7 @@ func (x *RestartEndpointResponse) String() string {
 func (*RestartEndpointResponse) ProtoMessage() {}
 
 func (x *RestartEndpointResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[14]
+	mi := &file_pigeon_endpoint_v1_endpoint_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1965,7 +2099,7 @@ var File_pigeon_endpoint_v1_endpoint_proto protoreflect.FileDescriptor
 
 const file_pigeon_endpoint_v1_endpoint_proto_rawDesc = "" +
 	"\n" +
-	"!pigeon/endpoint/v1/endpoint.proto\x12\x12pigeon.endpoint.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a#pigeon/operation/v1/operation.proto\"\x92\x04\n" +
+	"!pigeon/endpoint/v1/endpoint.proto\x12\x12pigeon.endpoint.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a#pigeon/operation/v1/operation.proto\"\xa0\x05\n" +
 	"\bEndpoint\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -1981,14 +2115,27 @@ const file_pigeon_endpoint_v1_endpoint_proto_rawDesc = "" +
 	"updateTime\x12#\n" +
 	"\rimage_version\x18\n" +
 	" \x01(\tR\fimageVersion\x12B\n" +
-	"\x0flast_start_time\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\rlastStartTime\"\xbb\x01\n" +
+	"\x0flast_start_time\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\rlastStartTime\x12M\n" +
+	"\vpg_settings\x18\f \x03(\v2,.pigeon.endpoint.v1.Endpoint.PgSettingsEntryR\n" +
+	"pgSettings\x1a=\n" +
+	"\x0fPgSettingsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xae\x01\n" +
+	"\n" +
+	"PgSettings\x12e\n" +
+	"\x06values\x18\x01 \x03(\v2*.pigeon.endpoint.v1.PgSettings.ValuesEntryB!\xbaH\x1e\x9a\x01\x1b\x10\x10\"\x11r\x0f\x10\x01\x18?2\t^[a-z_]+$*\x04r\x02\x18 R\x06values\x1a9\n" +
+	"\vValuesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbb\x01\n" +
 	"\rComputeBounds\x12(\n" +
 	"\x06min_cu\x18\x01 \x01(\x01B\x11\xbaH\x0e\xc8\x01\x01\x12\t!\x00\x00\x00\x00\x00\x00\x00\x00R\x05minCu\x12(\n" +
 	"\x06max_cu\x18\x02 \x01(\x01B\x11\xbaH\x0e\xc8\x01\x01\x12\t!\x00\x00\x00\x00\x00\x00\x00\x00R\x05maxCu:V\xbaHS\x1aQ\n" +
-	"\x14compute_bounds.range\x12\x1dmin_cu must not exceed max_cu\x1a\x1athis.min_cu <= this.max_cu\"\x96\x01\n" +
+	"\x14compute_bounds.range\x12\x1dmin_cu must not exceed max_cu\x1a\x1athis.min_cu <= this.max_cu\"\xd7\x01\n" +
 	"\x0fComputeSettings\x129\n" +
 	"\x06bounds\x18\x01 \x01(\v2!.pigeon.endpoint.v1.ComputeBoundsR\x06bounds\x12H\n" +
-	"\x17suspend_timeout_seconds\x18\x02 \x01(\x03B\x10\xbaH\r\"\v(\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01R\x15suspendTimeoutSeconds\"\xe6\x01\n" +
+	"\x17suspend_timeout_seconds\x18\x02 \x01(\x03B\x10\xbaH\r\"\v(\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01R\x15suspendTimeoutSeconds\x12?\n" +
+	"\vpg_settings\x18\x03 \x01(\v2\x1e.pigeon.endpoint.v1.PgSettingsR\n" +
+	"pgSettings\"\xe6\x01\n" +
 	"\x15CreateEndpointRequest\x12*\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x12(\n" +
@@ -2012,14 +2159,16 @@ const file_pigeon_endpoint_v1_endpoint_proto_rawDesc = "" +
 	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x12%\n" +
 	"\tbranch_id\x18\x02 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\bbranchId\"S\n" +
 	"\x15ListEndpointsResponse\x12:\n" +
-	"\tendpoints\x18\x01 \x03(\v2\x1c.pigeon.endpoint.v1.EndpointR\tendpoints\"\x84\x02\n" +
+	"\tendpoints\x18\x01 \x03(\v2\x1c.pigeon.endpoint.v1.EndpointR\tendpoints\"\xc5\x02\n" +
 	"\x15UpdateEndpointRequest\x12*\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x12:\n" +
 	"\vendpoint_id\x18\x02 \x01(\tB\x19\xbaH\x16\xc8\x01\x01r\x112\x0f^ep-[a-z0-9-]+$R\n" +
 	"endpointId\x129\n" +
 	"\x06bounds\x18\x03 \x01(\v2!.pigeon.endpoint.v1.ComputeBoundsR\x06bounds\x12H\n" +
-	"\x17suspend_timeout_seconds\x18\x04 \x01(\x03B\x10\xbaH\r\"\v(\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01R\x15suspendTimeoutSeconds\"\x92\x01\n" +
+	"\x17suspend_timeout_seconds\x18\x04 \x01(\x03B\x10\xbaH\r\"\v(\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01R\x15suspendTimeoutSeconds\x12?\n" +
+	"\vpg_settings\x18\x05 \x01(\v2\x1e.pigeon.endpoint.v1.PgSettingsR\n" +
+	"pgSettings\"\x92\x01\n" +
 	"\x16UpdateEndpointResponse\x128\n" +
 	"\bendpoint\x18\x01 \x01(\v2\x1c.pigeon.endpoint.v1.EndpointR\bendpoint\x12>\n" +
 	"\n" +
@@ -2068,66 +2217,73 @@ const file_pigeon_endpoint_v1_endpoint_proto_rawDesc = "" +
 	"\x16com.pigeon.endpoint.v1B\rEndpointProtoP\x01ZFgithub.com/caredai/pigeon/libs/proto/gen/pigeon/endpoint/v1;endpointv1\xa2\x02\x03PEX\xaa\x02\x12Pigeon.Endpoint.V1\xca\x02\x12Pigeon\\Endpoint\\V1\xe2\x02\x1ePigeon\\Endpoint\\V1\\GPBMetadata\xea\x02\x14Pigeon::Endpoint::V1b\beditionsp\xe8\a"
 
 var file_pigeon_endpoint_v1_endpoint_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_pigeon_endpoint_v1_endpoint_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_pigeon_endpoint_v1_endpoint_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_pigeon_endpoint_v1_endpoint_proto_goTypes = []any{
 	(Type)(0),                       // 0: pigeon.endpoint.v1.Type
 	(ComputeState)(0),               // 1: pigeon.endpoint.v1.ComputeState
 	(*Endpoint)(nil),                // 2: pigeon.endpoint.v1.Endpoint
-	(*ComputeBounds)(nil),           // 3: pigeon.endpoint.v1.ComputeBounds
-	(*ComputeSettings)(nil),         // 4: pigeon.endpoint.v1.ComputeSettings
-	(*CreateEndpointRequest)(nil),   // 5: pigeon.endpoint.v1.CreateEndpointRequest
-	(*CreateEndpointResponse)(nil),  // 6: pigeon.endpoint.v1.CreateEndpointResponse
-	(*GetEndpointRequest)(nil),      // 7: pigeon.endpoint.v1.GetEndpointRequest
-	(*GetEndpointResponse)(nil),     // 8: pigeon.endpoint.v1.GetEndpointResponse
-	(*ListEndpointsRequest)(nil),    // 9: pigeon.endpoint.v1.ListEndpointsRequest
-	(*ListEndpointsResponse)(nil),   // 10: pigeon.endpoint.v1.ListEndpointsResponse
-	(*UpdateEndpointRequest)(nil),   // 11: pigeon.endpoint.v1.UpdateEndpointRequest
-	(*UpdateEndpointResponse)(nil),  // 12: pigeon.endpoint.v1.UpdateEndpointResponse
-	(*DeleteEndpointRequest)(nil),   // 13: pigeon.endpoint.v1.DeleteEndpointRequest
-	(*DeleteEndpointResponse)(nil),  // 14: pigeon.endpoint.v1.DeleteEndpointResponse
-	(*RestartEndpointRequest)(nil),  // 15: pigeon.endpoint.v1.RestartEndpointRequest
-	(*RestartEndpointResponse)(nil), // 16: pigeon.endpoint.v1.RestartEndpointResponse
-	(*timestamppb.Timestamp)(nil),   // 17: google.protobuf.Timestamp
-	(*v1.Operation)(nil),            // 18: pigeon.operation.v1.Operation
+	(*PgSettings)(nil),              // 3: pigeon.endpoint.v1.PgSettings
+	(*ComputeBounds)(nil),           // 4: pigeon.endpoint.v1.ComputeBounds
+	(*ComputeSettings)(nil),         // 5: pigeon.endpoint.v1.ComputeSettings
+	(*CreateEndpointRequest)(nil),   // 6: pigeon.endpoint.v1.CreateEndpointRequest
+	(*CreateEndpointResponse)(nil),  // 7: pigeon.endpoint.v1.CreateEndpointResponse
+	(*GetEndpointRequest)(nil),      // 8: pigeon.endpoint.v1.GetEndpointRequest
+	(*GetEndpointResponse)(nil),     // 9: pigeon.endpoint.v1.GetEndpointResponse
+	(*ListEndpointsRequest)(nil),    // 10: pigeon.endpoint.v1.ListEndpointsRequest
+	(*ListEndpointsResponse)(nil),   // 11: pigeon.endpoint.v1.ListEndpointsResponse
+	(*UpdateEndpointRequest)(nil),   // 12: pigeon.endpoint.v1.UpdateEndpointRequest
+	(*UpdateEndpointResponse)(nil),  // 13: pigeon.endpoint.v1.UpdateEndpointResponse
+	(*DeleteEndpointRequest)(nil),   // 14: pigeon.endpoint.v1.DeleteEndpointRequest
+	(*DeleteEndpointResponse)(nil),  // 15: pigeon.endpoint.v1.DeleteEndpointResponse
+	(*RestartEndpointRequest)(nil),  // 16: pigeon.endpoint.v1.RestartEndpointRequest
+	(*RestartEndpointResponse)(nil), // 17: pigeon.endpoint.v1.RestartEndpointResponse
+	nil,                             // 18: pigeon.endpoint.v1.Endpoint.PgSettingsEntry
+	nil,                             // 19: pigeon.endpoint.v1.PgSettings.ValuesEntry
+	(*timestamppb.Timestamp)(nil),   // 20: google.protobuf.Timestamp
+	(*v1.Operation)(nil),            // 21: pigeon.operation.v1.Operation
 }
 var file_pigeon_endpoint_v1_endpoint_proto_depIdxs = []int32{
 	0,  // 0: pigeon.endpoint.v1.Endpoint.type:type_name -> pigeon.endpoint.v1.Type
-	3,  // 1: pigeon.endpoint.v1.Endpoint.bounds:type_name -> pigeon.endpoint.v1.ComputeBounds
+	4,  // 1: pigeon.endpoint.v1.Endpoint.bounds:type_name -> pigeon.endpoint.v1.ComputeBounds
 	1,  // 2: pigeon.endpoint.v1.Endpoint.state:type_name -> pigeon.endpoint.v1.ComputeState
-	17, // 3: pigeon.endpoint.v1.Endpoint.create_time:type_name -> google.protobuf.Timestamp
-	17, // 4: pigeon.endpoint.v1.Endpoint.update_time:type_name -> google.protobuf.Timestamp
-	17, // 5: pigeon.endpoint.v1.Endpoint.last_start_time:type_name -> google.protobuf.Timestamp
-	3,  // 6: pigeon.endpoint.v1.ComputeSettings.bounds:type_name -> pigeon.endpoint.v1.ComputeBounds
-	0,  // 7: pigeon.endpoint.v1.CreateEndpointRequest.type:type_name -> pigeon.endpoint.v1.Type
-	4,  // 8: pigeon.endpoint.v1.CreateEndpointRequest.settings:type_name -> pigeon.endpoint.v1.ComputeSettings
-	2,  // 9: pigeon.endpoint.v1.CreateEndpointResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
-	18, // 10: pigeon.endpoint.v1.CreateEndpointResponse.operations:type_name -> pigeon.operation.v1.Operation
-	2,  // 11: pigeon.endpoint.v1.GetEndpointResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
-	2,  // 12: pigeon.endpoint.v1.ListEndpointsResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
-	3,  // 13: pigeon.endpoint.v1.UpdateEndpointRequest.bounds:type_name -> pigeon.endpoint.v1.ComputeBounds
-	2,  // 14: pigeon.endpoint.v1.UpdateEndpointResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
-	18, // 15: pigeon.endpoint.v1.UpdateEndpointResponse.operations:type_name -> pigeon.operation.v1.Operation
-	2,  // 16: pigeon.endpoint.v1.DeleteEndpointResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
-	18, // 17: pigeon.endpoint.v1.DeleteEndpointResponse.operations:type_name -> pigeon.operation.v1.Operation
-	2,  // 18: pigeon.endpoint.v1.RestartEndpointResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
-	18, // 19: pigeon.endpoint.v1.RestartEndpointResponse.operations:type_name -> pigeon.operation.v1.Operation
-	5,  // 20: pigeon.endpoint.v1.EndpointService.CreateEndpoint:input_type -> pigeon.endpoint.v1.CreateEndpointRequest
-	7,  // 21: pigeon.endpoint.v1.EndpointService.GetEndpoint:input_type -> pigeon.endpoint.v1.GetEndpointRequest
-	9,  // 22: pigeon.endpoint.v1.EndpointService.ListEndpoints:input_type -> pigeon.endpoint.v1.ListEndpointsRequest
-	11, // 23: pigeon.endpoint.v1.EndpointService.UpdateEndpoint:input_type -> pigeon.endpoint.v1.UpdateEndpointRequest
-	15, // 24: pigeon.endpoint.v1.EndpointService.RestartEndpoint:input_type -> pigeon.endpoint.v1.RestartEndpointRequest
-	13, // 25: pigeon.endpoint.v1.EndpointService.DeleteEndpoint:input_type -> pigeon.endpoint.v1.DeleteEndpointRequest
-	6,  // 26: pigeon.endpoint.v1.EndpointService.CreateEndpoint:output_type -> pigeon.endpoint.v1.CreateEndpointResponse
-	8,  // 27: pigeon.endpoint.v1.EndpointService.GetEndpoint:output_type -> pigeon.endpoint.v1.GetEndpointResponse
-	10, // 28: pigeon.endpoint.v1.EndpointService.ListEndpoints:output_type -> pigeon.endpoint.v1.ListEndpointsResponse
-	12, // 29: pigeon.endpoint.v1.EndpointService.UpdateEndpoint:output_type -> pigeon.endpoint.v1.UpdateEndpointResponse
-	16, // 30: pigeon.endpoint.v1.EndpointService.RestartEndpoint:output_type -> pigeon.endpoint.v1.RestartEndpointResponse
-	14, // 31: pigeon.endpoint.v1.EndpointService.DeleteEndpoint:output_type -> pigeon.endpoint.v1.DeleteEndpointResponse
-	26, // [26:32] is the sub-list for method output_type
-	20, // [20:26] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	20, // 3: pigeon.endpoint.v1.Endpoint.create_time:type_name -> google.protobuf.Timestamp
+	20, // 4: pigeon.endpoint.v1.Endpoint.update_time:type_name -> google.protobuf.Timestamp
+	20, // 5: pigeon.endpoint.v1.Endpoint.last_start_time:type_name -> google.protobuf.Timestamp
+	18, // 6: pigeon.endpoint.v1.Endpoint.pg_settings:type_name -> pigeon.endpoint.v1.Endpoint.PgSettingsEntry
+	19, // 7: pigeon.endpoint.v1.PgSettings.values:type_name -> pigeon.endpoint.v1.PgSettings.ValuesEntry
+	4,  // 8: pigeon.endpoint.v1.ComputeSettings.bounds:type_name -> pigeon.endpoint.v1.ComputeBounds
+	3,  // 9: pigeon.endpoint.v1.ComputeSettings.pg_settings:type_name -> pigeon.endpoint.v1.PgSettings
+	0,  // 10: pigeon.endpoint.v1.CreateEndpointRequest.type:type_name -> pigeon.endpoint.v1.Type
+	5,  // 11: pigeon.endpoint.v1.CreateEndpointRequest.settings:type_name -> pigeon.endpoint.v1.ComputeSettings
+	2,  // 12: pigeon.endpoint.v1.CreateEndpointResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
+	21, // 13: pigeon.endpoint.v1.CreateEndpointResponse.operations:type_name -> pigeon.operation.v1.Operation
+	2,  // 14: pigeon.endpoint.v1.GetEndpointResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
+	2,  // 15: pigeon.endpoint.v1.ListEndpointsResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
+	4,  // 16: pigeon.endpoint.v1.UpdateEndpointRequest.bounds:type_name -> pigeon.endpoint.v1.ComputeBounds
+	3,  // 17: pigeon.endpoint.v1.UpdateEndpointRequest.pg_settings:type_name -> pigeon.endpoint.v1.PgSettings
+	2,  // 18: pigeon.endpoint.v1.UpdateEndpointResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
+	21, // 19: pigeon.endpoint.v1.UpdateEndpointResponse.operations:type_name -> pigeon.operation.v1.Operation
+	2,  // 20: pigeon.endpoint.v1.DeleteEndpointResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
+	21, // 21: pigeon.endpoint.v1.DeleteEndpointResponse.operations:type_name -> pigeon.operation.v1.Operation
+	2,  // 22: pigeon.endpoint.v1.RestartEndpointResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
+	21, // 23: pigeon.endpoint.v1.RestartEndpointResponse.operations:type_name -> pigeon.operation.v1.Operation
+	6,  // 24: pigeon.endpoint.v1.EndpointService.CreateEndpoint:input_type -> pigeon.endpoint.v1.CreateEndpointRequest
+	8,  // 25: pigeon.endpoint.v1.EndpointService.GetEndpoint:input_type -> pigeon.endpoint.v1.GetEndpointRequest
+	10, // 26: pigeon.endpoint.v1.EndpointService.ListEndpoints:input_type -> pigeon.endpoint.v1.ListEndpointsRequest
+	12, // 27: pigeon.endpoint.v1.EndpointService.UpdateEndpoint:input_type -> pigeon.endpoint.v1.UpdateEndpointRequest
+	16, // 28: pigeon.endpoint.v1.EndpointService.RestartEndpoint:input_type -> pigeon.endpoint.v1.RestartEndpointRequest
+	14, // 29: pigeon.endpoint.v1.EndpointService.DeleteEndpoint:input_type -> pigeon.endpoint.v1.DeleteEndpointRequest
+	7,  // 30: pigeon.endpoint.v1.EndpointService.CreateEndpoint:output_type -> pigeon.endpoint.v1.CreateEndpointResponse
+	9,  // 31: pigeon.endpoint.v1.EndpointService.GetEndpoint:output_type -> pigeon.endpoint.v1.GetEndpointResponse
+	11, // 32: pigeon.endpoint.v1.EndpointService.ListEndpoints:output_type -> pigeon.endpoint.v1.ListEndpointsResponse
+	13, // 33: pigeon.endpoint.v1.EndpointService.UpdateEndpoint:output_type -> pigeon.endpoint.v1.UpdateEndpointResponse
+	17, // 34: pigeon.endpoint.v1.EndpointService.RestartEndpoint:output_type -> pigeon.endpoint.v1.RestartEndpointResponse
+	15, // 35: pigeon.endpoint.v1.EndpointService.DeleteEndpoint:output_type -> pigeon.endpoint.v1.DeleteEndpointResponse
+	30, // [30:36] is the sub-list for method output_type
+	24, // [24:30] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_pigeon_endpoint_v1_endpoint_proto_init() }
@@ -2141,7 +2297,7 @@ func file_pigeon_endpoint_v1_endpoint_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pigeon_endpoint_v1_endpoint_proto_rawDesc), len(file_pigeon_endpoint_v1_endpoint_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   15,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

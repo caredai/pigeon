@@ -1,0 +1,122 @@
+edition = "2023";
+
+package pigeon.project.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+import "pigeon/operation/v1/operation.proto";
+
+// Tenant telemetry (architecture §4.6): a project may export its computes'
+// metrics and Postgres logs to an OTLP/HTTP receiver of its own. Metrics
+// are scraped from the computes' exporters, filtered to an allowlist of
+// metric families and labelled with project_id, branch_id, endpoint_id and
+// compute_id; logs are the Postgres server log. Time Travel and internal
+// computes export nothing.
+service TelemetryService {
+  // Creates or replaces the project's export. Turning logs on or off
+  // reconfigures the running computes (apply_config); metrics follow at
+  // the next scrape.
+  rpc SetTelemetryExport(SetTelemetryExportRequest) returns (SetTelemetryExportResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (google.api.http) = {
+      put: "/v1/projects/{project_id}/telemetry_export"
+      body: "*"
+    };
+  }
+  // NOT_FOUND when the project exports nothing.
+  rpc GetTelemetryExport(GetTelemetryExportRequest) returns (GetTelemetryExportResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/telemetry_export"};
+  }
+  // Stops the export. NOT_FOUND when the project exports nothing.
+  rpc DeleteTelemetryExport(DeleteTelemetryExportRequest) returns (DeleteTelemetryExportResponse) {
+    option (google.api.http) = {delete: "/v1/projects/{project_id}/telemetry_export"};
+  }
+}
+
+// A project's telemetry export. Header values are write-only: only their
+// names are returned.
+message TelemetryExport {
+  string project_id = 1;
+  // OTLP/HTTP base URL; Pigeon posts protobuf to /v1/metrics and /v1/logs
+  // under it.
+  string otlp_endpoint = 2;
+  // Names of the headers sent with every export request, canonicalized.
+  repeated string header_names = 3;
+  bool metrics = 4;
+  bool logs = 5;
+  google.protobuf.Timestamp create_time = 6;
+  google.protobuf.Timestamp update_time = 7;
+}
+
+message SetTelemetryExportRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  // https, unless the server allows plain http (for local stacks). No
+  // user info, query or fragment.
+  string otlp_endpoint = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uri = true,
+    (buf.validate.field).string.max_len = 2048
+  ];
+  // Headers sent with every export request, typically the receiver's
+  // credentials. Stored encrypted and never returned. They replace the
+  // stored headers unless keep_headers is set.
+  map<string, string> headers = 3 [
+    debug_redact = true,
+    (buf.validate.field).map.max_pairs = 16,
+    (buf.validate.field).map.keys.string = {
+      min_len: 1
+      max_len: 128
+      pattern: "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+    },
+    (buf.validate.field).map.values.string.max_len = 4096
+  ];
+  // Keeps the stored headers. Refused when otlp_endpoint changes, so
+  // stored credentials are never sent to another URL.
+  bool keep_headers = 4;
+  bool metrics = 5;
+  bool logs = 6;
+
+  option (buf.validate.message).cel = {
+    id: "set_telemetry_export.signals"
+    message: "export metrics, logs or both"
+    expression: "this.metrics || this.logs"
+  };
+  option (buf.validate.message).cel = {
+    id: "set_telemetry_export.keep_headers"
+    message: "keep_headers and headers are exclusive"
+    expression: "!this.keep_headers || size(this.headers) == 0"
+  };
+}
+
+message SetTelemetryExportResponse {
+  TelemetryExport export = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}
+
+message GetTelemetryExportRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message GetTelemetryExportResponse {
+  TelemetryExport export = 1;
+}
+
+message DeleteTelemetryExportRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message DeleteTelemetryExportResponse {
+  TelemetryExport export = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}

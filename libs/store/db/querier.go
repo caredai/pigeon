@@ -45,6 +45,7 @@ type Querier interface {
 	ListDatabases(ctx context.Context, branchID uuid.UUID) ([]Database, error)
 	// All of a project's live endpoints, or only one branch's.
 	ListEndpoints(ctx context.Context, arg ListEndpointsParams) ([]Endpoint, error)
+	ListEndpointsByState(ctx context.Context, arg ListEndpointsByStateParams) ([]Endpoint, error)
 	ListExpiredBranches(ctx context.Context, arg ListExpiredBranchesParams) ([]ListExpiredBranchesRow, error)
 	ListIPAllowRules(ctx context.Context, projectID uuid.UUID) ([]IpAllowRule, error)
 	// Newest first. Pass the last id of the previous page, or the max UUID.
@@ -54,7 +55,6 @@ type Querier interface {
 	ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error)
 	ListProjectsToPurge(ctx context.Context, arg ListProjectsToPurgeParams) ([]ListProjectsToPurgeRow, error)
 	ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, error)
-	ListRunningEndpoints(ctx context.Context) ([]Endpoint, error)
 	ListUnfinishedOperations(ctx context.Context, projectID uuid.UUID) ([]Operation, error)
 	MarkProjectTimelinesDeleted(ctx context.Context, arg MarkProjectTimelinesDeletedParams) (int64, error)
 	MarkTimelineDeleted(ctx context.Context, arg MarkTimelineDeletedParams) (int64, error)
@@ -71,8 +71,9 @@ type Querier interface {
 	// cannot both win.
 	SwapBranchTimeline(ctx context.Context, arg SwapBranchTimelineParams) (int64, error)
 	// A state change wins only if nobody changed the endpoint since it was read
-	// (generation compare-and-swap).
-	TransitionEndpoint(ctx context.Context, arg TransitionEndpointParams) (int64, error)
+	// (generation compare-and-swap). It returns the compute ID it replaced, for
+	// the compute event log; no row means the swap lost.
+	TransitionEndpoint(ctx context.Context, arg TransitionEndpointParams) (TransitionEndpointRow, error)
 	UpdateBranch(ctx context.Context, arg UpdateBranchParams) (int64, error)
 	UpdateEndpointSettings(ctx context.Context, arg UpdateEndpointSettingsParams) (int64, error)
 	UpdateOperationStatus(ctx context.Context, arg UpdateOperationStatusParams) (int64, error)

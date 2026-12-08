@@ -684,14 +684,75 @@ func (t *Tx) TransitionEndpoint(ctx context.Context, e *core.Endpoint, from uint
 	if !e.LastStartedAt.IsZero() {
 		started = &e.LastStartedAt
 	}
-	n, err := t.q.TransitionEndpoint(ctx, db.TransitionEndpointParams{
+	row, err := t.q.TransitionEndpoint(ctx, db.TransitionEndpointParams{
 		State: string(e.State), ComputeID: optString(e.ComputeID), LastStartedAt: started,
 		UpdatedAt: e.UpdatedAt, ID: e.ID, Generation: int64(from),
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, mapErr(err, "transition endpoint %s", e.ID)
 	}
-	return n == 1, nil
+	old := ""
+	if row.OldComputeID != nil {
+		old = *row.OldComputeID
+	}
+	if err := t.logComputeEvents(ctx, e, row, old); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// Compute event kinds (compute_events.kind).
+const (
+	computeEventStart   = "start"
+	computeEventSuspend = "suspend"
+)
+
+// logComputeEvents records what a transition did to the compute: a compute
+// ID given up is "suspend", a new one "start" at the endpoint's minimum CU
+// (woken computes start at min_cu, architecture §4.4). A failed compute
+// keeps its ID, so it is suspended only once the reaper takes it to idle
+// or a wake-up replaces it.
+func (t *Tx) logComputeEvents(ctx context.Context, e *core.Endpoint, row db.TransitionEndpointRow, old string) error {
+	add := func(kind, computeID string, cu *float64) error {
+		id, err := uuid.NewV7()
+		if err != nil {
+			return err
+		}
+		return mapErr(t.q.InsertComputeEvent(ctx, db.InsertComputeEventParams{
+			ID: id, ProjectID: row.ProjectID, BranchID: row.BranchID, EndpointID: e.ID,
+			ComputeID: computeID, Kind: kind, Cu: cu, At: e.UpdatedAt,
+		}), "log %s of compute %s", kind, computeID)
+	}
+	if old != "" && old != e.ComputeID {
+		if err := add(computeEventSuspend, old, nil); err != nil {
+			return err
+		}
+	}
+	if e.ComputeID != "" && e.ComputeID != old {
+		cu := row.MinCu
+		return add(computeEventStart, e.ComputeID, &cu)
+	}
+	return nil
+}
+
+// ListEndpointsByState implements core.Tx.
+func (t *Tx) ListEndpointsByState(ctx context.Context, states []core.ComputeState, limit int) ([]core.Endpoint, error) {
+	ss := make([]string, len(states))
+	for i, st := range states {
+		ss[i] = string(st)
+	}
+	rows, err := t.q.ListEndpointsByState(ctx, db.ListEndpointsByStateParams{States: ss, MaxRows: int32(min(limit, 1<<20))})
+	if err != nil {
+		return nil, mapErr(err, "list endpoints by state")
+	}
+	out := make([]core.Endpoint, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toEndpoint(r))
+	}
+	return out, nil
 }
 
 // CountActiveComputes implements core.Tx.

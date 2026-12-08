@@ -9,17 +9,24 @@ SELECT * FROM endpoints WHERE id = @id AND deleted_at IS NULL;
 SELECT * FROM endpoints WHERE compute_id = @compute_id;
 
 -- A state change wins only if nobody changed the endpoint since it was read
--- (generation compare-and-swap).
--- name: TransitionEndpoint :execrows
-UPDATE endpoints
-SET state = @state, generation = generation + 1, compute_id = @compute_id,
-    last_started_at = coalesce(@last_started_at, last_started_at), updated_at = @updated_at
-WHERE id = @id AND generation = @generation;
+-- (generation compare-and-swap). It returns the compute ID it replaced, for
+-- the compute event log; no row means the swap lost.
+-- name: TransitionEndpoint :one
+WITH old AS (
+    SELECT c.id, c.compute_id FROM endpoints c WHERE c.id = @id AND c.generation = @generation FOR UPDATE
+)
+UPDATE endpoints e
+SET state = @state, generation = e.generation + 1, compute_id = @compute_id,
+    last_started_at = coalesce(@last_started_at, e.last_started_at), updated_at = @updated_at
+FROM old
+WHERE e.id = old.id
+RETURNING old.compute_id AS old_compute_id, e.project_id, e.branch_id, e.min_cu;
 
--- name: ListRunningEndpoints :many
+-- name: ListEndpointsByState :many
 SELECT * FROM endpoints
-WHERE state IN ('starting', 'active', 'restarting', 'suspending') AND deleted_at IS NULL
-ORDER BY id;
+WHERE state = ANY(@states::text[]) AND deleted_at IS NULL
+ORDER BY updated_at, id
+LIMIT @max_rows;
 
 -- name: CountActiveComputes :one
 -- Admission control counts running computes on non-default branches only.

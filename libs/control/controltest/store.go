@@ -573,6 +573,18 @@ func (tx *Tx) ListEndpoints(_ context.Context, projectID, branchID string) ([]co
 		func(e core.Endpoint) string { return e.ID }), nil
 }
 
+// ListEndpointsByState implements core.Tx.
+func (tx *Tx) ListEndpointsByState(_ context.Context, states []core.ComputeState, limit int) ([]core.Endpoint, error) {
+	out := sortedByID(tx.st.endpoints,
+		func(e core.Endpoint) bool { return slices.Contains(states, e.State) && !tx.st.endpDel[e.ID] },
+		func(e core.Endpoint) string { return e.ID })
+	slices.SortStableFunc(out, func(a, b core.Endpoint) int { return a.UpdatedAt.Compare(b.UpdatedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // UpdateEndpointSettings implements core.Tx.
 func (tx *Tx) UpdateEndpointSettings(_ context.Context, e *core.Endpoint) error {
 	if err := tx.write(); err != nil {

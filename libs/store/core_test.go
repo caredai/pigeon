@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -495,6 +496,73 @@ func TestCoreStoreComputeAccess(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	// The sweeps list endpoints by state across projects.
+	err = s.ReadTx(ctx, func(tx core.Tx) error {
+		got, err := tx.ListEndpointsByState(ctx, []core.ComputeState{core.ComputeStarting, core.ComputeFailed}, 10)
+		if err != nil || len(got) != 2 {
+			t.Errorf("by state: %+v %v", got, err)
+		}
+		if got, err := tx.ListEndpointsByState(ctx, []core.ComputeState{core.ComputeStarting}, 1); err != nil || len(got) != 1 {
+			t.Errorf("limit: %+v %v", got, err)
+		}
+		if got, err := tx.ListEndpointsByState(ctx, []core.ComputeState{core.ComputeIdle}, 10); err != nil || len(got) != 0 {
+			t.Errorf("idle: %+v %v", got, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The compute event log: a failed compute is suspended when a wake-up
+	// replaces it, a suspended one when it reaches idle.
+	err = s.InTx(ctx, func(tx core.Tx) error {
+		for _, step := range []struct {
+			to core.ComputeState
+			id string
+		}{
+			{core.ComputeActive, "c-ep-main"},
+			{core.ComputeFailed, "c-ep-main"},
+			{core.ComputeStarting, "c2"},
+			{core.ComputeActive, "c2"},
+			{core.ComputeSuspending, "c2"},
+			{core.ComputeIdle, ""},
+		} {
+			from := epMain.Generation
+			if _, err := epMain.Transition(step.to, step.id, now); err != nil {
+				return err
+			}
+			if ok, err := tx.TransitionEndpoint(ctx, &epMain, from); err != nil || !ok {
+				return fmt.Errorf("to %s: %v %w", step.to, ok, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.Pool().Query(ctx, `SELECT compute_id, kind, coalesce(cu, 0) FROM compute_events
+		WHERE endpoint_id = 'ep-main' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []string
+	for rows.Next() {
+		var id, kind string
+		var cu float64
+		if err := rows.Scan(&id, &kind, &cu); err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, fmt.Sprintf("%s %s %g", kind, id, cu))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"start c-ep-main 0.25", "suspend c-ep-main 0", "start c2 0.25", "suspend c2 0"}
+	if !reflect.DeepEqual(events, want) {
+		t.Errorf("events %v, want %v", events, want)
 	}
 
 	// A deleted endpoint is not found by its compute ID.

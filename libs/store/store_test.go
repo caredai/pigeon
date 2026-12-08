@@ -99,17 +99,17 @@ func TestProjectBranchEndpointFlow(t *testing.T) {
 
 	// Generation compare-and-swap: the second writer with a stale
 	// generation loses.
-	n, err := s.TransitionEndpoint(ctx, db.TransitionEndpointParams{
+	row, err := s.TransitionEndpoint(ctx, db.TransitionEndpointParams{
 		ID: "ep-demo-1", Generation: 0, State: "starting", ComputeID: ptr("c1"), LastStartedAt: &now, UpdatedAt: now,
 	})
-	if err != nil || n != 1 {
-		t.Fatalf("transition: %d %v", n, err)
+	if err != nil || row.OldComputeID != nil || row.ProjectID != pid {
+		t.Fatalf("transition: %+v %v", row, err)
 	}
-	n, err = s.TransitionEndpoint(ctx, db.TransitionEndpointParams{
+	_, err = s.TransitionEndpoint(ctx, db.TransitionEndpointParams{
 		ID: "ep-demo-1", Generation: 0, State: "idle", UpdatedAt: now,
 	})
-	if err != nil || n != 0 {
-		t.Fatalf("stale transition: %d %v", n, err)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("stale transition: %v", err)
 	}
 	ep, err := s.GetEndpointByComputeID(ctx, ptr("c1"))
 	if err != nil || ep.Generation != 1 || ep.State != "starting" {

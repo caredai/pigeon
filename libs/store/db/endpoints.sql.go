@@ -194,14 +194,20 @@ func (q *Queries) ListEndpoints(ctx context.Context, arg ListEndpointsParams) ([
 	return items, nil
 }
 
-const listRunningEndpoints = `-- name: ListRunningEndpoints :many
+const listEndpointsByState = `-- name: ListEndpointsByState :many
 SELECT id, project_id, branch_id, type, min_cu, max_cu, suspend_timeout_seconds, pg_settings, state, generation, compute_id, image_version, last_started_at, created_at, updated_at, deleted_at FROM endpoints
-WHERE state IN ('starting', 'active', 'restarting', 'suspending') AND deleted_at IS NULL
-ORDER BY id
+WHERE state = ANY($1::text[]) AND deleted_at IS NULL
+ORDER BY updated_at, id
+LIMIT $2
 `
 
-func (q *Queries) ListRunningEndpoints(ctx context.Context) ([]Endpoint, error) {
-	rows, err := q.db.Query(ctx, listRunningEndpoints)
+type ListEndpointsByStateParams struct {
+	States  []string
+	MaxRows int32
+}
+
+func (q *Queries) ListEndpointsByState(ctx context.Context, arg ListEndpointsByStateParams) ([]Endpoint, error) {
+	rows, err := q.db.Query(ctx, listEndpointsByState, arg.States, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -254,11 +260,16 @@ func (q *Queries) SoftDeleteEndpoint(ctx context.Context, arg SoftDeleteEndpoint
 	return result.RowsAffected(), nil
 }
 
-const transitionEndpoint = `-- name: TransitionEndpoint :execrows
-UPDATE endpoints
-SET state = $1, generation = generation + 1, compute_id = $2,
-    last_started_at = coalesce($3, last_started_at), updated_at = $4
-WHERE id = $5 AND generation = $6
+const transitionEndpoint = `-- name: TransitionEndpoint :one
+WITH old AS (
+    SELECT c.id, c.compute_id FROM endpoints c WHERE c.id = $5 AND c.generation = $6 FOR UPDATE
+)
+UPDATE endpoints e
+SET state = $1, generation = e.generation + 1, compute_id = $2,
+    last_started_at = coalesce($3, e.last_started_at), updated_at = $4
+FROM old
+WHERE e.id = old.id
+RETURNING old.compute_id AS old_compute_id, e.project_id, e.branch_id, e.min_cu
 `
 
 type TransitionEndpointParams struct {
@@ -270,10 +281,18 @@ type TransitionEndpointParams struct {
 	Generation    int64
 }
 
+type TransitionEndpointRow struct {
+	OldComputeID *string
+	ProjectID    uuid.UUID
+	BranchID     uuid.UUID
+	MinCu        float64
+}
+
 // A state change wins only if nobody changed the endpoint since it was read
-// (generation compare-and-swap).
-func (q *Queries) TransitionEndpoint(ctx context.Context, arg TransitionEndpointParams) (int64, error) {
-	result, err := q.db.Exec(ctx, transitionEndpoint,
+// (generation compare-and-swap). It returns the compute ID it replaced, for
+// the compute event log; no row means the swap lost.
+func (q *Queries) TransitionEndpoint(ctx context.Context, arg TransitionEndpointParams) (TransitionEndpointRow, error) {
+	row := q.db.QueryRow(ctx, transitionEndpoint,
 		arg.State,
 		arg.ComputeID,
 		arg.LastStartedAt,
@@ -281,10 +300,14 @@ func (q *Queries) TransitionEndpoint(ctx context.Context, arg TransitionEndpoint
 		arg.ID,
 		arg.Generation,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var i TransitionEndpointRow
+	err := row.Scan(
+		&i.OldComputeID,
+		&i.ProjectID,
+		&i.BranchID,
+		&i.MinCu,
+	)
+	return i, err
 }
 
 const updateEndpointSettings = `-- name: UpdateEndpointSettings :execrows

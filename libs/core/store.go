@@ -107,8 +107,15 @@ type Tx interface {
 	// TransitionEndpoint writes e's State, ComputeID, LastStartedAt and
 	// UpdatedAt and bumps the stored generation if it is still from, and
 	// reports whether it did. Callers move e with Endpoint.Transition
-	// first, which sets e.Generation to from+1.
+	// first, which sets e.Generation to from+1. In the same transaction it
+	// appends to the compute event log: "start" when a new compute ID
+	// starts, "suspend" when a compute ID is given up (entering idle, or
+	// replaced by a restart).
 	TransitionEndpoint(ctx context.Context, e *Endpoint, from uint64) (bool, error)
+	// ListEndpointsByState returns up to limit live endpoints of every
+	// project whose compute is in one of states, least recently updated
+	// first. The scale-to-zero and reaper sweeps page through them.
+	ListEndpointsByState(ctx context.Context, states []ComputeState, limit int) ([]Endpoint, error)
 	// CountActiveComputes counts a project's running computes on
 	// non-default branches (ComputeState.IsRunning), which
 	// ProjectLimits.MaxActiveComputes caps.

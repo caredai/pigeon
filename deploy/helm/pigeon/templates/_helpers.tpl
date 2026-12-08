@@ -1,0 +1,146 @@
+{{- define "pigeon.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "pigeon.fullname" -}}
+{{- if .Values.fullnameOverride -}}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := default .Chart.Name .Values.nameOverride -}}
+{{- if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "pigeon.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "pigeon.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "pigeon.labels" -}}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
+{{ include "pigeon.selectorLabels" . }}
+app.kubernetes.io/version: {{ .Values.image.tag | default .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+app.kubernetes.io/part-of: pigeon
+{{- end -}}
+
+{{/* Selector labels of one role: (dict "root" $ "role" "api"). */}}
+{{- define "pigeon.roleSelectorLabels" -}}
+{{ include "pigeon.selectorLabels" .root }}
+app.kubernetes.io/component: {{ .role }}
+{{- end -}}
+
+{{- define "pigeon.image" -}}
+{{- printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) -}}
+{{- end -}}
+
+{{- define "pigeon.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (include "pigeon.fullname" .) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- default "default" .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "pigeon.neonvmNamespace" -}}
+{{- default .Release.Namespace .Values.neonvm.namespace -}}
+{{- end -}}
+
+{{- define "pigeon.hooksURL" -}}
+{{- printf "http://%s-hooks.%s.svc.cluster.local:%v" (include "pigeon.fullname" .) .Release.Namespace .Values.hooks.service.port -}}
+{{- end -}}
+
+{{/*
+pigeon.flags returns the flags of a role as a dict, flag name -> string:
+what the chart derives, then .Values.config, then .Values.<role>.config.
+*/}}
+{{- define "pigeon.flags" -}}
+{{- $root := .root -}}
+{{- $role := .role -}}
+{{- $v := $root.Values -}}
+{{- $flags := dict "role" $role "http-addr" ":8080" "runtime" $v.runtime -}}
+{{- if eq $v.runtime "neonvm" -}}
+{{- $_ := set $flags "neonvm-namespace" (include "pigeon.neonvmNamespace" $root) -}}
+{{- end -}}
+{{- $_ := set $flags "spec-url" (include "pigeon.hooksURL" $root) -}}
+{{- if and (eq $role "api") $v.metering.enabled -}}
+{{- $_ := set $flags "metering-addr" (printf ":%v" $v.metering.port) -}}
+{{- end -}}
+{{- $_ := set $flags "signing-key-file" "/etc/pigeon/signing/signing-key.pem" -}}
+{{- range $k, $val := $v.config -}}
+{{- $_ := set $flags $k $val -}}
+{{- end -}}
+{{- range $k, $val := (index $v $role).config -}}
+{{- $_ := set $flags $k $val -}}
+{{- end -}}
+{{- $out := dict -}}
+{{- range $k, $val := $flags -}}
+{{- if kindIs "slice" $val -}}
+{{- $_ := set $out $k (join "," $val) -}}
+{{- else if kindIs "float64" $val -}}
+{{- $_ := set $out $k (int64 $val | toString) -}}
+{{- else -}}
+{{- $_ := set $out $k (toString $val) -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $out -}}
+{{- end -}}
+
+{{/* A secretKeyRef env var: (dict "root" $ "name" "PIGEON_X" "key" "k" "optional" true). */}}
+{{- define "pigeon.secretEnv" -}}
+- name: {{ .name }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ .root.Values.secrets.existingSecret }}
+      key: {{ .key }}
+      {{- if .optional }}
+      optional: true
+      {{- end }}
+{{- end -}}
+
+{{/* Environment of one role: (dict "root" $ "role" "api"). */}}
+{{- define "pigeon.env" -}}
+{{- $root := .root -}}
+{{- $role := .role -}}
+{{- $v := $root.Values -}}
+{{- $keys := $v.secrets.keys -}}
+{{- $flags := include "pigeon.flags" . | fromYaml -}}
+{{- range $k := keys $flags | sortAlpha }}
+- name: {{ printf "PIGEON_%s" ($k | upper | replace "-" "_") }}
+  value: {{ index $flags $k | quote }}
+{{- end }}
+{{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_DATABASE_URL" "key" $keys.databaseUrl) }}
+{{- if eq $role "api" }}
+{{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_API_TOKEN" "key" $keys.apiToken) }}
+{{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_PROXY_TOKEN" "key" $keys.proxyToken) }}
+{{- if $keys.storconHookToken }}
+{{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_STORCON_HOOK_TOKEN" "key" $keys.storconHookToken "optional" true) }}
+{{- end }}
+{{- if $keys.valkeyUrl }}
+{{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_VALKEY_URL" "key" $keys.valkeyUrl "optional" true) }}
+{{- end }}
+{{- end }}
+{{- if and (eq $role "worker") $keys.webhookSecret }}
+{{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_WEBHOOK_SECRET" "key" $keys.webhookSecret "optional" true) }}
+{{- end }}
+{{- if $v.metrics.enabled }}
+- name: OTEL_METRICS_EXPORTER
+  value: prometheus
+- name: OTEL_EXPORTER_PROMETHEUS_HOST
+  value: "0.0.0.0"
+- name: OTEL_EXPORTER_PROMETHEUS_PORT
+  value: {{ $v.metrics.port | quote }}
+{{- end }}
+- name: OTEL_RESOURCE_ATTRIBUTES
+  value: {{ printf "k8s.namespace.name=%s,service.instance.id=$(POD_NAME)" $root.Release.Namespace | quote }}
+{{- with $v.extraEnv }}
+{{ toYaml . }}
+{{- end }}
+{{- with (index $v $role).extraEnv }}
+{{ toYaml . }}
+{{- end }}
+{{- end -}}

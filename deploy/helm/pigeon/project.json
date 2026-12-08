@@ -1,0 +1,17 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "helm-pigeon",
+  "root": "deploy/helm/pigeon",
+  "projectType": "application",
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": ["default", "{workspaceRoot}/libs/store/migrations/**/*"],
+      "options": {
+        "command": "helm lint --strict . && helm lint --strict . -f examples/values-production.yaml",
+        "cwd": "deploy/helm/pigeon"
+      }
+    }
+  }
+}

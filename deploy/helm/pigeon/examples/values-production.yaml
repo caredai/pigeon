@@ -1,0 +1,90 @@
+# Production-like values for one region: release "pigeon" in namespace
+# "pigeon", next to the neon chart (release "neon" in namespace "neon",
+# deploy/helm/neon/examples/values-production.yaml). Registry, domains and
+# zone names are placeholders.
+#
+#   helm upgrade --install pigeon deploy/helm/pigeon -n pigeon \
+#     -f deploy/helm/pigeon/examples/values-production.yaml
+
+image:
+  repository: registry.example.com/pigeon/pigeon
+  tag: "2026-12-08"
+
+runtime: neonvm
+neonvm:
+  # Compute VMs live apart from the control plane.
+  namespace: pigeon-computes
+
+config:
+  region-id: eu-central-1
+  compute-image: registry.example.com/pigeon/vm-compute-node-v19:2026-12-08
+  proxy-domain: db.example.com
+  # storage_controller drives placement through Pigeon's hooks.
+  topology: storcon
+  storcon-url: http://neon-storage-controller.neon.svc.cluster.local:1234
+  # Fallbacks for tenants and timelines storcon has not reported yet.
+  pageserver-url: postgresql://neon-pageserver-eu-central-1a-0.neon-pageserver.neon.svc.cluster.local:6400
+  safekeepers:
+    - neon-safekeeper-eu-central-1a-0.neon-safekeeper.neon.svc.cluster.local:5454
+    - neon-safekeeper-eu-central-1b-0.neon-safekeeper.neon.svc.cluster.local:5454
+    - neon-safekeeper-eu-central-1c-0.neon-safekeeper.neon.svc.cluster.local:5454
+  storage-auth: true
+  endpoint-storage-addr: neon-endpoint-storage.neon.svc.cluster.local:51243
+  # Route to status.extraNetIP on the Multus overlay (survives live migration).
+  neonvm-extra-network: true
+  webhook-url: https://billing.example.com/pigeon/webhooks
+
+metering:
+  enabled: true
+
+api:
+  replicaCount: 3
+  resources:
+    requests: {cpu: "1", memory: 512Mi}
+    limits: {memory: 2Gi}
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 9
+  ingress:
+    enabled: true
+    className: nginx
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt
+      nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    hosts:
+      - host: api.pigeon.example.com
+        paths: [{path: /, pathType: Prefix}]
+    tls:
+      - hosts: [api.pigeon.example.com]
+        secretName: pigeon-api-tls
+  priorityClassName: system-cluster-critical
+
+worker:
+  replicaCount: 2
+  config:
+    max-workers: 50
+  resources:
+    requests: {cpu: 500m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  priorityClassName: system-cluster-critical
+
+networkPolicy:
+  enabled: true
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: prometheus
+
+extraEnv:
+  - name: OTEL_TRACES_EXPORTER
+    value: otlp
+  - name: OTEL_EXPORTER_OTLP_ENDPOINT
+    value: http://otel-collector.monitoring.svc.cluster.local:4317

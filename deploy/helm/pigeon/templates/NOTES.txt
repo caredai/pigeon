@@ -1,0 +1,16 @@
+Pigeon {{ .Chart.AppVersion }} ({{ .Values.runtime }} runtime) in namespace {{ .Release.Namespace }}.
+
+Public API:   http://{{ include "pigeon.fullname" . }}-api.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.api.service.port }}  (bearer: Secret {{ .Values.secrets.existingSecret }}, key {{ .Values.secrets.keys.apiToken }})
+Data-plane hooks (for the neon chart's pigeon.hooksURL):
+              {{ include "pigeon.hooksURL" . }}
+{{- if .Values.metering.enabled }}
+Metering (for the neon chart's pigeon.meteringURL):
+              http://{{ include "pigeon.fullname" . }}-metering.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.metering.port }}
+{{- else }}
+Metering ingestion is off (metering.enabled=false).
+{{- end }}
+
+The pods read Secret "{{ .Values.secrets.existingSecret }}"; they do not start until it exists.
+Check the rollout:
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "pigeon.fullname" . }}-api
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "pigeon.fullname" . }}-worker

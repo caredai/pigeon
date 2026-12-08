@@ -1,0 +1,158 @@
+{{- range $role := list "api" "worker" }}
+{{- $r := index $.Values $role }}
+{{- if $r.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "pigeon.fullname" $ }}-{{ $role }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "pigeon.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $role }}
+spec:
+  {{- if not (and (eq $role "api") $r.autoscaling.enabled) }}
+  replicas: {{ $r.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "pigeon.roleSelectorLabels" (dict "root" $ "role" $role) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pigeon.roleSelectorLabels" (dict "root" $ "role" $role) | nindent 8 }}
+        {{- with $r.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $r.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "pigeon.serviceAccountName" $ }}
+      # Only the NeonVM runtime talks to the Kubernetes API.
+      automountServiceAccountToken: {{ eq $.Values.runtime "neonvm" }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $.Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ $r.terminationGracePeriodSeconds }}
+      {{- with $r.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      containers:
+        - name: pigeon
+          image: {{ include "pigeon.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: ["serve"]
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- include "pigeon.env" (dict "root" $ "role" $role) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            {{- if and (eq $role "api") $.Values.metering.enabled }}
+            - name: metering
+              containerPort: {{ $.Values.metering.port }}
+              protocol: TCP
+            {{- end }}
+            {{- if $.Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ $.Values.metrics.port }}
+              protocol: TCP
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          {{- if gt (int $r.preStopSleepSeconds) 0 }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ $r.preStopSleepSeconds }}
+          {{- end }}
+          resources:
+            {{- toYaml $r.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: signing-key
+              mountPath: /etc/pigeon/signing
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: signing-key
+          secret:
+            secretName: {{ $.Values.secrets.existingSecret }}
+            defaultMode: 0440
+            items:
+              - key: {{ $.Values.secrets.keys.signingKey }}
+                path: signing-key.pem
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+      {{- with $r.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $r.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $r.affinity }}
+      affinity:
+        {{- toYaml $r.affinity | nindent 8 }}
+      {{- else }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "pigeon.roleSelectorLabels" (dict "root" $ "role" $role) | nindent 20 }}
+      {{- end }}
+      {{- if $r.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml $r.topologySpreadConstraints | nindent 8 }}
+      {{- else }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "pigeon.roleSelectorLabels" (dict "root" $ "role" $role) | nindent 14 }}
+      {{- end }}
+{{- end }}
+{{- end }}

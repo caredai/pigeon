@@ -1,0 +1,239 @@
+# Default values for the pigeon chart. README.md describes every section;
+# examples/values-production.yaml is a production-like starting point.
+
+image:
+  # Built from apps/server/Dockerfile (scratch, uid 65532).
+  repository: pigeon
+  tag: ""            # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Compute runtime: neonvm (Kubernetes + NeonVM, production) or docker
+# (local development only; this chart does not mount a Docker socket).
+runtime: neonvm
+
+neonvm:
+  # Namespace of the compute VirtualMachines (--neonvm-namespace). Empty:
+  # the release namespace. The chart grants the ServiceAccount access to
+  # VirtualMachines there.
+  namespace: ""
+
+# Flags of `pigeon serve` for both roles, as PIGEON_<FLAG> environment
+# variables: the key is the flag name without dashes in front
+# (spec-url -> PIGEON_SPEC_URL). Lists are joined with commas. A value
+# here overrides what the chart derives (role, http-addr, spec-url,
+# runtime, neonvm-namespace, metering-addr). Secrets never go here: see
+# `secrets`. `pigeon serve --help` lists every flag; the binary checks
+# that each role has what it needs and exits otherwise.
+config: {}
+  # compute-image: registry.example.com/pigeon/vm-compute-node-v19:2026-12-08
+  # region-id: eu-central-1
+  # proxy-domain: db.example.com
+  # topology: storcon
+  # storcon-url: http://neon-storage-controller.neon.svc.cluster.local:1234
+  # pageserver-url: postgresql://neon-pageserver-zone-a-0.neon-pageserver.neon.svc.cluster.local:6400
+  # safekeepers: [neon-safekeeper-zone-a-0.neon-safekeeper.neon.svc.cluster.local:5454]
+  # storage-auth: true
+  # webhook-url: https://billing.example.com/pigeon/webhooks
+
+# Secrets come from an existing Secret in the release namespace, never from
+# values. Create it before installing (README.md, "Secrets"). Keys that a
+# role does not need may be absent; optional ones are marked.
+secrets:
+  existingSecret: pigeon
+  keys:
+    # PIGEON_DATABASE_URL: postgres://user:password@host:5432/pigeon?sslmode=require
+    databaseUrl: database-url
+    # Ed25519 private key, PKCS #8 PEM; mounted as a file
+    # (--signing-key-file). Every process of a deployment needs the same key.
+    signingKey: signing-key.pem
+    # PIGEON_API_TOKEN, bearer token of the public API (api role).
+    apiToken: api-token
+    # PIGEON_PROXY_TOKEN, the proxy's NEON_PROXY_TO_CONTROLPLANE_TOKEN (api role).
+    proxyToken: proxy-token
+    # PIGEON_STORCON_HOOK_TOKEN, storage_controller's CONTROL_PLANE_JWT_TOKEN
+    # (api role, --topology storcon). Optional.
+    storconHookToken: storcon-hook-token
+    # PIGEON_WEBHOOK_SECRET, whsec_<base64> (worker role, --webhook-url). Optional.
+    webhookSecret: webhook-secret
+    # PIGEON_VALKEY_URL, redis://[user:password@]host:port (api role). Optional:
+    # without it the cache bus falls back to PostgreSQL LISTEN/NOTIFY.
+    valkeyUrl: valkey-url
+
+# Valkey is not part of this chart: run an HA Valkey (primary/replica with
+# Sentinel and one stable primary Service, or a managed service) and put its
+# URL into the Secret under secrets.keys.valkeyUrl. The proxies of the neon
+# chart must use the same Valkey. README.md, "Valkey", has an example.
+
+# Schema migrations before every install and upgrade: a Helm hook Job runs
+# `atlas migrate apply` with the migrations shipped in this chart
+# (files/migrations, the same files as libs/store/migrations), then
+# `pigeon migrate` (River's tables). Set enabled=false to migrate outside
+# Helm; `pigeon serve` refuses to start while a migration is missing.
+migrations:
+  enabled: true
+  atlasImage:
+    repository: arigaio/atlas
+    tag: 1.0.0-community
+    pullPolicy: IfNotPresent
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+api:
+  enabled: true
+  replicaCount: 2
+  # Flags for the api role only, merged over `config`.
+  config: {}
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  service:
+    # The public API (Connect, gRPC, gRPC-Web, REST), bearer-authenticated.
+    type: ClusterIP
+    port: 8080
+    annotations: {}
+    loadBalancerSourceRanges: []
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    hosts: []
+      # - host: api.pigeon.example.com
+      #   paths: [{path: /, pathType: Prefix}]
+    tls: []
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  pdb:
+    enabled: true
+    minAvailable: 1
+  # Seconds the pod keeps serving after it is removed from the endpoints;
+  # /readyz turns 503 on SIGTERM as well.
+  preStopSleepSeconds: 5
+  terminationGracePeriodSeconds: 45
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+  extraEnv: []
+
+worker:
+  enabled: true
+  replicaCount: 2
+  config: {}
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+  preStopSleepSeconds: 0
+  # Running Operations get 30 s to finish after SIGTERM.
+  terminationGracePeriodSeconds: 45
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+  extraEnv: []
+
+# Internal Service of the data-plane hooks, served by the api pods on the
+# same port as the public API: proxy cplane-v1 (/proxy/api/v1), compute_ctl
+# spec pull (/compute/api/v2) and storage_controller (/storcon). The
+# default --spec-url points at it.
+hooks:
+  service:
+    port: 8080
+    annotations: {}
+
+# Usage ingestion for the pageserver, the proxy and the autoscaler-agent
+# (--metering-addr on the api role). The endpoints are unauthenticated:
+# the NetworkPolicy below admits only the data plane. Needs
+# config.webhook-url (the binary refuses ingestion without a receiver).
+metering:
+  enabled: false
+  port: 8081
+  service:
+    annotations: {}
+
+networkPolicy:
+  # One NetworkPolicy for the api pods. Every port they serve must be
+  # admitted here, since a selected pod denies what no rule allows.
+  enabled: true
+  # Peers of the API and hooks port; empty admits everyone (the API and
+  # hooks authenticate every request).
+  httpFrom: []
+  # Peers of the metering port. The default admits the pageserver and
+  # proxy pods of the neon chart in namespace "neon" and the upstream
+  # autoscaler-agent DaemonSet in kube-system.
+  meteringFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: neon
+      podSelector:
+        matchExpressions:
+          - key: app.kubernetes.io/component
+            operator: In
+            values: [pageserver, proxy]
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          name: autoscaler-agent
+  # Peers of the metrics port; empty admits everyone.
+  metricsFrom: []
+
+# Prometheus metrics through the OpenTelemetry SDK (autoexport): sets
+# OTEL_METRICS_EXPORTER=prometheus and serves /metrics on `port` in both
+# roles. For OTLP instead, disable this and set OTEL_* in extraEnv.
+metrics:
+  enabled: true
+  port: 9464
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+
+# Applied to both roles.
+extraEnv: []
+  # - name: OTEL_EXPORTER_OTLP_ENDPOINT
+  #   value: http://otel-collector.observability:4317
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+rbac:
+  # Role and RoleBinding for VirtualMachines in neonvm.namespace
+  # (runtime neonvm only).
+  create: true
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]

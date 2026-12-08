@@ -1,0 +1,17 @@
+apiVersion: v2
+name: pigeon
+description: Pigeon serverless PostgreSQL control plane (api and worker roles of the pigeon binary)
+type: application
+version: 0.1.0
+appVersion: dev
+# The cluster follows the neon-autoscaling baseline, currently Kubernetes
+# 1.31 (docs/architecture.md §6). This chart itself needs nothing newer
+# than 1.30 (preStop sleep action, PodDisruptionBudget policy/v1).
+kubeVersion: ">=1.30.0-0"
+home: https://github.com/caredai/pigeon
+sources:
+  - https://github.com/caredai/pigeon
+keywords:
+  - postgresql
+  - serverless
+  - neon

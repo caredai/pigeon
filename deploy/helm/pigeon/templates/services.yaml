@@ -1,0 +1,104 @@
+{{- if .Values.api.enabled }}
+# The public API (bearer PIGEON_API_TOKEN).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pigeon.fullname" . }}-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pigeon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+  {{- with .Values.api.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.api.service.type }}
+  {{- with .Values.api.service.loadBalancerSourceRanges }}
+  loadBalancerSourceRanges:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector:
+    {{- include "pigeon.roleSelectorLabels" (dict "root" . "role" "api") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.api.service.port }}
+      targetPort: http
+      protocol: TCP
+      appProtocol: http
+---
+# The data-plane hooks: proxy cplane-v1, compute_ctl spec pull and
+# storage_controller notify-attach / notify-safekeepers. Cluster-internal;
+# the neon chart and compute VMs reach Pigeon here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pigeon.fullname" . }}-hooks
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pigeon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+  {{- with .Values.hooks.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "pigeon.roleSelectorLabels" (dict "root" . "role" "api") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.hooks.service.port }}
+      targetPort: http
+      protocol: TCP
+      appProtocol: http
+{{- if .Values.metering.enabled }}
+---
+# Unauthenticated usage ingestion (/metering/v1/{pageserver,proxy,autoscaler}),
+# restricted to the data plane by the NetworkPolicy.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pigeon.fullname" . }}-metering
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pigeon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+  {{- with .Values.metering.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "pigeon.roleSelectorLabels" (dict "root" . "role" "api") | nindent 4 }}
+  ports:
+    - name: metering
+      port: {{ .Values.metering.port }}
+      targetPort: metering
+      protocol: TCP
+      appProtocol: http
+{{- end }}
+{{- end }}
+{{- if .Values.metrics.enabled }}
+---
+# Prometheus metrics of both roles.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pigeon.fullname" . }}-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pigeon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics
+spec:
+  type: ClusterIP
+  clusterIP: None
+  selector:
+    {{- include "pigeon.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ .Values.metrics.port }}
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

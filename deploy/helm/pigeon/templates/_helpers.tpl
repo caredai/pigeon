@@ -71,6 +71,34 @@ what the chart derives, then .Values.config, then .Values.<role>.config.
 {{- $_ := set $flags "metering-addr" (printf ":%v" $v.metering.port) -}}
 {{- end -}}
 {{- $_ := set $flags "signing-key-file" "/etc/pigeon/signing/signing-key.pem" -}}
+{{- if eq $role "api" -}}
+{{- $tls := $v.api.tls -}}
+{{- if $tls.enabled -}}
+{{- $_ := required "api.tls.secretName is required with api.tls.enabled" $tls.secretName -}}
+{{- $_ := set $flags "api-addr" (printf ":%v" $tls.port) -}}
+{{- $_ := set $flags "api-tls-cert-file" "/etc/pigeon/api-tls/tls.crt" -}}
+{{- $_ := set $flags "api-tls-key-file" "/etc/pigeon/api-tls/tls.key" -}}
+{{- if $tls.clientCA.secretName -}}
+{{- $_ := set $flags "api-client-ca-file" (printf "/etc/pigeon/api-client-ca/%s" $tls.clientCA.key) -}}
+{{- $_ := set $flags "api-client-auth" $tls.clientCA.clientAuth -}}
+{{- end -}}
+{{- end -}}
+{{- $jwt := $v.api.jwt -}}
+{{- if $jwt.enabled -}}
+{{- if $jwt.jwksConfigMap.name -}}
+{{- $_ := set $flags "jwt-jwks-file" (printf "/etc/pigeon/jwks/%s" $jwt.jwksConfigMap.key) -}}
+{{- else -}}
+{{- $_ := set $flags "jwt-jwks-url" (required "api.jwt.jwksUrl or api.jwt.jwksConfigMap.name is required with api.jwt.enabled" $jwt.jwksUrl) -}}
+{{- end -}}
+{{- $_ := set $flags "jwt-issuer" (required "api.jwt.issuer is required with api.jwt.enabled" $jwt.issuer) -}}
+{{- $_ := set $flags "jwt-audience" (required "api.jwt.audience is required with api.jwt.enabled" $jwt.audience) -}}
+{{- $_ := set $flags "jwt-max-ttl" $jwt.maxTTL -}}
+{{- $_ := set $flags "jwt-jwks-refresh-interval" $jwt.refreshInterval -}}
+{{- if $jwt.requireCertBinding -}}
+{{- $_ := set $flags "jwt-require-cert-binding" "true" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- range $k, $val := $v.config -}}
 {{- $_ := set $flags $k $val -}}
 {{- end -}}
@@ -115,7 +143,9 @@ what the chart derives, then .Values.config, then .Values.<role>.config.
 {{- end }}
 {{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_DATABASE_URL" "key" $keys.databaseUrl) }}
 {{- if eq $role "api" }}
-{{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_API_TOKEN" "key" $keys.apiToken) }}
+{{- if $keys.apiToken }}
+{{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_API_TOKEN" "key" $keys.apiToken "optional" $v.api.jwt.enabled) }}
+{{- end }}
 {{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_PROXY_TOKEN" "key" $keys.proxyToken) }}
 {{- if $keys.storconHookToken }}
 {{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_STORCON_HOOK_TOKEN" "key" $keys.storconHookToken "optional" true) }}

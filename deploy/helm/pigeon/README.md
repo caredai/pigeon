@@ -7,7 +7,9 @@ The Neon data plane it drives comes from the sibling chart
 [architecture](../../../docs/architecture.md) §5.1, §5.2 and §6.
 
 Status 2026-12-08: `helm lint --strict` and `helm template` pass with the
-default values and with `examples/values-production.yaml`; the rendered
+default values, with `examples/values-production.yaml`, and with it plus
+`examples/values-platform-auth.yaml` (the TLS and JWT values were rendered
+and linted only, not installed); the rendered
 manifests pass `kubectl apply --dry-run=server` on Kubernetes 1.31.6 (the
 k3d NeonVM cluster built from `../neon-autoscaling`); the chart was
 installed there with a throwaway PostgreSQL 17 (see "Validation").
@@ -18,7 +20,7 @@ installed there with a throwaway PostgreSQL 17 (see "Validation").
 | :--- | :--- |
 | Deployment `<release>-api` | `pigeon serve --role api`: public API, data-plane hooks, metering ingestion |
 | Deployment `<release>-worker` | `pigeon serve --role worker`: Operations (River), periodic sweeps, webhooks |
-| Service `<release>-api` | Public API (Connect, gRPC, gRPC-Web, REST) on 8080, bearer `PIGEON_API_TOKEN`; optional Ingress |
+| Service `<release>-api` | Public API (Connect, gRPC, gRPC-Web, REST) on 8080, bearer `PIGEON_API_TOKEN` or platform JWT; with `api.tls.enabled` on its own TLS/mTLS port (8443); optional Ingress |
 | Service `<release>-hooks` | Same api pods and port, cluster-internal: proxy `cplane-v1` (`/proxy/api/v1`), `compute_ctl` spec pull (`/compute/api/v2`), storage_controller hooks (`/storcon`) |
 | Service `<release>-metering` | `--metering-addr` (8081): `/metering/v1/{pageserver,proxy,autoscaler/usage_events}`, unauthenticated |
 | Service `<release>-metrics` | Headless, Prometheus `/metrics` of both roles (9464); optional ServiceMonitor |
@@ -49,7 +51,7 @@ names are configurable under `secrets.keys`.
 | :--- | :--- | :--- | :--- |
 | `database-url` | `PIGEON_DATABASE_URL` | both, migrations | `postgres://user:password@host:5432/pigeon?sslmode=require` |
 | `signing-key.pem` | file, `--signing-key-file` | both | Ed25519 private key, PKCS #8 PEM; the same key in every process |
-| `api-token` | `PIGEON_API_TOKEN` | api | bearer token of the public API |
+| `api-token` | `PIGEON_API_TOKEN` | api (optional with `api.jwt.enabled`) | static bearer token of the public API |
 | `proxy-token` | `PIGEON_PROXY_TOKEN` | api | equals the neon chart's `proxy-token` |
 | `storcon-hook-token` | `PIGEON_STORCON_HOOK_TOKEN` | api, optional | equals the neon chart's `storcon-hook-token` (`--topology storcon`) |
 | `webhook-secret` | `PIGEON_WEBHOOK_SECRET` | worker, optional | `whsec_<base64>` (with `config.webhook-url`) |
@@ -143,6 +145,30 @@ sentinel:
 Failover drops the subscriptions; the proxies resubscribe, and the entries
 cached meanwhile expire after their TTL (`--access-cache-ttl` on Pigeon's
 side).
+
+## Platform authentication
+
+Upstream cloud platforms authenticate with short-lived JWTs over mTLS
+(architecture §5.2 item 2); `examples/values-platform-auth.yaml` shows the
+settings.
+
+- `api.tls.enabled` moves the public API to its own port (`api.tls.port`,
+  `--api-addr`) with the certificate of the `kubernetes.io/tls` Secret
+  `api.tls.secretName`; the hooks stay plain HTTP on 8080, and the `api`
+  Service (port name `https`), the Ingress backend and the NetworkPolicy
+  (`httpFrom`) follow the new port. `api.tls.clientCA.secretName` adds
+  client certificate verification against that CA bundle (`clientAuth`
+  `require`, or `verify-if-given`). The Secrets are mounted as directories,
+  so renewals (cert-manager) reach the pods, and Pigeon reloads changed
+  files within 10 s. With mTLS, TLS has to reach the pods: use a
+  LoadBalancer Service or an ingress with TLS passthrough.
+- `api.jwt.enabled` accepts platform JWTs: the JWKS comes from
+  `api.jwt.jwksUrl` (https) or a ConfigMap (`api.jwt.jwksConfigMap`), and
+  tokens must carry `iss` = `issuer`, `aud` containing `audience`,
+  `region_id` = `config.region-id`, `sub`, and `iat`/`exp` at most `maxTTL`
+  apart; `requireCertBinding` also requires `cnf."x5t#S256"` of the client
+  certificate. The `api-token` key of the Secret becomes optional; if it is
+  present, the static key keeps working next to the JWTs.
 
 ## Metering and the NetworkPolicy
 

@@ -50,7 +50,9 @@ secrets:
     # Ed25519 private key, PKCS #8 PEM; mounted as a file
     # (--signing-key-file). Every process of a deployment needs the same key.
     signingKey: signing-key.pem
-    # PIGEON_API_TOKEN, bearer token of the public API (api role).
+    # PIGEON_API_TOKEN, static bearer token of the public API (api role).
+    # Optional with api.jwt.enabled: platforms then use JWTs, and the key,
+    # if present, serves self-hosting and break-glass access.
     apiToken: api-token
     # PIGEON_PROXY_TOKEN, the proxy's NEON_PROXY_TO_CONTROLPLANE_TOKEN (api role).
     proxyToken: proxy-token
@@ -100,6 +102,46 @@ api:
     port: 8080
     annotations: {}
     loadBalancerSourceRanges: []
+  # TLS on the public API's own port (--api-addr), optionally with client
+  # certificates (mTLS). The hooks stay plain HTTP on 8080; the `api`
+  # Service and the ingress then point at this port. With mTLS, TLS must
+  # reach the pods unterminated: use a LoadBalancer Service or an ingress
+  # with TLS passthrough, not a terminating ingress.
+  tls:
+    enabled: false
+    port: 8443
+    # kubernetes.io/tls Secret with tls.crt and tls.key (e.g. from
+    # cert-manager). It is mounted as a directory, so renewals reach the
+    # pod; Pigeon reloads changed files within 10 s.
+    secretName: ""
+    clientCA:
+      # Secret holding the PEM bundle of the CAs client certificates must
+      # chain to; empty: no client certificates.
+      secretName: ""
+      key: ca.crt
+      # require, or verify-if-given (callers without a certificate, such
+      # as break-glass use of the API key, may still connect).
+      clientAuth: require
+  # Short-lived JWTs of an upstream platform as bearer tokens, verified
+  # against its JWKS (architecture §5.2 item 2). Tokens need iss = issuer,
+  # aud containing audience, region_id = config.region-id, sub, iat and
+  # exp at most maxTTL apart.
+  jwt:
+    enabled: false
+    # https URL of the JWKS, fetched every refreshInterval and on an
+    # unknown kid (at most every 30 s).
+    jwksUrl: ""
+    # Or a ConfigMap holding the JWKS, read again on every refresh.
+    jwksConfigMap:
+      name: ""
+      key: jwks.json
+    issuer: ""
+    audience: ""
+    maxTTL: 1h
+    refreshInterval: 5m
+    # Require RFC 8705 binding to the client certificate (cnf "x5t#S256");
+    # needs tls.clientCA.
+    requireCertBinding: false
   ingress:
     enabled: false
     className: ""

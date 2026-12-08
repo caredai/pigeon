@@ -63,6 +63,11 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+            {{- if and (eq $role "api") $.Values.api.tls.enabled }}
+            - name: api
+              containerPort: {{ $.Values.api.tls.port }}
+              protocol: TCP
+            {{- end }}
             {{- if and (eq $role "api") $.Values.metering.enabled }}
             - name: metering
               containerPort: {{ $.Values.metering.port }}
@@ -109,6 +114,25 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if eq $role "api" }}
+            {{- if $.Values.api.tls.enabled }}
+            # Whole-directory mounts (no subPath), so rotated Secrets
+            # reach the pod and Pigeon reloads them.
+            - name: api-tls
+              mountPath: /etc/pigeon/api-tls
+              readOnly: true
+            {{- if $.Values.api.tls.clientCA.secretName }}
+            - name: api-client-ca
+              mountPath: /etc/pigeon/api-client-ca
+              readOnly: true
+            {{- end }}
+            {{- end }}
+            {{- if and $.Values.api.jwt.enabled $.Values.api.jwt.jwksConfigMap.name }}
+            - name: jwks
+              mountPath: /etc/pigeon/jwks
+              readOnly: true
+            {{- end }}
+            {{- end }}
       volumes:
         - name: signing-key
           secret:
@@ -120,6 +144,36 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        {{- if eq $role "api" }}
+        {{- if $.Values.api.tls.enabled }}
+        - name: api-tls
+          secret:
+            secretName: {{ $.Values.api.tls.secretName }}
+            defaultMode: 0440
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+        {{- if $.Values.api.tls.clientCA.secretName }}
+        - name: api-client-ca
+          secret:
+            secretName: {{ $.Values.api.tls.clientCA.secretName }}
+            defaultMode: 0440
+            items:
+              - key: {{ $.Values.api.tls.clientCA.key }}
+                path: {{ $.Values.api.tls.clientCA.key }}
+        {{- end }}
+        {{- end }}
+        {{- if and $.Values.api.jwt.enabled $.Values.api.jwt.jwksConfigMap.name }}
+        - name: jwks
+          configMap:
+            name: {{ $.Values.api.jwt.jwksConfigMap.name }}
+            items:
+              - key: {{ $.Values.api.jwt.jwksConfigMap.key }}
+                path: {{ $.Values.api.jwt.jwksConfigMap.key }}
+        {{- end }}
+        {{- end }}
       {{- with $r.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

@@ -1,7 +1,9 @@
 // Package crypto holds Pigeon's signing and credential primitives: EdDSA
 // JWTs for storage_controller and compute_ctl, the JWKS handed to
-// compute_ctl, SCRAM-SHA-256 verifiers, and generated passwords. It uses
-// the standard library only.
+// compute_ctl, SCRAM-SHA-256 verifiers, and generated passwords; and for
+// the public API, the verification of platform JWTs against an external
+// JWKS (PlatformVerifier, JWKSCache) and server TLS with client
+// certificate verification (ServerTLS). It uses the standard library only.
 package crypto
 
 import (

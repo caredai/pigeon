@@ -1,0 +1,26 @@
+# Cloud-platform authentication (architecture §5.2 item 2), on top of
+# values-production.yaml: the public API on its own mTLS port, accepting
+# the platform's short-lived JWTs bound to its client certificate, and the
+# static API key (if the Secret has one) for break-glass access.
+#
+#   helm install pigeon . -f examples/values-production.yaml -f examples/values-platform-auth.yaml
+api:
+  service:
+    type: LoadBalancer   # TLS must reach the pods unterminated for mTLS
+    port: 443
+  tls:
+    enabled: true
+    port: 8443
+    secretName: pigeon-api-tls          # kubernetes.io/tls, e.g. from cert-manager
+    clientCA:
+      secretName: platform-client-ca    # CA bundle of the platform's client certificates
+      key: ca.crt
+      clientAuth: require
+  jwt:
+    enabled: true
+    jwksUrl: https://platform.example.com/.well-known/jwks.json
+    issuer: https://platform.example.com
+    audience: pigeon
+    maxTTL: 15m
+    refreshInterval: 5m
+    requireCertBinding: true

@@ -1,5 +1,6 @@
 {{- if .Values.api.enabled }}
-# The public API (bearer PIGEON_API_TOKEN).
+# The public API (bearer API key or platform JWT); on its own TLS port with
+# api.tls.enabled.
 apiVersion: v1
 kind: Service
 metadata:
@@ -21,11 +22,19 @@ spec:
   selector:
     {{- include "pigeon.roleSelectorLabels" (dict "root" . "role" "api") | nindent 4 }}
   ports:
+    {{- if .Values.api.tls.enabled }}
+    - name: https
+      port: {{ .Values.api.service.port }}
+      targetPort: api
+      protocol: TCP
+      appProtocol: https
+    {{- else }}
     - name: http
       port: {{ .Values.api.service.port }}
       targetPort: http
       protocol: TCP
       appProtocol: http
+    {{- end }}
 ---
 # The data-plane hooks: proxy cplane-v1, compute_ctl spec pull and
 # storage_controller notify-attach / notify-safekeepers. Cluster-internal;

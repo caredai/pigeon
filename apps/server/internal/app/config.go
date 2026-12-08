@@ -39,8 +39,11 @@ type Config struct {
 	SigningKeyPEM  string
 	// ProxyToken authenticates the proxy (NEON_PROXY_TO_CONTROLPLANE_TOKEN).
 	ProxyToken string
-	// APIToken is the static API key of the public control API.
+	// APIToken is the static API key of the public control API; empty
+	// turns it off (API.JWT must then be on).
 	APIToken string
+	// API configures the public API's listener, TLS and platform JWTs.
+	API APIConfig
 	// RegionID is stamped on every new project.
 	RegionID string
 	// ProxyDomain is the domain clients reach the proxy under; with it,
@@ -373,7 +376,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.Metering.validate(c.Role)...)
 	if c.Role.servesAPI() {
 		need(c.ProxyToken != "", "proxy token (PIGEON_PROXY_TOKEN)")
-		need(c.APIToken != "", "API token (PIGEON_API_TOKEN)")
+		errs = append(errs, c.validateAPI()...)
 		need(c.RegionID != "", "region ID (--region-id)")
 		switch c.Cache.busKind() {
 		case CacheBusValkey:

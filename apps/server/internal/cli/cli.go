@@ -74,7 +74,8 @@ func newServe(stderr io.Writer, env lookupEnv, run runFunc) *cobra.Command {
 variable: --spec-url is PIGEON_SPEC_URL. Secrets are read only from the
 environment: PIGEON_SIGNING_KEY (Ed25519 PKCS #8 PEM, unless
 --signing-key-file is set), PIGEON_PROXY_TOKEN, PIGEON_API_TOKEN (the
-bearer token of the public API), with --topology storcon
+static bearer token of the public API; optional with --jwt-jwks-url or
+--jwt-jwks-file, which accept platform JWTs too), with --topology storcon
 PIGEON_STORCON_HOOK_TOKEN (storage_controller's --control-plane-jwt-token),
 and with --webhook-url PIGEON_WEBHOOK_SECRET (whsec_<base64>, the Standard
 Webhooks signing secret).`,
@@ -99,6 +100,18 @@ Webhooks signing secret).`,
 	f := cmd.Flags()
 	f.StringVar(&role, "role", string(app.RoleAll), "process role: all, api or worker")
 	f.StringVar(&cfg.HTTPAddr, "http-addr", ":8080", "address of the API, hooks and health endpoints")
+	f.StringVar(&cfg.API.Addr, "api-addr", "", "serve the public API on this address instead of --http-addr (needed for TLS)")
+	f.StringVar(&cfg.API.TLSCertFile, "api-tls-cert-file", "", "TLS certificate (PEM) of --api-addr; reloaded when the file changes")
+	f.StringVar(&cfg.API.TLSKeyFile, "api-tls-key-file", "", "TLS private key (PEM) of --api-addr")
+	f.StringVar(&cfg.API.ClientCAFile, "api-client-ca-file", "", "CA bundle (PEM) that verifies client certificates on --api-addr (mTLS)")
+	f.StringVar(&cfg.API.ClientAuth, "api-client-auth", app.ClientAuthRequire, "with --api-client-ca-file: require a client certificate, or verify-if-given")
+	f.StringVar(&cfg.API.JWT.JWKSURL, "jwt-jwks-url", "", "https URL of the platform JWKS; turns on platform JWT authentication")
+	f.StringVar(&cfg.API.JWT.JWKSFile, "jwt-jwks-file", "", "platform JWKS file, instead of --jwt-jwks-url; read again on every refresh")
+	f.StringVar(&cfg.API.JWT.Issuer, "jwt-issuer", "", "required iss of platform JWTs")
+	f.StringVar(&cfg.API.JWT.Audience, "jwt-audience", "", "required aud of platform JWTs")
+	f.DurationVar(&cfg.API.JWT.MaxTTL, "jwt-max-ttl", time.Hour, "longest exp - iat a platform JWT may have")
+	f.DurationVar(&cfg.API.JWT.RefreshInterval, "jwt-jwks-refresh-interval", 5*time.Minute, "how often the JWKS is fetched again (an unknown kid also fetches it, at most every 30s)")
+	f.BoolVar(&cfg.API.JWT.RequireCertBinding, "jwt-require-cert-binding", false, `reject platform JWTs not bound to the client certificate (cnf "x5t#S256", RFC 8705)`)
 	addStoreFlags(f, &cfg)
 	f.StringVar(&cfg.RegionID, "region-id", "local", "region stamped on new projects")
 	f.StringVar(&cfg.ProxyDomain, "proxy-domain", "", "domain of the proxy's endpoint hostnames, for the connection URIs CreateProject returns (empty: none)")

@@ -31,7 +31,7 @@ spec:
               service:
                 name: {{ include "pigeon.fullname" $ }}-api
                 port:
-                  name: http
+                  name: {{ ternary "https" "http" $.Values.api.tls.enabled }}
           {{- end }}
     {{- end }}
 {{- end }}

@@ -33,8 +33,12 @@ const IdempotencyKeyHeader = "Idempotency-Key"
 // Config wires the API.
 type Config struct {
 	Service *control.Service
-	// Token is the static API key callers present as a bearer token.
+	// Token is the static API key callers present as a bearer token;
+	// empty turns it off.
 	Token string
+	// JWT, if set, accepts platform JWTs as bearer tokens. At least one of
+	// Token and JWT is required; the API key is checked first.
+	JWT TokenVerifier
 	// ProxyDomain is the domain clients reach the proxy under; endpoint
 	// hostnames are "<endpoint_id>[-pooler].<ProxyDomain>". Without it,
 	// CreateProject returns no connection URIs.
@@ -62,8 +66,8 @@ func New(cfg Config) (*Handler, error) {
 	if cfg.Service == nil {
 		return nil, errors.New("api: Service is required")
 	}
-	if cfg.Token == "" {
-		return nil, errors.New("api: Token is required")
+	if cfg.Token == "" && cfg.JWT == nil {
+		return nil, errors.New("api: Token or JWT is required")
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
@@ -77,7 +81,7 @@ func New(cfg Config) (*Handler, error) {
 	// errors from the handler (the two before already return Connect
 	// errors).
 	interceptors := slices.Concat(cfg.Interceptors, []connect.Interceptor{
-		authInterceptor(cfg.Token),
+		authInterceptor(cfg.Token, cfg.JWT, cfg.Log),
 		validateInterceptor(v),
 		errorInterceptor(cfg.Log),
 	})
@@ -119,9 +123,11 @@ func New(cfg Config) (*Handler, error) {
 // against the google.api.http rules and calls the same handlers over
 // Connect, so they pass the same interceptors. REST errors become a
 // google.rpc.Status JSON body with Vanguard's HTTP status for the code (for
-// example NOT_FOUND 404, ABORTED 409, UNAUTHENTICATED 401).
+// example NOT_FOUND 404, ABORTED 409, UNAUTHENTICATED 401). On a TLS
+// listener the client certificate reaches the JWT check for RFC 8705
+// certificate binding.
 func (h *Handler) Register(mux *http.ServeMux) {
 	for path, handler := range h.routes {
-		mux.Handle(path, handler)
+		mux.Handle(path, withPeerCert(handler))
 	}
 }

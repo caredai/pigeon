@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"crypto/subtle"
+	"crypto/x509"
 	"errors"
 	"log/slog"
+	"net/http"
 	"strings"
 
 	"buf.build/go/protovalidate"
@@ -13,25 +15,59 @@ import (
 
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/crypto"
 )
 
 type principalKey struct{}
 
 // apiKeyPrincipal is the principal of the static API key. Idempotency keys
-// are scoped to the principal.
+// are scoped to the principal; a platform token's principal is its issuer
+// and subject (crypto.PlatformClaims.Principal).
 const apiKeyPrincipal = "api-key"
 
-// authInterceptor accepts "Authorization: Bearer <token>" with the static
-// API key, compared in constant time.
-func authInterceptor(token string) connect.UnaryInterceptorFunc {
+// TokenVerifier checks a platform JWT; *crypto.PlatformVerifier is one.
+// cert is the connection's verified client certificate, nil without mTLS.
+type TokenVerifier interface {
+	Verify(ctx context.Context, token string, cert *x509.Certificate) (crypto.PlatformClaims, error)
+}
+
+type peerCertKey struct{}
+
+// withPeerCert puts the request's verified client certificate into its
+// context, where authInterceptor finds it. REST requests keep the context
+// through the Vanguard transcoder.
+func withPeerCert(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+			r = r.WithContext(context.WithValue(r.Context(), peerCertKey{}, r.TLS.PeerCertificates[0]))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// authInterceptor accepts "Authorization: Bearer <token>" with either the
+// static API key, compared in constant time, or a platform JWT that jwt
+// verifies. The API key is tried first; a token that is not the key and
+// has the form of a JWT goes to jwt. Either may be off (empty token, nil
+// jwt).
+func authInterceptor(token string, jwt TokenVerifier, log *slog.Logger) connect.UnaryInterceptorFunc {
 	want := []byte(token)
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			got, ok := strings.CutPrefix(req.Header().Get("Authorization"), "Bearer ")
-			if !ok || subtle.ConstantTimeCompare([]byte(got), want) != 1 {
-				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing or invalid API token"))
+			switch {
+			case !ok || got == "":
+			case len(want) > 0 && subtle.ConstantTimeCompare([]byte(got), want) == 1:
+				return next(context.WithValue(ctx, principalKey{}, apiKeyPrincipal), req)
+			case jwt != nil && strings.Count(got, ".") == 2:
+				cert, _ := ctx.Value(peerCertKey{}).(*x509.Certificate)
+				claims, err := jwt.Verify(ctx, got, cert)
+				if err == nil {
+					return next(context.WithValue(ctx, principalKey{}, claims.Principal()), req)
+				}
+				log.InfoContext(ctx, "api: platform token rejected", "procedure", req.Spec().Procedure, "error", err)
 			}
-			return next(context.WithValue(ctx, principalKey{}, apiKeyPrincipal), req)
+			return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing or invalid API token"))
 		}
 	}
 }

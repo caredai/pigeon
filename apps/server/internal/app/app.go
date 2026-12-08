@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -69,6 +70,13 @@ const telemetryShutdownTimeout = 5 * time.Second
 type process struct {
 	// routes register the role's HTTP handlers.
 	routes []func(*http.ServeMux)
+	// api registers the public API when it has its own listener
+	// (APIConfig.Addr); apiTLS is that listener's TLS, nil for plain
+	// HTTP with h2c.
+	api    func(*http.ServeMux)
+	apiTLS *tls.Config
+	// apiLn is the API's listener, set by Run (tests set it themselves).
+	apiLn net.Listener
 	// metering registers the usage ingestion endpoints, served on their
 	// own listener (MeteringConfig.Addr); nil when off.
 	metering func(*http.ServeMux)
@@ -128,6 +136,15 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if p.metering != nil {
 		if mln, err = net.Listen("tcp", cfg.Metering.Addr); err != nil {
 			_ = ln.Close()
+			return err
+		}
+	}
+	if p.api != nil {
+		if p.apiLn, err = net.Listen("tcp", cfg.API.Addr); err != nil {
+			_ = ln.Close()
+			if mln != nil {
+				_ = mln.Close()
+			}
 			return err
 		}
 	}
@@ -329,14 +346,30 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		if err != nil {
 			return nil, err
 		}
-		a, err := api.New(api.Config{
+		acfg := api.Config{
 			Service: svc, Token: cfg.APIToken, ProxyDomain: cfg.ProxyDomain, Log: log,
 			Interceptors: []connect.Interceptor{otelInterceptor},
-		})
+		}
+		if cfg.API.JWT.enabled() {
+			v, refresh, err := platformVerifier(ctx, cfg, log)
+			if err != nil {
+				return nil, err
+			}
+			acfg.JWT = v
+			p.background = append(p.background, refresh)
+		}
+		a, err := api.New(acfg)
 		if err != nil {
 			return nil, err
 		}
-		p.routes = append(p.routes, a.Register)
+		if cfg.API.Addr == "" {
+			p.routes = append(p.routes, a.Register)
+		} else {
+			p.api = a.Register
+			if p.apiTLS, err = apiTLS(cfg.API, log); err != nil {
+				return nil, err
+			}
+		}
 
 		hcfg := hook.Config{
 			Computes:    computes,
@@ -593,30 +626,57 @@ func (s StorageConfig) topology(store core.Store, signer *crypto.Signer) hook.To
 	}}
 }
 
-// serve serves p on ln and, with mln, p.metering on mln.
+// serve serves p on ln, with mln p.metering on mln, and with p.apiLn the
+// public API on it (TLS with p.apiTLS).
 func serve(ctx context.Context, cfg Config, log *slog.Logger, ln, mln net.Listener, p *process) error {
 	var ready atomic.Bool
-	srv := &http.Server{
+	type server struct {
+		name string
+		srv  *http.Server
+		ln   net.Listener
+		errc chan error
+	}
+	// gRPC clients speak HTTP/2 without TLS (h2c) where TLS ends at the
+	// ingress, and HTTP/2 over TLS (ALPN) on a TLS API listener.
+	h2c := func(srv *http.Server) *http.Server {
+		srv.Protocols = new(http.Protocols)
+		srv.Protocols.SetHTTP1(true)
+		srv.Protocols.SetUnencryptedHTTP2(true)
+		return srv
+	}
+	servers := []*server{{name: "http", ln: ln, srv: h2c(&http.Server{
 		Handler:           NewMux(&ready, p.routes...),
 		ReadHeaderTimeout: 10 * time.Second,
-	}
-	var msrv *http.Server
+	})}}
 	if mln != nil {
-		msrv = &http.Server{Handler: NewMux(&ready, p.metering), ReadHeaderTimeout: 10 * time.Second}
+		servers = append(servers, &server{name: "usage ingestion", ln: mln, srv: &http.Server{
+			Handler: NewMux(&ready, p.metering), ReadHeaderTimeout: 10 * time.Second,
+		}})
 	}
-	// gRPC clients speak HTTP/2 without TLS (h2c); TLS ends at the
-	// ingress.
-	srv.Protocols = new(http.Protocols)
-	srv.Protocols.SetHTTP1(true)
-	srv.Protocols.SetUnencryptedHTTP2(true)
+	if p.apiLn != nil {
+		srv := &http.Server{Handler: NewMux(&ready, p.api), ReadHeaderTimeout: 10 * time.Second}
+		aln := p.apiLn
+		if p.apiTLS != nil {
+			srv.TLSConfig = p.apiTLS
+			srv.Protocols = new(http.Protocols)
+			srv.Protocols.SetHTTP1(true)
+			srv.Protocols.SetHTTP2(true)
+			aln = tls.NewListener(aln, p.apiTLS)
+		} else {
+			h2c(srv)
+		}
+		servers = append(servers, &server{name: "api", ln: aln, srv: srv})
+	}
+	closeAll := func() {
+		for _, s := range servers {
+			_ = s.ln.Close()
+		}
+	}
 	if p.jobs != nil {
 		// River stops hard when its start context ends; Stop below ends it
 		// gracefully instead.
 		if err := p.jobs.Start(context.WithoutCancel(ctx)); err != nil {
-			_ = ln.Close()
-			if mln != nil {
-				_ = mln.Close()
-			}
+			closeAll()
 			return err
 		}
 	}
@@ -626,48 +686,40 @@ func serve(ctx context.Context, cfg Config, log *slog.Logger, ln, mln net.Listen
 		background.Go(func() { run(bctx) })
 	}
 	defer func() { stopBackground(); background.Wait() }()
-	errc := make(chan error, 1)
-	go func() { errc <- srv.Serve(ln) }()
-	merrc := make(chan error, 1)
-	if msrv != nil {
-		go func() { merrc <- msrv.Serve(mln) }()
+	done := make(chan *server, len(servers))
+	for _, s := range servers {
+		s.errc = make(chan error, 1)
+		go func() {
+			err := s.srv.Serve(s.ln)
+			s.errc <- err
+			done <- s
+		}()
 	}
 	ready.Store(true)
 	log.Info("pigeon started", "role", cfg.Role, "addr", ln.Addr().String(), "version", cfg.Version)
-	if msrv != nil {
-		log.Info("serving usage ingestion", "addr", mln.Addr().String())
+	for _, s := range servers[1:] {
+		log.Info("serving "+s.name, "addr", s.ln.Addr().String(), "tls", s.srv.TLSConfig != nil)
 	}
 
-	var serveErr, meteringErr error
-	meteringDone := false
+	// The first server to fail, or the end of ctx, stops them all.
+	var failed *server
 	select {
-	case serveErr = <-errc:
-	case meteringErr = <-merrc:
-		meteringDone = true
+	case failed = <-done:
 	case <-ctx.Done():
 	}
 	ready.Store(false)
 	var errs []error
-	if msrv != nil {
-		if !meteringDone {
-			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-			errs = append(errs, msrv.Shutdown(sctx))
-			cancel()
-			meteringErr = <-merrc
+	for _, s := range servers {
+		if s == failed {
+			errs = append(errs, fmt.Errorf("%s: %w", s.name, <-s.errc))
+			continue
 		}
-		if !errors.Is(meteringErr, http.ErrServerClosed) {
-			errs = append(errs, meteringErr)
-		}
-	}
-	if serveErr == nil {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-		errs = append(errs, srv.Shutdown(sctx))
+		errs = append(errs, s.srv.Shutdown(sctx))
 		cancel()
-		if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
+		if err := <-s.errc; !errors.Is(err, http.ErrServerClosed) {
 			errs = append(errs, err)
 		}
-	} else {
-		errs = append(errs, serveErr)
 	}
 	if p.jobs != nil {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)

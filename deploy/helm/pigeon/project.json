@@ -7,9 +7,12 @@
     "lint": {
       "executor": "nx:run-commands",
       "cache": true,
-      "inputs": ["default", "{workspaceRoot}/libs/store/migrations/**/*"],
+      "inputs": [
+        "default",
+        "{workspaceRoot}/libs/store/migrations/**/*"
+      ],
       "options": {
-        "command": "helm lint --strict . && helm lint --strict . -f examples/values-production.yaml",
+        "command": "helm lint --strict . && helm lint --strict . -f examples/values-production.yaml && helm lint --strict . -f examples/values-production.yaml -f examples/values-platform-auth.yaml",
         "cwd": "deploy/helm/pigeon"
       }
     }

@@ -48,6 +48,58 @@ func validConfig(t *testing.T, role Role) Config {
 	}
 }
 
+func validJWT() JWTConfig {
+	return JWTConfig{
+		JWKSURL: "https://platform.example/.well-known/jwks.json", Issuer: "https://platform.example",
+		Audience: "pigeon", MaxTTL: time.Hour, RefreshInterval: 5 * time.Minute,
+	}
+}
+
+func TestConfigValidateAPI(t *testing.T) {
+	tlsAPI := APIConfig{Addr: ":8443", TLSCertFile: "tls.crt", TLSKeyFile: "tls.key", ClientCAFile: "ca.crt", JWT: validJWT()}
+	for name, mutate := range map[string]func(*Config){
+		"JWT only":              func(c *Config) { c.APIToken, c.API.JWT = "", validJWT() },
+		"JWT and API key":       func(c *Config) { c.API.JWT = validJWT() },
+		"JWKS file":             func(c *Config) { c.API.JWT = validJWT(); c.API.JWT.JWKSURL, c.API.JWT.JWKSFile = "", "/etc/jwks.json" },
+		"own listener, no TLS":  func(c *Config) { c.API.Addr = ":8443" },
+		"mTLS with binding":     func(c *Config) { c.API = tlsAPI; c.API.JWT.RequireCertBinding = true },
+		"optional client certs": func(c *Config) { c.API = tlsAPI; c.API.ClientAuth = ClientAuthVerifyIfGiven },
+		"worker ignores API":    func(c *Config) { c.Role, c.APIToken, c.API = RoleWorker, "", APIConfig{ClientAuth: "bogus"} },
+	} {
+		c := validConfig(t, RoleAll)
+		mutate(&c)
+		if err := c.Validate(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		mutate func(*Config)
+		want   string
+	}{
+		"no credential":        {func(c *Config) { c.APIToken = "" }, "API credential"},
+		"cert without key":     {func(c *Config) { c.API.Addr, c.API.TLSCertFile = ":8443", "tls.crt" }, "both"},
+		"TLS on http-addr":     {func(c *Config) { c.API.TLSCertFile, c.API.TLSKeyFile = "c", "k" }, "own listener"},
+		"CA without TLS":       {func(c *Config) { c.API.Addr, c.API.ClientCAFile = ":8443", "ca.crt" }, "need API TLS"},
+		"same address":         {func(c *Config) { c.HTTPAddr, c.API.Addr = ":8080", ":8080" }, "must differ"},
+		"bad client auth":      {func(c *Config) { c.API = tlsAPI; c.API.ClientAuth = "maybe" }, "client auth"},
+		"URL and file":         {func(c *Config) { c.API.JWT = validJWT(); c.API.JWT.JWKSFile = "f" }, "one of"},
+		"http JWKS":            {func(c *Config) { c.API.JWT = validJWT(); c.API.JWT.JWKSURL = "http://platform/jwks" }, "https URL"},
+		"no issuer":            {func(c *Config) { c.API.JWT = validJWT(); c.API.JWT.Issuer = "" }, "issuer"},
+		"no audience":          {func(c *Config) { c.API.JWT = validJWT(); c.API.JWT.Audience = "" }, "audience"},
+		"long TTL":             {func(c *Config) { c.API.JWT = validJWT(); c.API.JWT.MaxTTL = 48 * time.Hour }, "max TTL"},
+		"zero TTL":             {func(c *Config) { c.API.JWT = validJWT(); c.API.JWT.MaxTTL = 0 }, "max TTL"},
+		"fast refresh":         {func(c *Config) { c.API.JWT = validJWT(); c.API.JWT.RefreshInterval = time.Second }, "refresh interval"},
+		"binding without mTLS": {func(c *Config) { c.API.JWT = validJWT(); c.API.JWT.RequireCertBinding = true }, "client certificates"},
+		"binding without JWKS": {func(c *Config) { c.API.JWT.RequireCertBinding = true }, "needs a JWKS"},
+	} {
+		c := validConfig(t, RoleAPI)
+		tc.mutate(&c)
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
 func TestConfigValidate(t *testing.T) {
 	for _, role := range []Role{RoleAll, RoleAPI, RoleWorker} {
 		cfg := validConfig(t, role)
@@ -112,7 +164,7 @@ func TestConfigValidate(t *testing.T) {
 		"slash spec URL":        {func(c *Config) { c.SpecURL = "http://pigeon:8080/" }, "trailing slash"},
 		"bad spec URL":          {func(c *Config) { c.SpecURL = "pigeon:8080" }, "http(s) URL"},
 		"no proxy token":        {func(c *Config) { c.ProxyToken = "" }, "proxy token"},
-		"no API token":          {func(c *Config) { c.APIToken = "" }, "API token"},
+		"no API token":          {func(c *Config) { c.APIToken = "" }, "API credential"},
 		"no region":             {func(c *Config) { c.RegionID = "" }, "region ID"},
 		"no pageserver":         {func(c *Config) { c.Storage.PageserverURL = "" }, "pageserver URL"},
 		"no storcon":            {func(c *Config) { c.Storage.ControllerURL = "" }, "storage controller URL"},

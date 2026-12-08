@@ -114,7 +114,7 @@ Status 2026-12-08: all four exit criteria are covered by tests (architecture §4
 
 - **Data Anonymization Workflow**: Static masking state machine (`created → initialized → anonymizing → anonymized`, plus `initialization_error` and `error`) backed by `anon` with temporary FK cascade handling; dalibo upstream `anon` 3.4.0 already supports PG 19, so the work is a version bump plus rebasing Neon's `anon_v2.patch` ([postgres-fork §2.4](postgres-fork.md)).
 - **Managed Data API**: Per-branch PostgREST orchestration, external JWKS config (via `pg_session_jwt`, Ed25519), schema cache refresh, and database advisor linting; mutually exclusive with IP Allow; `pg_session_jwt` `main` already supports PG 19; pin that commit until a release tag ships ([postgres-fork §2.4](postgres-fork.md)).
-- **Snapshots & Scheduled Backups**: Root-branch snapshot lifecycle and scheduled retention.
+- **Snapshots & Scheduled Backups**: Root-branch snapshot lifecycle and scheduled retention. Status 2026-12-08: done (architecture §4.1, "Snapshots & scheduled backups"). `SnapshotService` creates (at the head, an LSN or a timestamp), lists, renames, expires and deletes snapshots of root branches, restores them to a new root branch (`detach_ancestor` makes its timeline a root in storage) or onto a branch (with a backup branch), and keeps daily, weekly and monthly backup schedules with their own retention, run by the `snapshot_scheduler` periodic task (`--snapshot-interval`); `ProjectLimits.max_snapshots` caps them. A snapshot is a child timeline of the source, archived in storage, which pins its branch point against GC. Open: a separate snapshot storage metric and the post-restore PITR cooldown.
 
 ### Parallel Workstream — PG 19 Core Port
 

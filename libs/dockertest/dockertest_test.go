@@ -72,3 +72,21 @@ func TestContainers(t *testing.T) {
 		})
 	}
 }
+
+func TestMissingImages(t *testing.T) {
+	if os.Getenv(dockertest.EnvDocker) != "1" {
+		t.Skip("set " + dockertest.EnvDocker + "=1")
+	}
+	image := os.Getenv(dockertest.EnvPostgresImage)
+	if image == "" {
+		image = dockertest.DefaultPostgresImage
+	}
+	const absent = "pigeon.invalid/dockertest-missing:none"
+	missing, err := dockertest.MissingImages(context.Background(), image, absent)
+	if errors.Is(err, dockertest.ErrUnavailable) {
+		t.Skip(err)
+	}
+	if err != nil || len(missing) != 1 || missing[0] != absent {
+		t.Errorf("missing %v, %v; want [%s] (is %s present?)", missing, err, absent, image)
+	}
+}

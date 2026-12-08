@@ -355,6 +355,28 @@ type client struct {
 	base string
 }
 
+// MissingImages returns those of images that are not present locally. It
+// never pulls. Without a reachable Docker daemon it returns an error
+// wrapping ErrUnavailable.
+func MissingImages(ctx context.Context, images ...string) ([]string, error) {
+	c, err := newClient()
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, image := range images {
+		err := c.do(ctx, http.MethodGet, "/images/"+image+"/json", nil, nil)
+		var se *statusError
+		switch {
+		case errors.As(err, &se) && se.code == http.StatusNotFound:
+			missing = append(missing, image)
+		case err != nil:
+			return nil, fmt.Errorf("%w: inspect image %s: %w", ErrUnavailable, image, err)
+		}
+	}
+	return missing, nil
+}
+
 // newClient connects to DOCKER_HOST (unix:// or tcp://, without TLS) or
 // the default Unix socket.
 func newClient() (*client, error) {

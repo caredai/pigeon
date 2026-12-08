@@ -2,6 +2,7 @@ go 1.27
 
 use (
 	./apps/server
+	./libs/cache
 	./libs/computeplan
 	./libs/control
 	./libs/core

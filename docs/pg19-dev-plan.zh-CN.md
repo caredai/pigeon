@@ -245,12 +245,12 @@
      - pageserver 一侧使用其在结束 LSN 的 `fullbackup`，一次重建全部关系页，而不是逐页调用 `get_raw_page_at_lsn`。
      - 普通回放一侧是同一构建、只加载 `neon_rmgr` 的 PostgreSQL。它从 pageserver 在起始 LSN 的 fullbackup 启动，从 safekeeper 流式接收 WAL，回放完最后一条记录后提升为主库。之所以用提升，是因为 end-of-recovery checkpoint 会刷写所有缓冲区；而 REL_17_STABLE_neon 上 standby 关闭时的 restartpoint 会跳过 `CheckPointBuffers()`（v19 已由 `a13bc51142d` 修复）。
      - 比较范围：除 FSM（回放只把它当作提示更新）以及 unlogged 关系的 main 和 VM fork 外的所有关系页，忽略 `pd_checksum`。负载包括 pgbench、对已冻结页面的更新和删除、访问时剪枝、COPY FREEZE、multixact、所有索引 AM、TOAST、子事务、两阶段提交、表重写、截断、unlogged 表，以及两种策略的 CREATE DATABASE。每晚运行需要 Q1；把 `pg_regress` 作为负载是可选的扩展。
-   - **Q3** 首次完整运行，在 `../neon` `wal/v19` 上（2026-12-07，未推送）：用 `--features testing` 构建的二进制在 v19 上运行 `test_runner/regress`。最终结果：726 通过、100 跳过、1 xfail、1 失败（36 分钟，`-n6`）。第一次运行有 11 个失败和 3 个错误，修复如下：
+   - **Q3** 已完成，在 `../neon` `wal/v19` 上（2026-12-07，未推送）：用 `--features testing` 构建的二进制在 v19 上运行 `test_runner/regress`，`-n6`，约 36 分钟。第一次运行有 11 个失败和 3 个错误。修复以下问题后，最后一次完整运行结果为 724 通过、100 跳过、1 xfail，另有 3 个失败和 1 个错误，全部是偶发失败而非回归：`test_auth_errors`（容器内解析 `proxy.local.neon.build` 的 DNS 失败），以及 `test_change_pageserver[True]` 和 `test_storage_controller_leadership_transfer_during_split`（storage_controller 一致性检查运行时恰好有 reconcile 在进行）。这三个测试单独运行连续两次通过，在最后一个修复之前的完整运行中也都通过了。修复如下：
      - 后端等待 pageserver 时会忽略查询取消、`statement_timeout` 和终止，因为 PG 18+ 的 `smgr.c` 在每次 smgr 调用外屏蔽中断。现在由 `neon_check_for_interrupts()` 在这些等待中处理取消和终止（`63cd9b5a5`；改变了中断语义，需要审核）。`test_cancellations` 还会预热系统表的 VM 和 FSM fork，因为 PG 19 的访问时剪枝会在规划阶段读取它们（`1b3116aa7`）。
      - last-written-LSN 缓存写满后报 "out of shared memory"：PG 19 的共享哈希表预分配全部元素、无法增长，而该缓存先插入后淘汰。现在多分配一个条目（`cc0c01d87`）。这个缺陷会影响生产。
      - PG 19 输出变化：`restore_from_wal*.sh` 改为读取补零的 LSN 和 122 字节的 checkpoint 记录（`8e652dd19`）；multixact 回卷测试适配 64 位 `MultiXactOffset`，它不再在 2^32 处回卷（`a45406930`）。
      - `test_lfc_prefetch` 在 v19 上标为 xfail，因为索引扫描预取（`a6f2a366616`）推迟到 N9（`f5623dd69`）。
      - `emergency_relocate` 的失败来自未带 `testing` feature 的局部重建；完整重建后通过。
-     - **未解决：** `test_nbtree_pagesplit_cycleid` 在 v19 上每次都失败（带 cycle ID 的分裂页是 2 个而非 3 个）。pageserver 保留了 cycle ID，所以 WAL redo 没有问题。被删除的索引页没有被重用，因为并发 VACUUM 运行时它的 FSM 条目已经消失。原生 PG 19 在同样场景下会重用该页，而在第二次 VACUUM 之后立刻读一次 FSM 就能让测试通过，所以最可能是 FSM 页被淘汰后从 pageserver 读回了旧版本。它只影响空间重用。修复之前 Q3 不算全绿。
+     - 被淘汰的 FSM 和 VM 页可能被读回旧版本（`107476f25`）。neon 扩展在淘汰这些页时会写 WAL，但多页路径用镜像记录的*起始* LSN 标记页面和 last-written LSN，而且没有 flush，所以之后的读取可能拿到镜像之前的版本。在 v19 上，一个第 1 层 FSM 页丢失了 VACUUM 写入的更新；`fsm_search` 随后清掉根节点条目，被删除的索引页永远不会被重用，`test_nbtree_pagesplit_cycleid` 因此每次都失败。是否出现取决于缓冲区淘汰顺序，而淘汰顺序会随 OID 分配变化。现在该路径改用记录的结束 LSN 并 flush，和单页路径一致。这个缺陷从 Neon 移植 PG 17 时就存在，v17 也受影响。
 3. **X4**：在 `pg_graphql` 和 `pg_jsonschema` 中建 `pg19` 分支，应用 PR #667 和 #111。
 4. **Q1**：在第一次推送前，禁用 `neon` 中需要自托管 runner 或 Neon secrets 的 workflow，避免任务一直排队。~~建好本地回归容器~~ 已于 2026-12-07 完成：使用 Neon 的 `build-tools` 镜像，构建产物放在 Docker volume 中，命令写在 AGENTS.md。M3 时再评估自建服务器。

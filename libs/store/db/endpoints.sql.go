@@ -262,11 +262,11 @@ func (q *Queries) SoftDeleteEndpoint(ctx context.Context, arg SoftDeleteEndpoint
 
 const transitionEndpoint = `-- name: TransitionEndpoint :one
 WITH old AS (
-    SELECT c.id, c.compute_id FROM endpoints c WHERE c.id = $5 AND c.generation = $6 FOR UPDATE
+    SELECT c.id, c.compute_id FROM endpoints c WHERE c.id = $6 AND c.generation = $7 FOR UPDATE
 )
 UPDATE endpoints e
-SET state = $1, generation = e.generation + 1, compute_id = $2,
-    last_started_at = coalesce($3, e.last_started_at), updated_at = $4
+SET state = $1, generation = e.generation + 1, compute_id = $2, image_version = $3,
+    last_started_at = coalesce($4, e.last_started_at), updated_at = $5
 FROM old
 WHERE e.id = old.id
 RETURNING old.compute_id AS old_compute_id, e.project_id, e.branch_id, e.min_cu
@@ -275,6 +275,7 @@ RETURNING old.compute_id AS old_compute_id, e.project_id, e.branch_id, e.min_cu
 type TransitionEndpointParams struct {
 	State         string
 	ComputeID     *string
+	ImageVersion  *string
 	LastStartedAt *time.Time
 	UpdatedAt     time.Time
 	ID            string
@@ -295,6 +296,7 @@ func (q *Queries) TransitionEndpoint(ctx context.Context, arg TransitionEndpoint
 	row := q.db.QueryRow(ctx, transitionEndpoint,
 		arg.State,
 		arg.ComputeID,
+		arg.ImageVersion,
 		arg.LastStartedAt,
 		arg.UpdatedAt,
 		arg.ID,

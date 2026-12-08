@@ -160,6 +160,26 @@ func OperationStatusMessage(op proto.Message, now time.Time) (core.WebhookMessag
 	return core.WebhookMessage{ID: id, Type: TypeOperationStatus, Body: body, CreatedAt: now}, nil
 }
 
+// TypeMaintenanceScheduled is the webhook type of a maintenance notice.
+// Its data is a pigeon.metering.v1.MaintenanceScheduled.
+const TypeMaintenanceScheduled = "maintenance.scheduled"
+
+// MaintenanceScheduledMessage is the notice that maintenance will restart
+// the endpoints of a project in the window from start to end.
+func MaintenanceScheduledMessage(projectID string, start, end time.Time, endpointIDs []string, now time.Time) (core.WebhookMessage, error) {
+	id := uuid.NewV7().String()
+	m := &meteringv1.MaintenanceScheduled{}
+	m.SetProjectId(projectID)
+	m.SetScheduledFor(timestamppb.New(start))
+	m.SetEndTime(timestamppb.New(end))
+	m.SetEndpointIds(endpointIDs)
+	body, err := Envelope(TypeMaintenanceScheduled, now, m)
+	if err != nil {
+		return core.WebhookMessage{}, err
+	}
+	return core.WebhookMessage{ID: id, Type: TypeMaintenanceScheduled, Body: body, CreatedAt: now}, nil
+}
+
 // Envelope is the Standard Webhooks payload {"type", "timestamp", "data"}
 // with data in protobuf JSON.
 func Envelope(typ string, at time.Time, data proto.Message) ([]byte, error) {

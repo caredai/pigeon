@@ -61,3 +61,17 @@ enum Metric {
   // Bytes the proxy sent to clients of the endpoint (egress).
   METRIC_DATA_TRANSFER_BYTES = 5;
 }
+
+// MaintenanceScheduled is the data of a maintenance.scheduled webhook
+// (architecture §4.4): maintenance will restart the listed computes of a
+// project, to move them to a new compute image, in the maintenance window
+// from scheduled_for to end_time. Pigeon sends it when it sets
+// Project.maintenance_scheduled_for, at least the server's notice period
+// (a day by default) ahead. Endpoints restarted for another reason in the
+// meantime are left alone. The webhook-id is a UUIDv7.
+message MaintenanceScheduled {
+  string project_id = 1;
+  google.protobuf.Timestamp scheduled_for = 2;
+  google.protobuf.Timestamp end_time = 3;
+  repeated string endpoint_ids = 4;
+}

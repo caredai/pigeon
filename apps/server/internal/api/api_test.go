@@ -329,6 +329,90 @@ func TestProjectLifecycle(t *testing.T) {
 	wantCode(t, "recover unknown project", err, connect.CodeNotFound)
 }
 
+func maintenanceWindow(start, end string, days ...int32) *projectv1.MaintenanceWindow {
+	w := &projectv1.MaintenanceWindow{}
+	w.SetWeekdays(days)
+	w.SetStartTime(start)
+	w.SetEndTime(end)
+	return w
+}
+
+func TestMaintenanceWindow(t *testing.T) {
+	c := newClients(t, testToken)
+	ctx := context.Background()
+
+	// protovalidate rejects malformed windows; the service, too short ones.
+	for name, w := range map[string]*projectv1.MaintenanceWindow{
+		"no weekdays":   maintenanceWindow("03:00", "04:00"),
+		"weekday 8":     maintenanceWindow("03:00", "04:00", 8),
+		"repeated day":  maintenanceWindow("03:00", "04:00", 1, 1),
+		"bad time":      maintenanceWindow("3:00", "04:00", 1),
+		"under an hour": maintenanceWindow("03:00", "03:30", 1),
+		"past midnight": maintenanceWindow("23:30", "00:30", 1),
+	} {
+		req := createProjectRequest("demo")
+		req.SetMaintenanceWindow(w)
+		_, err := c.projects.CreateProject(ctx, req)
+		wantCode(t, name, err, connect.CodeInvalidArgument)
+	}
+
+	req := createProjectRequest("demo")
+	req.SetMaintenanceWindow(maintenanceWindow("22:00", "23:30", 7, 6))
+	res, err := c.projects.CreateProject(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := res.GetProject().GetMaintenanceWindow()
+	if got := w.GetWeekdays(); len(got) != 2 || got[0] != 6 || got[1] != 7 || w.GetStartTime() != "22:00" || w.GetEndTime() != "23:30" {
+		t.Errorf("window: %v", w)
+	}
+	if res.GetProject().HasMaintenanceScheduledFor() {
+		t.Errorf("scheduled: %v", res.GetProject())
+	}
+	if e := res.GetEndpoint(); e.GetImageVersion() != "" || e.HasLastStartTime() {
+		t.Errorf("endpoint before its first start: %v", e)
+	}
+	c.store.FinishOperations()
+
+	// Maintenance was scheduled; a new window clears it.
+	pid := res.GetProject().GetId()
+	at := time.Date(2026, 12, 12, 22, 0, 0, 0, time.UTC)
+	if err := c.store.InTx(ctx, func(tx core.Tx) error { return tx.SetMaintenanceScheduledFor(ctx, pid, &at) }); err != nil {
+		t.Fatal(err)
+	}
+	gr := &projectv1.GetProjectRequest{}
+	gr.SetProjectId(pid)
+	got, err := c.projects.GetProject(ctx, gr)
+	if err != nil || !got.GetProject().GetMaintenanceScheduledFor().AsTime().Equal(at) {
+		t.Fatalf("scheduled for: %v %v", got, err)
+	}
+	up := &projectv1.UpdateProjectRequest{}
+	up.SetProjectId(pid)
+	up.SetMaintenanceWindow(maintenanceWindow("01:00", "02:00", 1, 2, 3, 4, 5))
+	upd, err := c.projects.UpdateProject(ctx, up)
+	if err != nil || len(upd.GetProject().GetMaintenanceWindow().GetWeekdays()) != 5 || upd.GetProject().HasMaintenanceScheduledFor() {
+		t.Errorf("update: %v %v", upd, err)
+	}
+	// Other updates leave the window alone.
+	up = &projectv1.UpdateProjectRequest{}
+	up.SetProjectId(pid)
+	up.SetName("renamed")
+	if upd, err := c.projects.UpdateProject(ctx, up); err != nil || upd.GetProject().GetMaintenanceWindow().GetStartTime() != "01:00" {
+		t.Errorf("rename: %v %v", upd, err)
+	}
+	up.SetMaintenanceWindow(maintenanceWindow("01:00", "01:59", 1))
+	_, err = c.projects.UpdateProject(ctx, up)
+	wantCode(t, "short window", err, connect.CodeInvalidArgument)
+}
+
+func TestEndpointImageVersion(t *testing.T) {
+	started := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	e := endpointToProto(&core.Endpoint{ID: "ep-x", ImageVersion: "compute:v2", LastStartedAt: started})
+	if e.GetImageVersion() != "compute:v2" || !e.GetLastStartTime().AsTime().Equal(started) {
+		t.Errorf("endpoint: %v", e)
+	}
+}
+
 func TestBranchesEndpointsAndOperations(t *testing.T) {
 	c := newClients(t, testToken)
 	ctx := context.Background()

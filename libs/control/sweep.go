@@ -43,6 +43,22 @@ type SweeperConfig struct {
 	// ArchiveIdle is how long neither a branch nor its endpoints may have
 	// changed before ArchiveBranches archives it; default 24 hours.
 	ArchiveIdle time.Duration
+	// Image is the current compute image (ComputesConfig.Image), which
+	// Maintain moves computes to; empty disables Maintain.
+	Image string
+	// MaintenanceWindow is the window of projects that set none; zero
+	// means DefaultMaintenanceWindow.
+	MaintenanceWindow core.MaintenanceWindow
+	// MaintenanceAfter is how long a compute must have run on an older
+	// image by the start of a window before Maintain restarts it in that
+	// window; default DefaultMaintenanceAfter (28 days, as in Neon).
+	MaintenanceAfter time.Duration
+	// MaintenanceNotice is how far ahead Maintain schedules a window;
+	// default DefaultMaintenanceNotice (24 hours).
+	MaintenanceNotice time.Duration
+	// OnMaintenanceScheduled, if set, is called in the transaction that
+	// schedules maintenance for a project, to send the notice.
+	OnMaintenanceScheduled MaintenanceHook
 	// Log defaults to slog.Default().
 	Log *slog.Logger
 	// Now defaults to the wall clock; tests override it.
@@ -52,7 +68,8 @@ type SweeperConfig struct {
 // Sweeper runs the lifecycle sweeps the worker schedules periodically:
 // scale-to-zero (SuspendIdle), the reaper (Reap), the project purge
 // (Purge), the branch expiry (ExpireBranches), the orphan sweep
-// (ReapTimelines) and the archiver (ArchiveBranches). They change state only through Operations scheduled
+// (ReapTimelines), the archiver (ArchiveBranches) and compute maintenance
+// (Maintain). They change state only through Operations scheduled
 // with the conflict check, so they never race an Operation on the same
 // resource.
 type Sweeper struct {
@@ -81,6 +98,15 @@ func NewSweeper(svc *Service, runtime core.ComputeRuntime, cfg SweeperConfig) *S
 	}
 	if cfg.ArchiveIdle <= 0 {
 		cfg.ArchiveIdle = 24 * time.Hour
+	}
+	if len(cfg.MaintenanceWindow.Weekdays) == 0 {
+		cfg.MaintenanceWindow = DefaultMaintenanceWindow
+	}
+	if cfg.MaintenanceAfter <= 0 {
+		cfg.MaintenanceAfter = DefaultMaintenanceAfter
+	}
+	if cfg.MaintenanceNotice <= 0 {
+		cfg.MaintenanceNotice = DefaultMaintenanceNotice
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()

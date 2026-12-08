@@ -28,6 +28,12 @@ CREATE TABLE projects (
     -- wal_level=logical on every compute; once on, never off.
     logical_replication       boolean     NOT NULL DEFAULT false,
     protected_child_passwords boolean     NOT NULL DEFAULT false,
+    -- core.MaintenanceWindow ({"weekdays", "start", "end"}); NULL uses the
+    -- server's default window.
+    maintenance_window        jsonb,
+    -- Start of the window in which maintenance restarts computes, set once
+    -- notice was given.
+    maintenance_scheduled_for timestamptz,
     CONSTRAINT projects_purged_check CHECK (purged_at IS NULL OR deleted_at IS NOT NULL)
 );
 

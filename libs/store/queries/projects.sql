@@ -1,6 +1,6 @@
 -- name: CreateProject :exec
-INSERT INTO projects (id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at)
-VALUES (@id, @name, @region_id, @tenant_id, @pg_version, @history_retention_seconds, @limits, @defaults, @created_at, @created_at);
+INSERT INTO projects (id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, maintenance_window, created_at, updated_at)
+VALUES (@id, @name, @region_id, @tenant_id, @pg_version, @history_retention_seconds, @limits, @defaults, @maintenance_window, @created_at, @created_at);
 
 -- name: GetProject :one
 SELECT * FROM projects WHERE id = @id;
@@ -61,8 +61,25 @@ DELETE FROM ip_allow_rules WHERE project_id = @project_id;
 UPDATE projects
 SET name = @name, history_retention_seconds = @history_retention_seconds, limits = @limits, defaults = @defaults,
     logical_replication = logical_replication OR @logical_replication,
-    protected_child_passwords = @protected_child_passwords, updated_at = @updated_at
+    protected_child_passwords = @protected_child_passwords, maintenance_window = @maintenance_window,
+    updated_at = @updated_at
 WHERE id = @id AND deleted_at IS NULL;
+
+-- name: SetMaintenanceScheduledFor :execrows
+UPDATE projects SET maintenance_scheduled_for = @scheduled_for
+WHERE id = @id AND deleted_at IS NULL;
+
+-- Projects the maintenance sweep looks at (core.Tx.ListMaintenanceCandidates).
+-- name: ListMaintenanceCandidates :many
+SELECT p.id FROM projects p
+WHERE p.deleted_at IS NULL AND (
+    p.maintenance_scheduled_for IS NOT NULL OR EXISTS (
+        SELECT 1 FROM endpoints e
+        WHERE e.project_id = p.id AND e.deleted_at IS NULL AND e.state = 'active'
+          AND e.max_cu <= @max_cu AND e.image_version IS DISTINCT FROM @image::text
+          AND e.last_started_at <= @started_before))
+ORDER BY p.id
+LIMIT @batch;
 
 -- name: GetProjectByTenant :one
 SELECT * FROM projects WHERE tenant_id = @tenant_id;

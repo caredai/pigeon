@@ -321,3 +321,32 @@ func TestAggregateChildWithoutLogicalSize(t *testing.T) {
 		t.Fatal("no timeline")
 	}
 }
+
+func TestMaintenanceScheduledMessage(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	start := time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC)
+	m, err := metering.MaintenanceScheduledMessage("p1", start, start.Add(time.Hour), []string{"ep-a", "ep-b"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Type != metering.TypeMaintenanceScheduled || m.ID == "" || !m.CreatedAt.Equal(now) {
+		t.Fatalf("message %+v", m)
+	}
+	var e struct {
+		Type      string          `json:"type"`
+		Timestamp time.Time       `json:"timestamp"`
+		Data      json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(m.Body, &e); err != nil {
+		t.Fatal(err)
+	}
+	d := &meteringv1.MaintenanceScheduled{}
+	if err := protojson.Unmarshal(e.Data, d); err != nil {
+		t.Fatal(err)
+	}
+	if e.Type != "maintenance.scheduled" || !e.Timestamp.Equal(now) || d.GetProjectId() != "p1" ||
+		!d.GetScheduledFor().AsTime().Equal(start) || !d.GetEndTime().AsTime().Equal(start.Add(time.Hour)) ||
+		len(d.GetEndpointIds()) != 2 || d.GetEndpointIds()[1] != "ep-b" {
+		t.Fatalf("envelope %s", m.Body)
+	}
+}

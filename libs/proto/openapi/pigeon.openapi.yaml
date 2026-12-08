@@ -928,6 +928,19 @@ components:
         updateTime:
           title: update_time
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        imageVersion:
+          type: string
+          title: image_version
+          description: |-
+            The compute image the endpoint's compute last started from; empty
+             before its first start. A new image reaches the endpoint only when its
+             compute restarts.
+        lastStartTime:
+          title: last_start_time
+          description: |-
+            When the endpoint's compute last started; unset before its first
+             start.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
       title: Endpoint
       additionalProperties: false
       description: |-
@@ -1265,6 +1278,10 @@ components:
             Name of the role that owns the default database; default
              database_name + "_owner" ("neondb_owner").
             string.max_bytes = 63
+        maintenanceWindow:
+          title: maintenance_window
+          description: Unset uses the server's default window.
+          $ref: '#/components/schemas/pigeon.project.v1.MaintenanceWindow'
       title: CreateProjectRequest
       required:
         - name
@@ -1384,6 +1401,40 @@ components:
           title: next_page_token
       title: ListProjectsResponse
       additionalProperties: false
+    pigeon.project.v1.MaintenanceWindow:
+      type: object
+      properties:
+        weekdays:
+          type: array
+          items:
+            type: integer
+            maximum: 7
+            minimum: 1
+            format: int32
+          title: weekdays
+          maxItems: 7
+          minItems: 1
+          uniqueItems: true
+          description: 'ISO weekdays: 1 = Monday … 7 = Sunday; at least one, each once.'
+        startTime:
+          type: string
+          title: start_time
+          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+          description: '"HH:MM", UTC.'
+        endTime:
+          type: string
+          title: end_time
+          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+          description: '"HH:MM", UTC; at least one hour after start_time, on the same day.'
+      title: MaintenanceWindow
+      required:
+        - startTime
+        - endTime
+      additionalProperties: false
+      description: |-
+        A weekly maintenance window in UTC, as in Neon's maintenance_window:
+         on the given weekdays, from start_time to end_time on the same day, at
+         least one hour long.
     pigeon.project.v1.Project:
       type: object
       properties:
@@ -1439,6 +1490,21 @@ components:
           description: |-
             Child branches of protected branches get new passwords for the roles
              they inherit, returned once by CreateBranch.
+        maintenanceWindow:
+          title: maintenance_window
+          description: |-
+            When maintenance may restart the project's computes to move them to a
+             new compute image. Unset uses the server's default window.
+          $ref: '#/components/schemas/pigeon.project.v1.MaintenanceWindow'
+        maintenanceScheduledFor:
+          title: maintenance_scheduled_for
+          description: |-
+            Output only. The start of the maintenance window in which computes
+             that have run on an older image for long enough (28 days by default)
+             will be restarted. Set at least a day ahead (the server's notice),
+             together with a maintenance.scheduled webhook; cleared once the
+             restarts are scheduled or nothing needs them any more.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
       title: Project
       additionalProperties: false
       description: |-
@@ -1621,6 +1687,13 @@ components:
           type: boolean
           title: protected_child_passwords
           description: Sets Project.protected_child_passwords; unset leaves it unchanged.
+        maintenanceWindow:
+          title: maintenance_window
+          description: |-
+            Replaces Project.maintenance_window; unset leaves it unchanged. A
+             different window clears maintenance_scheduled_for, so maintenance is
+             scheduled again, with new notice, in the new window.
+          $ref: '#/components/schemas/pigeon.project.v1.MaintenanceWindow'
       title: UpdateProjectRequest
       required:
         - projectId
@@ -1816,6 +1889,13 @@ paths:
                   type: boolean
                   title: protected_child_passwords
                   description: Sets Project.protected_child_passwords; unset leaves it unchanged.
+                maintenanceWindow:
+                  title: maintenance_window
+                  description: |-
+                    Replaces Project.maintenance_window; unset leaves it unchanged. A
+                     different window clears maintenance_scheduled_for, so maintenance is
+                     scheduled again, with new notice, in the new window.
+                  $ref: '#/components/schemas/pigeon.project.v1.MaintenanceWindow'
               title: UpdateProjectRequest
               additionalProperties: false
         required: true

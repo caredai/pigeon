@@ -426,8 +426,47 @@ func (tx *Tx) UpdateProject(_ context.Context, p *core.Project) error {
 	cur.Name, cur.HistoryRetention, cur.Limits, cur.Defaults, cur.UpdatedAt = p.Name, p.HistoryRetention, p.Limits, p.Defaults, p.UpdatedAt
 	cur.LogicalReplication = cur.LogicalReplication || p.LogicalReplication
 	cur.ProtectedChildPasswords = p.ProtectedChildPasswords
+	cur.MaintenanceWindow = p.MaintenanceWindow
 	tx.st.projects[p.ID] = cur
 	return nil
+}
+
+// SetMaintenanceScheduledFor implements core.Tx.
+func (tx *Tx) SetMaintenanceScheduledFor(_ context.Context, projectID string, at *time.Time) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	cur, ok := tx.st.projects[projectID]
+	if !ok || cur.IsDeleted() {
+		return notFound("project", projectID)
+	}
+	cur.MaintenanceScheduledFor = at
+	tx.st.projects[projectID] = cur
+	return nil
+}
+
+// ListMaintenanceCandidates implements core.Tx.
+func (tx *Tx) ListMaintenanceCandidates(_ context.Context, f core.MaintenanceFilter) ([]string, error) {
+	eligible := map[string]bool{}
+	for id, e := range tx.st.endpoints {
+		if !tx.st.endpDel[id] && e.State == core.ComputeActive && e.Bounds.Max <= f.MaxCU &&
+			e.ImageVersion != f.Image && !e.LastStartedAt.IsZero() && !e.LastStartedAt.After(f.StartedBefore) {
+			eligible[e.ProjectID] = true
+		}
+	}
+	ps := sortedByID(tx.st.projects,
+		func(p core.Project) bool {
+			return !p.IsDeleted() && (p.MaintenanceScheduledFor != nil || eligible[p.ID])
+		},
+		func(p core.Project) string { return p.ID })
+	out := make([]string, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, p.ID)
+	}
+	if len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
+	return out, nil
 }
 
 // SoftDeleteProject implements core.Tx.
@@ -1110,7 +1149,7 @@ func (tx *Tx) TransitionEndpoint(_ context.Context, e *core.Endpoint, from uint6
 			}
 		}
 	}
-	cur.State, cur.ComputeID, cur.UpdatedAt = e.State, e.ComputeID, e.UpdatedAt
+	cur.State, cur.ComputeID, cur.ImageVersion, cur.UpdatedAt = e.State, e.ComputeID, e.ImageVersion, e.UpdatedAt
 	if !e.LastStartedAt.IsZero() {
 		cur.LastStartedAt = e.LastStartedAt
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/caredai/pigeon/libs/computeplan"
 	"github.com/caredai/pigeon/libs/pgident"
 )
 
@@ -54,8 +55,17 @@ type Tx interface {
 	// ListProjects pages through projects in ID order.
 	ListProjects(ctx context.Context, p ListProjectsParams) ([]Project, error)
 	// UpdateProject writes the mutable fields of a live project: Name,
-	// HistoryRetention, Limits, Defaults and UpdatedAt.
+	// HistoryRetention, Limits, Defaults, LogicalReplication (only ever
+	// on), ProtectedChildPasswords, MaintenanceWindow and UpdatedAt.
 	UpdateProject(ctx context.Context, p *Project) error
+	// SetMaintenanceScheduledFor sets or, with nil, clears a live
+	// project's MaintenanceScheduledFor. It leaves UpdatedAt alone.
+	SetMaintenanceScheduledFor(ctx context.Context, projectID string, at *time.Time) error
+	// ListMaintenanceCandidates returns the IDs of up to f.Limit live
+	// projects, in ID order, that have maintenance scheduled or a live
+	// active endpoint of at most f.MaxCU whose ImageVersion differs from
+	// f.Image and whose compute started at or before f.StartedBefore.
+	ListMaintenanceCandidates(ctx context.Context, f MaintenanceFilter) ([]string, error)
 	// SoftDeleteProject sets deleted_at on a live project.
 	SoftDeleteProject(ctx context.Context, id string, at time.Time) error
 	// RecoverProject clears deleted_at on a soft-deleted project that is
@@ -195,8 +205,8 @@ type Tx interface {
 	// GetEndpointByComputeID returns the live endpoint whose current
 	// compute is computeID.
 	GetEndpointByComputeID(ctx context.Context, computeID string) (Endpoint, error)
-	// TransitionEndpoint writes e's State, ComputeID, LastStartedAt and
-	// UpdatedAt and bumps the stored generation if it is still from, and
+	// TransitionEndpoint writes e's State, ComputeID, ImageVersion,
+	// LastStartedAt and UpdatedAt and bumps the stored generation if it is still from, and
 	// reports whether it did. Callers move e with Endpoint.Transition
 	// first, which sets e.Generation to from+1. In the same transaction it
 	// appends to the compute event log: "start" when a new compute ID
@@ -332,6 +342,15 @@ type IdempotencyRecord struct {
 	Response    []byte
 	CreatedAt   time.Time
 	ExpiresAt   time.Time
+}
+
+// MaintenanceFilter selects projects for ListMaintenanceCandidates.
+type MaintenanceFilter struct {
+	// Image is the current compute image.
+	Image         string
+	MaxCU         computeplan.CU
+	StartedBefore time.Time
+	Limit         int
 }
 
 // ArchivableFilter selects branches for ListArchivableBranches.

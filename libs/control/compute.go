@@ -58,7 +58,11 @@ type ComputesConfig struct {
 	// SpecToken returns the bearer token a compute presents when it pulls
 	// its spec. It must bind the token to computeID.
 	SpecToken func(computeID string) (string, error)
-	// Image overrides the runtime's default compute image.
+	// Image is the compute image every compute starts from, overriding
+	// the runtime's default; a start records it as the endpoint's
+	// ImageVersion, which compute maintenance compares with the current
+	// image (SweeperConfig.Image). Empty uses the runtime's default and
+	// records none.
 	Image string
 	// Probe decides readiness once the runtime reports a compute running;
 	// nil treats a running compute with an address as ready.
@@ -472,6 +476,7 @@ func (c *Computes) claim(ctx context.Context, ep core.Endpoint, p *core.Project,
 		if _, err := ep.Transition(core.ComputeStarting, newComputeID(), now()); err != nil {
 			return err
 		}
+		ep.ImageVersion = c.cfg.Image
 		ok, err = tx.TransitionEndpoint(ctx, &ep, from)
 		return err
 	})

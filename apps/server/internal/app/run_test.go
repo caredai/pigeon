@@ -43,6 +43,7 @@ func TestAssembleAndServe(t *testing.T) {
 	cfg.PurgeInterval, cfg.BranchExpiryInterval = time.Second, time.Second
 	cfg.TimelineReapInterval, cfg.TimelineGrace = time.Second, time.Hour
 	cfg.StuckOperationInterval, cfg.StuckOperationAfter = time.Second, time.Minute
+	cfg.MaintenanceInterval, cfg.MaintenanceAfter, cfg.MaintenanceNotice = time.Second, 28*24*time.Hour, 24*time.Hour
 	webhooksSeen, webhookSigner := fakeWebhookReceiver(t, &cfg)
 
 	// The schema exists, but Atlas has not recorded it: startup refuses.
@@ -379,9 +380,9 @@ func checkAPI(t *testing.T, base, token string, create bool) {
 func checkSweeps(t *testing.T, pool *pgxpool.Pool, riverSchema string, since time.Time) {
 	t.Helper()
 	// The compute sweeps, the project purge, the branch expiry, the orphan
-	// sweep, the stuck-operation sweep, the usage aggregator and the
-	// webhook sender, each completed at least once.
-	const want = 8
+	// sweep, compute maintenance, the stuck-operation sweep, the usage
+	// aggregator and the webhook sender, each completed at least once.
+	const want = 9
 	q := "SELECT count(DISTINCT args->>'task') FROM " + pgx.Identifier{riverSchema, "river_job"}.Sanitize() +
 		" WHERE kind = 'periodic' AND state = 'completed' AND finalized_at > $1"
 	deadline := time.Now().Add(30 * time.Second)

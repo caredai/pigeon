@@ -30,6 +30,9 @@ type CreateProjectInput struct {
 	// RoleName names the default database's owner role; default
 	// DatabaseName + "_owner".
 	RoleName string
+	// MaintenanceWindow, if set, is when maintenance may restart the
+	// project's computes; nil uses the server's default window.
+	MaintenanceWindow *core.MaintenanceWindow
 }
 
 // DefaultDatabaseName names a new project's database unless the caller
@@ -106,6 +109,11 @@ func (s *Service) CreateProject(ctx context.Context, idem Idempotency, in Create
 	if err := in.Defaults.Validate(in.Limits, s.cfg.ComputeLimits); err != nil {
 		return CreateProjectResult{}, err
 	}
+	window, err := normalizeWindow(in.MaintenanceWindow)
+	if err != nil {
+		return CreateProjectResult{}, err
+	}
+	in.MaintenanceWindow = window
 	pw, verifier, err := s.newSecret()
 	if err != nil {
 		return CreateProjectResult{}, err
@@ -123,6 +131,8 @@ func (s *Service) CreateProject(ctx context.Context, idem Idempotency, in Create
 			Defaults:         in.Defaults,
 			CreatedAt:        at,
 			UpdatedAt:        at,
+
+			MaintenanceWindow: in.MaintenanceWindow,
 		}
 		tl := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, CreatedAt: at}
 		b := core.Branch{
@@ -173,6 +183,19 @@ func (s *Service) CreateProject(ctx context.Context, idem Idempotency, in Create
 			Operations: created,
 		}, nil
 	})
+}
+
+// normalizeWindow validates a maintenance window and returns a copy with
+// its weekdays sorted; nil stays nil.
+func normalizeWindow(w *core.MaintenanceWindow) (*core.MaintenanceWindow, error) {
+	if w == nil {
+		return nil, nil
+	}
+	if err := w.Validate(); err != nil {
+		return nil, err
+	}
+	n := w.Normalize()
+	return &n, nil
 }
 
 // defaultBounds clamps DefaultBounds to the project's CU limits.
@@ -231,6 +254,10 @@ type UpdateProjectInput struct {
 	// ProtectedChildPasswords, if set, says whether child branches of
 	// protected branches get new role passwords.
 	ProtectedChildPasswords *bool
+	// MaintenanceWindow, if set, replaces the project's maintenance
+	// window. A different window clears MaintenanceScheduledFor: the
+	// maintenance sweep schedules again, with new notice.
+	MaintenanceWindow *core.MaintenanceWindow
 }
 
 // ProjectResult is a project and the Operations a change triggered.
@@ -257,6 +284,11 @@ func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in Update
 			return ProjectResult{}, err
 		}
 	}
+	window, err := normalizeWindow(in.MaintenanceWindow)
+	if err != nil {
+		return ProjectResult{}, err
+	}
+	in.MaintenanceWindow = window
 	out, err := mutate(s, ctx, idem, "UpdateProject", in, func(tx core.Tx, at time.Time) (ProjectResult, error) {
 		p, err := lockLiveProject(ctx, tx, in.ProjectID)
 		if err != nil {
@@ -277,6 +309,15 @@ func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in Update
 		}
 		if in.ProtectedChildPasswords != nil {
 			p.ProtectedChildPasswords = *in.ProtectedChildPasswords
+		}
+		if in.MaintenanceWindow != nil && !in.MaintenanceWindow.Equal(p.MaintenanceWindow) {
+			p.MaintenanceWindow = in.MaintenanceWindow
+			if p.MaintenanceScheduledFor != nil {
+				if err := tx.SetMaintenanceScheduledFor(ctx, p.ID, nil); err != nil {
+					return ProjectResult{}, err
+				}
+				p.MaintenanceScheduledFor = nil
+			}
 		}
 		if err := p.Limits.CheckHistoryRetention(p.HistoryRetention); err != nil {
 			return ProjectResult{}, err

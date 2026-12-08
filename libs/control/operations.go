@@ -126,6 +126,7 @@ func (c *Computes) handleRestartCompute(ctx context.Context, op core.Operation) 
 		if _, err := ep.Transition(core.ComputeRestarting, newComputeID(), now()); err != nil {
 			return core.FailOperation(err)
 		}
+		ep.ImageVersion = c.cfg.Image
 		ok, err := c.casEndpoint(ctx, &ep, from)
 		if err != nil {
 			return err

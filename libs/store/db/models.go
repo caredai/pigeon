@@ -122,6 +122,8 @@ type Project struct {
 	PurgedAt                *time.Time
 	LogicalReplication      bool
 	ProtectedChildPasswords bool
+	MaintenanceWindow       []byte
+	MaintenanceScheduledFor *time.Time
 }
 
 type Role struct {

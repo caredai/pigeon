@@ -230,6 +230,9 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 	}
 	computes := control.NewComputes(coreStore, runtime, control.ComputesConfig{
 		SpecURL: cfg.SpecURL,
+		// The runtime defaults to the same image; naming it here records
+		// it on every endpoint it starts (compute maintenance).
+		Image: cfg.Docker.Image,
 		SpecToken: func(computeID string) (string, error) {
 			return signer.SpecToken(computeID, time.Now(), cfg.SpecTokenTTL)
 		},
@@ -284,6 +287,10 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			return nil, err
 		}
 		svc = control.New(coreStore, p.jobs, serviceConfig(cfg, invalidator, historyReader(cfg, signer)))
+		window, err := cfg.maintenanceWindow()
+		if err != nil {
+			return nil, err
+		}
 		sweeper = control.NewSweeper(svc, runtime, control.SweeperConfig{
 			Activity:       ComputeCtlActivity(signer, hc),
 			StaleAfter:     cfg.ComputeStaleAfter,
@@ -291,7 +298,13 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			TimeTravelIdle: cfg.TimeTravelIdle,
 			ArchiveAge:     cfg.BranchArchiveAge,
 			ArchiveIdle:    cfg.BranchArchiveIdle,
-			Log:            log,
+			Image:          cfg.Docker.Image,
+
+			MaintenanceWindow:      window,
+			MaintenanceAfter:       cfg.MaintenanceAfter,
+			MaintenanceNotice:      cfg.MaintenanceNotice,
+			OnMaintenanceScheduled: maintenanceWebhook(cfg.Metering),
+			Log:                    log,
 		})
 	}
 	if cfg.Role.servesAPI() {
@@ -418,6 +431,21 @@ func operationWebhook(cfg MeteringConfig) func(context.Context, core.Tx, core.Op
 	}
 }
 
+// maintenanceWebhook queues a maintenance.scheduled webhook in the
+// transaction that schedules maintenance; nil without a receiver.
+func maintenanceWebhook(cfg MeteringConfig) control.MaintenanceHook {
+	if cfg.WebhookURL == "" {
+		return nil
+	}
+	return func(ctx context.Context, tx core.Tx, n control.MaintenanceScheduled) error {
+		msg, err := metering.MaintenanceScheduledMessage(n.ProjectID, n.Start, n.End, n.EndpointIDs, time.Now())
+		if err != nil {
+			return err
+		}
+		return tx.EnqueueWebhookMessages(ctx, []core.WebhookMessage{msg})
+	}
+}
+
 func serviceConfig(cfg Config, inv *cache.Invalidator, history core.HistoryReader) control.Config {
 	c := control.Config{RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion, RoleSecret: roleSecret}
 	if inv != nil {
@@ -493,6 +521,7 @@ func periodicTasks(cfg Config, sweeper func() *control.Sweeper, client func() *j
 	add("branch_archiver", cfg.BranchArchiveInterval, func(ctx context.Context) (int, error) { return sweeper().ArchiveBranches(ctx) })
 	add("timeline_reaper", cfg.TimelineReapInterval, func(ctx context.Context) (int, error) { return sweeper().ReapTimelines(ctx) })
 	add("time_travel_reaper", cfg.TimeTravelReapInterval, func(ctx context.Context) (int, error) { return sweeper().ReapTimeTravel(ctx) })
+	add("maintenance", cfg.MaintenanceInterval, func(ctx context.Context) (int, error) { return sweeper().Maintain(ctx) })
 	add("stuck_operations", cfg.StuckOperationInterval, func(ctx context.Context) (int, error) {
 		return client().FailStuckOperations(ctx, cfg.StuckOperationAfter)
 	})

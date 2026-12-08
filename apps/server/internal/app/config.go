@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/jobs"
 	"github.com/caredai/pigeon/libs/webhooks"
@@ -90,6 +92,21 @@ type Config struct {
 	// TimeTravelIdle is how long a Time Travel compute may stay idle
 	// before that sweep stops it.
 	TimeTravelIdle time.Duration
+	// MaintenanceInterval is how often the worker runs compute
+	// maintenance (control.Sweeper.Maintain): it gives notice of and then
+	// performs restarts that move computes to the current compute image;
+	// 0 disables it.
+	MaintenanceInterval time.Duration
+	// MaintenanceWindow is the maintenance window of projects that set
+	// none, in core.ParseMaintenanceWindow's format ("1-7 03:00-04:00":
+	// ISO weekdays, then a UTC time range); empty means
+	// control.DefaultMaintenanceWindow.
+	MaintenanceWindow string
+	// MaintenanceAfter is how long a compute must have run on an older
+	// image before maintenance restarts it; MaintenanceNotice is how far
+	// ahead it is scheduled.
+	MaintenanceAfter  time.Duration
+	MaintenanceNotice time.Duration
 	// StuckOperationInterval is how often the worker fails Operations
 	// whose job is gone (jobs.Client.FailStuckOperations); 0 disables it.
 	StuckOperationInterval time.Duration
@@ -269,6 +286,15 @@ func (s StorageConfig) topologyKind() string {
 func (r Role) servesAPI() bool   { return r == RoleAll || r == RoleAPI }
 func (r Role) runsWorkers() bool { return r == RoleAll || r == RoleWorker }
 
+// maintenanceWindow parses MaintenanceWindow; empty is
+// control.DefaultMaintenanceWindow.
+func (c *Config) maintenanceWindow() (core.MaintenanceWindow, error) {
+	if c.MaintenanceWindow == "" {
+		return control.DefaultMaintenanceWindow, nil
+	}
+	return core.ParseMaintenanceWindow(c.MaintenanceWindow)
+}
+
 // Validate checks the settings the role needs.
 func (c *Config) Validate() error {
 	var errs []error
@@ -321,7 +347,7 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))
 	}
 	if c.Role.runsWorkers() {
-		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.BranchExpiryInterval, c.BranchArchiveInterval, c.TimelineReapInterval, c.TimeTravelReapInterval, c.StuckOperationInterval} {
+		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.BranchExpiryInterval, c.BranchArchiveInterval, c.TimelineReapInterval, c.TimeTravelReapInterval, c.StuckOperationInterval, c.MaintenanceInterval} {
 			if d != 0 && d < jobs.MinPeriodicInterval {
 				errs = append(errs, fmt.Errorf("sweep interval %s must be 0 (off) or at least %s", d, jobs.MinPeriodicInterval))
 			}
@@ -334,6 +360,14 @@ func (c *Config) Validate() error {
 		}
 		if c.StuckOperationInterval != 0 && c.StuckOperationAfter <= 0 {
 			errs = append(errs, fmt.Errorf("stuck-operation threshold %s must be positive", c.StuckOperationAfter))
+		}
+		if c.MaintenanceInterval != 0 {
+			if _, err := c.maintenanceWindow(); err != nil {
+				errs = append(errs, fmt.Errorf("default maintenance window (--maintenance-window): %w", err))
+			}
+			if c.MaintenanceAfter <= 0 || c.MaintenanceNotice <= 0 {
+				errs = append(errs, fmt.Errorf("maintenance threshold %s and notice %s must be positive", c.MaintenanceAfter, c.MaintenanceNotice))
+			}
 		}
 	}
 	errs = append(errs, c.Metering.validate(c.Role)...)

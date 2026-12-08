@@ -35,6 +35,43 @@ message Project {
   // Child branches of protected branches get new passwords for the roles
   // they inherit, returned once by CreateBranch.
   bool protected_child_passwords = 12;
+  // When maintenance may restart the project's computes to move them to a
+  // new compute image. Unset uses the server's default window.
+  MaintenanceWindow maintenance_window = 13;
+  // Output only. The start of the maintenance window in which computes
+  // that have run on an older image for long enough (28 days by default)
+  // will be restarted. Set at least a day ahead (the server's notice),
+  // together with a maintenance.scheduled webhook; cleared once the
+  // restarts are scheduled or nothing needs them any more.
+  google.protobuf.Timestamp maintenance_scheduled_for = 14;
+}
+
+// A weekly maintenance window in UTC, as in Neon's maintenance_window:
+// on the given weekdays, from start_time to end_time on the same day, at
+// least one hour long.
+message MaintenanceWindow {
+  // ISO weekdays: 1 = Monday … 7 = Sunday; at least one, each once.
+  repeated int32 weekdays = 1 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 7
+    unique: true
+    items: {
+      int32: {
+        gte: 1
+        lte: 7
+      }
+    }
+  }];
+  // "HH:MM", UTC.
+  string start_time = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+  ];
+  // "HH:MM", UTC; at least one hour after start_time, on the same day.
+  string end_time = 3 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+  ];
 }
 
 // Hard caps the upstream platform translates from its plans (architecture
@@ -147,6 +184,8 @@ message CreateProjectRequest {
   // Name of the role that owns the default database; default
   // database_name + "_owner" ("neondb_owner").
   string role_name = 8 [(buf.validate.field).string.max_bytes = 63];
+  // Unset uses the server's default window.
+  MaintenanceWindow maintenance_window = 9;
 }
 
 // ConnectionURI is a postgresql:// URI of the default database through the
@@ -219,6 +258,10 @@ message UpdateProjectRequest {
   bool enable_logical_replication = 6;
   // Sets Project.protected_child_passwords; unset leaves it unchanged.
   bool protected_child_passwords = 7;
+  // Replaces Project.maintenance_window; unset leaves it unchanged. A
+  // different window clears maintenance_scheduled_for, so maintenance is
+  // scheduled again, with new notice, in the new window.
+  MaintenanceWindow maintenance_window = 8;
 }
 
 message UpdateProjectResponse {

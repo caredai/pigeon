@@ -216,6 +216,42 @@ func decodeDefaults(b []byte) (core.ProjectDefaults, error) {
 	}, nil
 }
 
+// maintenanceJSON is the stored form of core.MaintenanceWindow
+// (projects.maintenance_window); times are "HH:MM" UTC.
+type maintenanceJSON struct {
+	Weekdays []int  `json:"weekdays"`
+	Start    string `json:"start"`
+	End      string `json:"end"`
+}
+
+func encodeMaintenance(w *core.MaintenanceWindow) ([]byte, error) {
+	if w == nil {
+		return nil, nil
+	}
+	return json.Marshal(maintenanceJSON{
+		Weekdays: w.Weekdays, Start: core.FormatTimeOfDay(w.Start), End: core.FormatTimeOfDay(w.End),
+	})
+}
+
+func decodeMaintenance(b []byte) (*core.MaintenanceWindow, error) {
+	if b == nil {
+		return nil, nil
+	}
+	var j maintenanceJSON
+	if err := json.Unmarshal(b, &j); err != nil {
+		return nil, fmt.Errorf("store: decode maintenance window: %w", err)
+	}
+	start, err := core.ParseTimeOfDay(j.Start)
+	if err != nil {
+		return nil, fmt.Errorf("store: decode maintenance window: %w", err)
+	}
+	end, err := core.ParseTimeOfDay(j.End)
+	if err != nil {
+		return nil, fmt.Errorf("store: decode maintenance window: %w", err)
+	}
+	return &core.MaintenanceWindow{Weekdays: j.Weekdays, Start: start, End: end}, nil
+}
+
 func toProject(r db.Project) (core.Project, error) {
 	tenant, err := pgident.ParseTenantID(r.TenantID)
 	if err != nil {
@@ -226,6 +262,10 @@ func toProject(r db.Project) (core.Project, error) {
 		return core.Project{}, err
 	}
 	defaults, err := decodeDefaults(r.Defaults)
+	if err != nil {
+		return core.Project{}, err
+	}
+	window, err := decodeMaintenance(r.MaintenanceWindow)
 	if err != nil {
 		return core.Project{}, err
 	}
@@ -244,6 +284,8 @@ func toProject(r db.Project) (core.Project, error) {
 		PurgedAt:                utcPtr(r.PurgedAt),
 		LogicalReplication:      r.LogicalReplication,
 		ProtectedChildPasswords: r.ProtectedChildPasswords,
+		MaintenanceWindow:       window,
+		MaintenanceScheduledFor: utcPtr(r.MaintenanceScheduledFor),
 	}, nil
 }
 
@@ -261,9 +303,14 @@ func (t *Tx) CreateProject(ctx context.Context, p *core.Project) error {
 	if err != nil {
 		return err
 	}
+	window, err := encodeMaintenance(p.MaintenanceWindow)
+	if err != nil {
+		return err
+	}
 	return mapErr(t.q.CreateProject(ctx, db.CreateProjectParams{
 		ID: id, Name: p.Name, RegionID: p.RegionID, TenantID: p.TenantID.String(), PgVersion: int32(p.PgVersion),
-		HistoryRetentionSeconds: seconds(p.HistoryRetention), Limits: limits, Defaults: defaults, CreatedAt: p.CreatedAt,
+		HistoryRetentionSeconds: seconds(p.HistoryRetention), Limits: limits, Defaults: defaults,
+		MaintenanceWindow: window, CreatedAt: p.CreatedAt,
 	}), "create project %s", p.ID)
 }
 
@@ -335,12 +382,41 @@ func (t *Tx) UpdateProject(ctx context.Context, p *core.Project) error {
 	if err != nil {
 		return err
 	}
+	window, err := encodeMaintenance(p.MaintenanceWindow)
+	if err != nil {
+		return err
+	}
 	n, err := t.q.UpdateProject(ctx, db.UpdateProjectParams{
 		Name: p.Name, HistoryRetentionSeconds: seconds(p.HistoryRetention), Limits: limits, Defaults: defaults,
 		LogicalReplication: p.LogicalReplication, ProtectedChildPasswords: p.ProtectedChildPasswords,
-		UpdatedAt: p.UpdatedAt, ID: id,
+		MaintenanceWindow: window, UpdatedAt: p.UpdatedAt, ID: id,
 	})
 	return affected(n, err, "update project %s", p.ID)
+}
+
+// SetMaintenanceScheduledFor implements core.Tx.
+func (t *Tx) SetMaintenanceScheduledFor(ctx context.Context, projectID string, at *time.Time) error {
+	id, err := parseID("project", projectID)
+	if err != nil {
+		return err
+	}
+	n, err := t.q.SetMaintenanceScheduledFor(ctx, db.SetMaintenanceScheduledForParams{ScheduledFor: at, ID: id})
+	return affected(n, err, "set maintenance of project %s", projectID)
+}
+
+// ListMaintenanceCandidates implements core.Tx.
+func (t *Tx) ListMaintenanceCandidates(ctx context.Context, f core.MaintenanceFilter) ([]string, error) {
+	ids, err := t.q.ListMaintenanceCandidates(ctx, db.ListMaintenanceCandidatesParams{
+		MaxCu: float64(f.MaxCU), Image: f.Image, StartedBefore: &f.StartedBefore, Batch: int32(min(f.Limit, 1<<20)),
+	})
+	if err != nil {
+		return nil, mapErr(err, "list maintenance candidates")
+	}
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = id.String()
+	}
+	return out, nil
 }
 
 // SoftDeleteProject implements core.Tx.
@@ -930,7 +1006,7 @@ func (t *Tx) TransitionEndpoint(ctx context.Context, e *core.Endpoint, from uint
 		started = &e.LastStartedAt
 	}
 	row, err := t.q.TransitionEndpoint(ctx, db.TransitionEndpointParams{
-		State: string(e.State), ComputeID: optString(e.ComputeID), LastStartedAt: started,
+		State: string(e.State), ComputeID: optString(e.ComputeID), ImageVersion: optString(e.ImageVersion), LastStartedAt: started,
 		UpdatedAt: e.UpdatedAt, ID: e.ID, Generation: int64(from),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

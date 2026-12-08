@@ -1468,3 +1468,156 @@ func TestCoreStoreArchivableBranches(t *testing.T) {
 		t.Fatalf("unknown timeline: %v", err)
 	}
 }
+
+func TestCoreStoreMaintenance(t *testing.T) {
+	s := newCoreStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	window := &core.MaintenanceWindow{Weekdays: []int{6, 7}, Start: 3 * time.Hour, End: 4*time.Hour + 30*time.Minute}
+	project := func(name string, w *core.MaintenanceWindow) (core.Project, core.Branch) {
+		p := core.Project{
+			ID: uuid.Must(uuid.NewV7()).String(), Name: name, RegionID: "local", TenantID: pgident.NewTenantID(),
+			PgVersion: 19, MaintenanceWindow: w, CreatedAt: now, UpdatedAt: now,
+		}
+		tl := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, CreatedAt: now}
+		b := core.Branch{
+			ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "main", Kind: core.BranchStandard,
+			CurrentTimelineID: tl.ID, Default: true, CreatedAt: now, UpdatedAt: now,
+		}
+		err := s.InTx(ctx, func(tx core.Tx) error {
+			return errors.Join(tx.CreateProject(ctx, &p), tx.CreateTimeline(ctx, &tl), tx.CreateBranch(ctx, &b))
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p, b
+	}
+	// started creates an endpoint of b and starts its compute from image
+	// at the given time.
+	started := func(p core.Project, b core.Branch, id string, maxCU computeplan.CU, image string, at time.Time) {
+		ep := core.Endpoint{
+			ID: id, ProjectID: p.ID, BranchID: b.ID, Type: core.EndpointReadOnly,
+			Bounds: computeplan.Bounds{Min: 0.25, Max: maxCU}, State: core.ComputeInit, CreatedAt: now, UpdatedAt: now,
+		}
+		err := s.InTx(ctx, func(tx core.Tx) error {
+			if err := tx.CreateEndpoint(ctx, &ep); err != nil {
+				return err
+			}
+			for _, next := range []core.ComputeState{core.ComputeStarting, core.ComputeActive} {
+				from := ep.Generation
+				ep.ImageVersion = image
+				if _, err := ep.Transition(next, "compute-"+id, at); err != nil {
+					return err
+				}
+				if ok, err := tx.TransitionEndpoint(ctx, &ep, from); err != nil || !ok {
+					return fmt.Errorf("transition %s: %v %w", next, ok, err)
+				}
+			}
+			got, err := tx.GetEndpoint(ctx, id)
+			if err != nil || got.ImageVersion != image || !got.LastStartedAt.Equal(at) {
+				t.Errorf("endpoint %s: image %q started %v, %v", id, got.ImageVersion, got.LastStartedAt, err)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pw, bw := project("windowed", window)
+	pOld, bOld := project("old", nil)
+	pNew, bNew := project("current", nil)
+	pBig, bBig := project("big", nil)
+	pIdle, _ := project("idle", nil)
+	month := 30 * 24 * time.Hour
+	started(pw, bw, "ep-windowed", 2, "compute:v1", now.Add(-month))
+	started(pOld, bOld, "ep-old", 16, "", now.Add(-month))
+	started(pNew, bNew, "ep-current", 2, "compute:v2", now.Add(-month))
+	started(pBig, bBig, "ep-big", 32, "compute:v1", now.Add(-month))
+
+	err := s.ReadTx(ctx, func(tx core.Tx) error {
+		got, err := tx.GetProject(ctx, pw.ID)
+		if err != nil || !reflect.DeepEqual(got.MaintenanceWindow, window) || got.MaintenanceScheduledFor != nil {
+			t.Errorf("windowed project: %+v %v", got, err)
+		}
+		got, err = tx.GetProject(ctx, pOld.ID)
+		if err != nil || got.MaintenanceWindow != nil {
+			t.Errorf("project without a window: %+v %v", got, err)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	candidates := func(f core.MaintenanceFilter) []string {
+		t.Helper()
+		var ids []string
+		if err := s.ReadTx(ctx, func(tx core.Tx) error {
+			var err error
+			ids, err = tx.ListMaintenanceCandidates(ctx, f)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	f := core.MaintenanceFilter{Image: "compute:v2", MaxCU: core.MaintenanceMaxCU, StartedBefore: now.Add(-28 * 24 * time.Hour), Limit: 10}
+	// The current image, a compute above 16 CU and a project without a
+	// running compute are left out; an unrecorded image counts as old.
+	if got, want := candidates(f), []string{pw.ID, pOld.ID}; !slices.Equal(got, want) {
+		t.Fatalf("candidates %v, want %v", got, want)
+	}
+	if got := candidates(core.MaintenanceFilter{Image: "compute:v2", MaxCU: 16, StartedBefore: now.Add(-month - time.Second), Limit: 10}); len(got) != 0 {
+		t.Fatalf("too recent: %v", got)
+	}
+	if got := candidates(core.MaintenanceFilter{Image: "compute:v2", MaxCU: 16, StartedBefore: now, Limit: 1}); len(got) != 1 {
+		t.Fatalf("limit: %v", got)
+	}
+
+	// A scheduled project stays a candidate without eligible computes, and
+	// setting the schedule leaves UpdatedAt alone.
+	at := now.Add(4 * 24 * time.Hour)
+	err = s.InTx(ctx, func(tx core.Tx) error {
+		if err := tx.SetMaintenanceScheduledFor(ctx, pIdle.ID, &at); err != nil {
+			return err
+		}
+		got, err := tx.GetProject(ctx, pIdle.ID)
+		if err != nil || got.MaintenanceScheduledFor == nil || !got.MaintenanceScheduledFor.Equal(at) || !got.UpdatedAt.Equal(now) {
+			t.Errorf("scheduled: %+v %v", got, err)
+		}
+		if err := tx.SetMaintenanceScheduledFor(ctx, uuid.Must(uuid.NewV7()).String(), &at); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("unknown project: %v", err)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := candidates(f); !slices.Equal(got, []string{pw.ID, pOld.ID, pIdle.ID}) {
+		t.Fatalf("candidates with a schedule: %v", got)
+	}
+
+	// UpdateProject writes the window; nil goes back to the default.
+	err = s.InTx(ctx, func(tx core.Tx) error {
+		pw.MaintenanceWindow = nil
+		if err := tx.UpdateProject(ctx, &pw); err != nil {
+			return err
+		}
+		if err := tx.SetMaintenanceScheduledFor(ctx, pIdle.ID, nil); err != nil {
+			return err
+		}
+		got, err := tx.GetProject(ctx, pw.ID)
+		if err != nil || got.MaintenanceWindow != nil {
+			t.Errorf("window cleared: %+v %v", got, err)
+		}
+		got, err = tx.GetProject(ctx, pIdle.ID)
+		if err != nil || got.MaintenanceScheduledFor != nil {
+			t.Errorf("schedule cleared: %+v %v", got, err)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

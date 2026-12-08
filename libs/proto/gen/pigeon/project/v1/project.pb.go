@@ -43,6 +43,8 @@ type Project struct {
 	xxx_hidden_DeleteTime              *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=delete_time,json=deleteTime"`
 	xxx_hidden_LogicalReplication      bool                   `protobuf:"varint,11,opt,name=logical_replication,json=logicalReplication"`
 	xxx_hidden_ProtectedChildPasswords bool                   `protobuf:"varint,12,opt,name=protected_child_passwords,json=protectedChildPasswords"`
+	xxx_hidden_MaintenanceWindow       *MaintenanceWindow     `protobuf:"bytes,13,opt,name=maintenance_window,json=maintenanceWindow"`
+	xxx_hidden_MaintenanceScheduledFor *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=maintenance_scheduled_for,json=maintenanceScheduledFor"`
 	XXX_raceDetectHookData             protoimpl.RaceDetectHookData
 	XXX_presence                       [1]uint32
 	unknownFields                      protoimpl.UnknownFields
@@ -167,29 +169,43 @@ func (x *Project) GetProtectedChildPasswords() bool {
 	return false
 }
 
+func (x *Project) GetMaintenanceWindow() *MaintenanceWindow {
+	if x != nil {
+		return x.xxx_hidden_MaintenanceWindow
+	}
+	return nil
+}
+
+func (x *Project) GetMaintenanceScheduledFor() *timestamppb.Timestamp {
+	if x != nil {
+		return x.xxx_hidden_MaintenanceScheduledFor
+	}
+	return nil
+}
+
 func (x *Project) SetId(v string) {
 	x.xxx_hidden_Id = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 14)
 }
 
 func (x *Project) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 14)
 }
 
 func (x *Project) SetRegionId(v string) {
 	x.xxx_hidden_RegionId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 14)
 }
 
 func (x *Project) SetPgVersion(v int32) {
 	x.xxx_hidden_PgVersion = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 14)
 }
 
 func (x *Project) SetHistoryRetentionSeconds(v int64) {
 	x.xxx_hidden_HistoryRetentionSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 14)
 }
 
 func (x *Project) SetLimits(v *ProjectLimits) {
@@ -214,12 +230,20 @@ func (x *Project) SetDeleteTime(v *timestamppb.Timestamp) {
 
 func (x *Project) SetLogicalReplication(v bool) {
 	x.xxx_hidden_LogicalReplication = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 14)
 }
 
 func (x *Project) SetProtectedChildPasswords(v bool) {
 	x.xxx_hidden_ProtectedChildPasswords = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 11, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 11, 14)
+}
+
+func (x *Project) SetMaintenanceWindow(v *MaintenanceWindow) {
+	x.xxx_hidden_MaintenanceWindow = v
+}
+
+func (x *Project) SetMaintenanceScheduledFor(v *timestamppb.Timestamp) {
+	x.xxx_hidden_MaintenanceScheduledFor = v
 }
 
 func (x *Project) HasId() bool {
@@ -306,6 +330,20 @@ func (x *Project) HasProtectedChildPasswords() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 11)
 }
 
+func (x *Project) HasMaintenanceWindow() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_MaintenanceWindow != nil
+}
+
+func (x *Project) HasMaintenanceScheduledFor() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_MaintenanceScheduledFor != nil
+}
+
 func (x *Project) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Id = nil
@@ -361,6 +399,14 @@ func (x *Project) ClearProtectedChildPasswords() {
 	x.xxx_hidden_ProtectedChildPasswords = false
 }
 
+func (x *Project) ClearMaintenanceWindow() {
+	x.xxx_hidden_MaintenanceWindow = nil
+}
+
+func (x *Project) ClearMaintenanceScheduledFor() {
+	x.xxx_hidden_MaintenanceScheduledFor = nil
+}
+
 type Project_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -386,6 +432,15 @@ type Project_builder struct {
 	// Child branches of protected branches get new passwords for the roles
 	// they inherit, returned once by CreateBranch.
 	ProtectedChildPasswords *bool
+	// When maintenance may restart the project's computes to move them to a
+	// new compute image. Unset uses the server's default window.
+	MaintenanceWindow *MaintenanceWindow
+	// Output only. The start of the maintenance window in which computes
+	// that have run on an older image for long enough (28 days by default)
+	// will be restarted. Set at least a day ahead (the server's notice),
+	// together with a maintenance.scheduled webhook; cleared once the
+	// restarts are scheduled or nothing needs them any more.
+	MaintenanceScheduledFor *timestamppb.Timestamp
 }
 
 func (b0 Project_builder) Build() *Project {
@@ -393,23 +448,23 @@ func (b0 Project_builder) Build() *Project {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Id != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 14)
 		x.xxx_hidden_Id = b.Id
 	}
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 14)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.RegionId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 14)
 		x.xxx_hidden_RegionId = b.RegionId
 	}
 	if b.PgVersion != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 14)
 		x.xxx_hidden_PgVersion = *b.PgVersion
 	}
 	if b.HistoryRetentionSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 14)
 		x.xxx_hidden_HistoryRetentionSeconds = *b.HistoryRetentionSeconds
 	}
 	x.xxx_hidden_Limits = b.Limits
@@ -418,12 +473,145 @@ func (b0 Project_builder) Build() *Project {
 	x.xxx_hidden_UpdateTime = b.UpdateTime
 	x.xxx_hidden_DeleteTime = b.DeleteTime
 	if b.LogicalReplication != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 14)
 		x.xxx_hidden_LogicalReplication = *b.LogicalReplication
 	}
 	if b.ProtectedChildPasswords != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 11, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 11, 14)
 		x.xxx_hidden_ProtectedChildPasswords = *b.ProtectedChildPasswords
+	}
+	x.xxx_hidden_MaintenanceWindow = b.MaintenanceWindow
+	x.xxx_hidden_MaintenanceScheduledFor = b.MaintenanceScheduledFor
+	return m0
+}
+
+// A weekly maintenance window in UTC, as in Neon's maintenance_window:
+// on the given weekdays, from start_time to end_time on the same day, at
+// least one hour long.
+type MaintenanceWindow struct {
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Weekdays    []int32                `protobuf:"varint,1,rep,packed,name=weekdays"`
+	xxx_hidden_StartTime   *string                `protobuf:"bytes,2,opt,name=start_time,json=startTime"`
+	xxx_hidden_EndTime     *string                `protobuf:"bytes,3,opt,name=end_time,json=endTime"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *MaintenanceWindow) Reset() {
+	*x = MaintenanceWindow{}
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MaintenanceWindow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MaintenanceWindow) ProtoMessage() {}
+
+func (x *MaintenanceWindow) ProtoReflect() protoreflect.Message {
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *MaintenanceWindow) GetWeekdays() []int32 {
+	if x != nil {
+		return x.xxx_hidden_Weekdays
+	}
+	return nil
+}
+
+func (x *MaintenanceWindow) GetStartTime() string {
+	if x != nil {
+		if x.xxx_hidden_StartTime != nil {
+			return *x.xxx_hidden_StartTime
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *MaintenanceWindow) GetEndTime() string {
+	if x != nil {
+		if x.xxx_hidden_EndTime != nil {
+			return *x.xxx_hidden_EndTime
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *MaintenanceWindow) SetWeekdays(v []int32) {
+	x.xxx_hidden_Weekdays = v
+}
+
+func (x *MaintenanceWindow) SetStartTime(v string) {
+	x.xxx_hidden_StartTime = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 3)
+}
+
+func (x *MaintenanceWindow) SetEndTime(v string) {
+	x.xxx_hidden_EndTime = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 3)
+}
+
+func (x *MaintenanceWindow) HasStartTime() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *MaintenanceWindow) HasEndTime() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
+func (x *MaintenanceWindow) ClearStartTime() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_StartTime = nil
+}
+
+func (x *MaintenanceWindow) ClearEndTime() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_EndTime = nil
+}
+
+type MaintenanceWindow_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// ISO weekdays: 1 = Monday … 7 = Sunday; at least one, each once.
+	Weekdays []int32
+	// "HH:MM", UTC.
+	StartTime *string
+	// "HH:MM", UTC; at least one hour after start_time, on the same day.
+	EndTime *string
+}
+
+func (b0 MaintenanceWindow_builder) Build() *MaintenanceWindow {
+	m0 := &MaintenanceWindow{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Weekdays = b.Weekdays
+	if b.StartTime != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 3)
+		x.xxx_hidden_StartTime = b.StartTime
+	}
+	if b.EndTime != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 3)
+		x.xxx_hidden_EndTime = b.EndTime
 	}
 	return m0
 }
@@ -457,7 +645,7 @@ type ProjectLimits struct {
 
 func (x *ProjectLimits) Reset() {
 	*x = ProjectLimits{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[1]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -469,7 +657,7 @@ func (x *ProjectLimits) String() string {
 func (*ProjectLimits) ProtoMessage() {}
 
 func (x *ProjectLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[1]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -973,7 +1161,7 @@ type ProjectDefaults struct {
 
 func (x *ProjectDefaults) Reset() {
 	*x = ProjectDefaults{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[2]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -985,7 +1173,7 @@ func (x *ProjectDefaults) String() string {
 func (*ProjectDefaults) ProtoMessage() {}
 
 func (x *ProjectDefaults) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[2]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1106,6 +1294,7 @@ type CreateProjectRequest struct {
 	xxx_hidden_BranchName              *string                `protobuf:"bytes,6,opt,name=branch_name,json=branchName"`
 	xxx_hidden_DatabaseName            *string                `protobuf:"bytes,7,opt,name=database_name,json=databaseName"`
 	xxx_hidden_RoleName                *string                `protobuf:"bytes,8,opt,name=role_name,json=roleName"`
+	xxx_hidden_MaintenanceWindow       *MaintenanceWindow     `protobuf:"bytes,9,opt,name=maintenance_window,json=maintenanceWindow"`
 	XXX_raceDetectHookData             protoimpl.RaceDetectHookData
 	XXX_presence                       [1]uint32
 	unknownFields                      protoimpl.UnknownFields
@@ -1114,7 +1303,7 @@ type CreateProjectRequest struct {
 
 func (x *CreateProjectRequest) Reset() {
 	*x = CreateProjectRequest{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[3]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1126,7 +1315,7 @@ func (x *CreateProjectRequest) String() string {
 func (*CreateProjectRequest) ProtoMessage() {}
 
 func (x *CreateProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[3]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1205,19 +1394,26 @@ func (x *CreateProjectRequest) GetRoleName() string {
 	return ""
 }
 
+func (x *CreateProjectRequest) GetMaintenanceWindow() *MaintenanceWindow {
+	if x != nil {
+		return x.xxx_hidden_MaintenanceWindow
+	}
+	return nil
+}
+
 func (x *CreateProjectRequest) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 9)
 }
 
 func (x *CreateProjectRequest) SetPgVersion(v int32) {
 	x.xxx_hidden_PgVersion = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 9)
 }
 
 func (x *CreateProjectRequest) SetHistoryRetentionSeconds(v int64) {
 	x.xxx_hidden_HistoryRetentionSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 9)
 }
 
 func (x *CreateProjectRequest) SetLimits(v *ProjectLimits) {
@@ -1230,17 +1426,21 @@ func (x *CreateProjectRequest) SetDefaults(v *ProjectDefaults) {
 
 func (x *CreateProjectRequest) SetBranchName(v string) {
 	x.xxx_hidden_BranchName = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 9)
 }
 
 func (x *CreateProjectRequest) SetDatabaseName(v string) {
 	x.xxx_hidden_DatabaseName = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 9)
 }
 
 func (x *CreateProjectRequest) SetRoleName(v string) {
 	x.xxx_hidden_RoleName = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 9)
+}
+
+func (x *CreateProjectRequest) SetMaintenanceWindow(v *MaintenanceWindow) {
+	x.xxx_hidden_MaintenanceWindow = v
 }
 
 func (x *CreateProjectRequest) HasName() bool {
@@ -1299,6 +1499,13 @@ func (x *CreateProjectRequest) HasRoleName() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 7)
 }
 
+func (x *CreateProjectRequest) HasMaintenanceWindow() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_MaintenanceWindow != nil
+}
+
 func (x *CreateProjectRequest) ClearName() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Name = nil
@@ -1337,6 +1544,10 @@ func (x *CreateProjectRequest) ClearRoleName() {
 	x.xxx_hidden_RoleName = nil
 }
 
+func (x *CreateProjectRequest) ClearMaintenanceWindow() {
+	x.xxx_hidden_MaintenanceWindow = nil
+}
+
 type CreateProjectRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -1354,6 +1565,8 @@ type CreateProjectRequest_builder struct {
 	// Name of the role that owns the default database; default
 	// database_name + "_owner" ("neondb_owner").
 	RoleName *string
+	// Unset uses the server's default window.
+	MaintenanceWindow *MaintenanceWindow
 }
 
 func (b0 CreateProjectRequest_builder) Build() *CreateProjectRequest {
@@ -1361,31 +1574,32 @@ func (b0 CreateProjectRequest_builder) Build() *CreateProjectRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 9)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.PgVersion != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 9)
 		x.xxx_hidden_PgVersion = *b.PgVersion
 	}
 	if b.HistoryRetentionSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 9)
 		x.xxx_hidden_HistoryRetentionSeconds = *b.HistoryRetentionSeconds
 	}
 	x.xxx_hidden_Limits = b.Limits
 	x.xxx_hidden_Defaults = b.Defaults
 	if b.BranchName != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 9)
 		x.xxx_hidden_BranchName = b.BranchName
 	}
 	if b.DatabaseName != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 9)
 		x.xxx_hidden_DatabaseName = b.DatabaseName
 	}
 	if b.RoleName != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 9)
 		x.xxx_hidden_RoleName = b.RoleName
 	}
+	x.xxx_hidden_MaintenanceWindow = b.MaintenanceWindow
 	return m0
 }
 
@@ -1403,7 +1617,7 @@ type ConnectionURI struct {
 
 func (x *ConnectionURI) Reset() {
 	*x = ConnectionURI{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[4]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1415,7 +1629,7 @@ func (x *ConnectionURI) String() string {
 func (*ConnectionURI) ProtoMessage() {}
 
 func (x *ConnectionURI) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[4]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1518,7 +1732,7 @@ type CreateProjectResponse struct {
 
 func (x *CreateProjectResponse) Reset() {
 	*x = CreateProjectResponse{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[5]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1530,7 +1744,7 @@ func (x *CreateProjectResponse) String() string {
 func (*CreateProjectResponse) ProtoMessage() {}
 
 func (x *CreateProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[5]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1751,7 +1965,7 @@ type GetProjectRequest struct {
 
 func (x *GetProjectRequest) Reset() {
 	*x = GetProjectRequest{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[6]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1763,7 +1977,7 @@ func (x *GetProjectRequest) String() string {
 func (*GetProjectRequest) ProtoMessage() {}
 
 func (x *GetProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[6]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1827,7 +2041,7 @@ type GetProjectResponse struct {
 
 func (x *GetProjectResponse) Reset() {
 	*x = GetProjectResponse{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[7]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1839,7 +2053,7 @@ func (x *GetProjectResponse) String() string {
 func (*GetProjectResponse) ProtoMessage() {}
 
 func (x *GetProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[7]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1899,7 +2113,7 @@ type ListProjectsRequest struct {
 
 func (x *ListProjectsRequest) Reset() {
 	*x = ListProjectsRequest{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[8]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1911,7 +2125,7 @@ func (x *ListProjectsRequest) String() string {
 func (*ListProjectsRequest) ProtoMessage() {}
 
 func (x *ListProjectsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[8]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2037,7 +2251,7 @@ type ListProjectsResponse struct {
 
 func (x *ListProjectsResponse) Reset() {
 	*x = ListProjectsResponse{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[9]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2049,7 +2263,7 @@ func (x *ListProjectsResponse) String() string {
 func (*ListProjectsResponse) ProtoMessage() {}
 
 func (x *ListProjectsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[9]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2128,6 +2342,7 @@ type UpdateProjectRequest struct {
 	xxx_hidden_Limits                   *ProjectLimits         `protobuf:"bytes,5,opt,name=limits"`
 	xxx_hidden_EnableLogicalReplication bool                   `protobuf:"varint,6,opt,name=enable_logical_replication,json=enableLogicalReplication"`
 	xxx_hidden_ProtectedChildPasswords  bool                   `protobuf:"varint,7,opt,name=protected_child_passwords,json=protectedChildPasswords"`
+	xxx_hidden_MaintenanceWindow        *MaintenanceWindow     `protobuf:"bytes,8,opt,name=maintenance_window,json=maintenanceWindow"`
 	XXX_raceDetectHookData              protoimpl.RaceDetectHookData
 	XXX_presence                        [1]uint32
 	unknownFields                       protoimpl.UnknownFields
@@ -2136,7 +2351,7 @@ type UpdateProjectRequest struct {
 
 func (x *UpdateProjectRequest) Reset() {
 	*x = UpdateProjectRequest{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[10]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2148,7 +2363,7 @@ func (x *UpdateProjectRequest) String() string {
 func (*UpdateProjectRequest) ProtoMessage() {}
 
 func (x *UpdateProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[10]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2214,19 +2429,26 @@ func (x *UpdateProjectRequest) GetProtectedChildPasswords() bool {
 	return false
 }
 
+func (x *UpdateProjectRequest) GetMaintenanceWindow() *MaintenanceWindow {
+	if x != nil {
+		return x.xxx_hidden_MaintenanceWindow
+	}
+	return nil
+}
+
 func (x *UpdateProjectRequest) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
 }
 
 func (x *UpdateProjectRequest) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
 }
 
 func (x *UpdateProjectRequest) SetHistoryRetentionSeconds(v int64) {
 	x.xxx_hidden_HistoryRetentionSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
 }
 
 func (x *UpdateProjectRequest) SetDefaults(v *ProjectDefaults) {
@@ -2239,12 +2461,16 @@ func (x *UpdateProjectRequest) SetLimits(v *ProjectLimits) {
 
 func (x *UpdateProjectRequest) SetEnableLogicalReplication(v bool) {
 	x.xxx_hidden_EnableLogicalReplication = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 8)
 }
 
 func (x *UpdateProjectRequest) SetProtectedChildPasswords(v bool) {
 	x.xxx_hidden_ProtectedChildPasswords = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+}
+
+func (x *UpdateProjectRequest) SetMaintenanceWindow(v *MaintenanceWindow) {
+	x.xxx_hidden_MaintenanceWindow = v
 }
 
 func (x *UpdateProjectRequest) HasProjectId() bool {
@@ -2296,6 +2522,13 @@ func (x *UpdateProjectRequest) HasProtectedChildPasswords() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 6)
 }
 
+func (x *UpdateProjectRequest) HasMaintenanceWindow() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_MaintenanceWindow != nil
+}
+
 func (x *UpdateProjectRequest) ClearProjectId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_ProjectId = nil
@@ -2329,6 +2562,10 @@ func (x *UpdateProjectRequest) ClearProtectedChildPasswords() {
 	x.xxx_hidden_ProtectedChildPasswords = false
 }
 
+func (x *UpdateProjectRequest) ClearMaintenanceWindow() {
+	x.xxx_hidden_MaintenanceWindow = nil
+}
+
 type UpdateProjectRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -2345,6 +2582,10 @@ type UpdateProjectRequest_builder struct {
 	EnableLogicalReplication *bool
 	// Sets Project.protected_child_passwords; unset leaves it unchanged.
 	ProtectedChildPasswords *bool
+	// Replaces Project.maintenance_window; unset leaves it unchanged. A
+	// different window clears maintenance_scheduled_for, so maintenance is
+	// scheduled again, with new notice, in the new window.
+	MaintenanceWindow *MaintenanceWindow
 }
 
 func (b0 UpdateProjectRequest_builder) Build() *UpdateProjectRequest {
@@ -2352,27 +2593,28 @@ func (b0 UpdateProjectRequest_builder) Build() *UpdateProjectRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.HistoryRetentionSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
 		x.xxx_hidden_HistoryRetentionSeconds = *b.HistoryRetentionSeconds
 	}
 	x.xxx_hidden_Defaults = b.Defaults
 	x.xxx_hidden_Limits = b.Limits
 	if b.EnableLogicalReplication != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 8)
 		x.xxx_hidden_EnableLogicalReplication = *b.EnableLogicalReplication
 	}
 	if b.ProtectedChildPasswords != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
 		x.xxx_hidden_ProtectedChildPasswords = *b.ProtectedChildPasswords
 	}
+	x.xxx_hidden_MaintenanceWindow = b.MaintenanceWindow
 	return m0
 }
 
@@ -2386,7 +2628,7 @@ type UpdateProjectResponse struct {
 
 func (x *UpdateProjectResponse) Reset() {
 	*x = UpdateProjectResponse{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[11]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2398,7 +2640,7 @@ func (x *UpdateProjectResponse) String() string {
 func (*UpdateProjectResponse) ProtoMessage() {}
 
 func (x *UpdateProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[11]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2471,7 +2713,7 @@ type DeleteProjectRequest struct {
 
 func (x *DeleteProjectRequest) Reset() {
 	*x = DeleteProjectRequest{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[12]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2483,7 +2725,7 @@ func (x *DeleteProjectRequest) String() string {
 func (*DeleteProjectRequest) ProtoMessage() {}
 
 func (x *DeleteProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[12]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2548,7 +2790,7 @@ type DeleteProjectResponse struct {
 
 func (x *DeleteProjectResponse) Reset() {
 	*x = DeleteProjectResponse{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[13]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2560,7 +2802,7 @@ func (x *DeleteProjectResponse) String() string {
 func (*DeleteProjectResponse) ProtoMessage() {}
 
 func (x *DeleteProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[13]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2633,7 +2875,7 @@ type RecoverProjectRequest struct {
 
 func (x *RecoverProjectRequest) Reset() {
 	*x = RecoverProjectRequest{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[14]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2645,7 +2887,7 @@ func (x *RecoverProjectRequest) String() string {
 func (*RecoverProjectRequest) ProtoMessage() {}
 
 func (x *RecoverProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[14]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2710,7 +2952,7 @@ type RecoverProjectResponse struct {
 
 func (x *RecoverProjectResponse) Reset() {
 	*x = RecoverProjectResponse{}
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[15]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2722,7 +2964,7 @@ func (x *RecoverProjectResponse) String() string {
 func (*RecoverProjectResponse) ProtoMessage() {}
 
 func (x *RecoverProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pigeon_project_v1_project_proto_msgTypes[15]
+	mi := &file_pigeon_project_v1_project_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2789,7 +3031,7 @@ var File_pigeon_project_v1_project_proto protoreflect.FileDescriptor
 
 const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\n" +
-	"\x1fpigeon/project/v1/project.proto\x12\x11pigeon.project.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dpigeon/access/v1/access.proto\x1a\x1dpigeon/branch/v1/branch.proto\x1a!pigeon/endpoint/v1/endpoint.proto\x1a#pigeon/operation/v1/operation.proto\"\xc3\x04\n" +
+	"\x1fpigeon/project/v1/project.proto\x12\x11pigeon.project.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dpigeon/access/v1/access.proto\x1a\x1dpigeon/branch/v1/branch.proto\x1a!pigeon/endpoint/v1/endpoint.proto\x1a#pigeon/operation/v1/operation.proto\"\xf0\x05\n" +
 	"\aProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
@@ -2807,7 +3049,14 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"deleteTime\x12/\n" +
 	"\x13logical_replication\x18\v \x01(\bR\x12logicalReplication\x12:\n" +
-	"\x19protected_child_passwords\x18\f \x01(\bR\x17protectedChildPasswords\"\xa4\a\n" +
+	"\x19protected_child_passwords\x18\f \x01(\bR\x17protectedChildPasswords\x12S\n" +
+	"\x12maintenance_window\x18\r \x01(\v2$.pigeon.project.v1.MaintenanceWindowR\x11maintenanceWindow\x12V\n" +
+	"\x19maintenance_scheduled_for\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\x17maintenanceScheduledFor\"\xd5\x01\n" +
+	"\x11MaintenanceWindow\x120\n" +
+	"\bweekdays\x18\x01 \x03(\x05B\x14\xbaH\x11\x92\x01\x0e\b\x01\x10\a\x18\x01\"\x06\x1a\x04\x18\a(\x01R\bweekdays\x12H\n" +
+	"\n" +
+	"start_time\x18\x02 \x01(\tB)\xbaH&\xc8\x01\x01r!2\x1f^([01][0-9]|2[0-3]):[0-5][0-9]$R\tstartTime\x12D\n" +
+	"\bend_time\x18\x03 \x01(\tB)\xbaH&\xc8\x01\x01r!2\x1f^([01][0-9]|2[0-3]):[0-5][0-9]$R\aendTime\"\xa4\a\n" +
 	"\rProjectLimits\x12%\n" +
 	"\x06min_cu\x18\x01 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05minCu\x12%\n" +
 	"\x06max_cu\x18\x02 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05maxCu\x127\n" +
@@ -2829,7 +3078,7 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\x0fProjectDefaults\x12%\n" +
 	"\x06min_cu\x18\x01 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05minCu\x12%\n" +
 	"\x06max_cu\x18\x02 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05maxCu\x12H\n" +
-	"\x17suspend_timeout_seconds\x18\x03 \x01(\x03B\x10\xbaH\r\"\v(\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01R\x15suspendTimeoutSeconds\"\xaa\x03\n" +
+	"\x17suspend_timeout_seconds\x18\x03 \x01(\x03B\x10\xbaH\r\"\v(\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01R\x15suspendTimeoutSeconds\"\xff\x03\n" +
 	"\x14CreateProjectRequest\x12 \n" +
 	"\x04name\x18\x01 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x10\x01\x18@R\x04name\x12(\n" +
 	"\n" +
@@ -2841,7 +3090,8 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\xbaH\ar\x05\x10\x01\x18\x80\x02R\n" +
 	"branchName\x12,\n" +
 	"\rdatabase_name\x18\a \x01(\tB\a\xbaH\x04r\x02(?R\fdatabaseName\x12$\n" +
-	"\trole_name\x18\b \x01(\tB\a\xbaH\x04r\x02(?R\broleName\"9\n" +
+	"\trole_name\x18\b \x01(\tB\a\xbaH\x04r\x02(?R\broleName\x12S\n" +
+	"\x12maintenance_window\x18\t \x01(\v2$.pigeon.project.v1.MaintenanceWindowR\x11maintenanceWindow\"9\n" +
 	"\rConnectionURI\x12\x10\n" +
 	"\x03uri\x18\x01 \x01(\tR\x03uri\x12\x16\n" +
 	"\x06pooled\x18\x02 \x01(\bR\x06pooled\"\xc4\x03\n" +
@@ -2869,7 +3119,7 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\fshow_deleted\x18\x03 \x01(\bR\vshowDeleted\"v\n" +
 	"\x14ListProjectsResponse\x126\n" +
 	"\bprojects\x18\x01 \x03(\v2\x1a.pigeon.project.v1.ProjectR\bprojects\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x9a\x03\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xef\x03\n" +
 	"\x14UpdateProjectRequest\x12*\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x12\x1d\n" +
@@ -2878,7 +3128,8 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\bdefaults\x18\x04 \x01(\v2\".pigeon.project.v1.ProjectDefaultsR\bdefaults\x128\n" +
 	"\x06limits\x18\x05 \x01(\v2 .pigeon.project.v1.ProjectLimitsR\x06limits\x12<\n" +
 	"\x1aenable_logical_replication\x18\x06 \x01(\bR\x18enableLogicalReplication\x12:\n" +
-	"\x19protected_child_passwords\x18\a \x01(\bR\x17protectedChildPasswords\"\x8d\x01\n" +
+	"\x19protected_child_passwords\x18\a \x01(\bR\x17protectedChildPasswords\x12S\n" +
+	"\x12maintenance_window\x18\b \x01(\v2$.pigeon.project.v1.MaintenanceWindowR\x11maintenanceWindow\"\x8d\x01\n" +
 	"\x15UpdateProjectResponse\x124\n" +
 	"\aproject\x18\x01 \x01(\v2\x1a.pigeon.project.v1.ProjectR\aproject\x12>\n" +
 	"\n" +
@@ -2910,73 +3161,78 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\x0eRecoverProject\x12(.pigeon.project.v1.RecoverProjectRequest\x1a).pigeon.project.v1.RecoverProjectResponse\",\x82\xd3\xe4\x93\x02&:\x01*\"!/v1/projects/{project_id}/recoverB\xd1\x01\n" +
 	"\x15com.pigeon.project.v1B\fProjectProtoP\x01ZDgithub.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1;projectv1\xa2\x02\x03PPX\xaa\x02\x11Pigeon.Project.V1\xca\x02\x11Pigeon\\Project\\V1\xe2\x02\x1dPigeon\\Project\\V1\\GPBMetadata\xea\x02\x13Pigeon::Project::V1b\beditionsp\xe8\a"
 
-var file_pigeon_project_v1_project_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_pigeon_project_v1_project_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_pigeon_project_v1_project_proto_goTypes = []any{
 	(*Project)(nil),                // 0: pigeon.project.v1.Project
-	(*ProjectLimits)(nil),          // 1: pigeon.project.v1.ProjectLimits
-	(*ProjectDefaults)(nil),        // 2: pigeon.project.v1.ProjectDefaults
-	(*CreateProjectRequest)(nil),   // 3: pigeon.project.v1.CreateProjectRequest
-	(*ConnectionURI)(nil),          // 4: pigeon.project.v1.ConnectionURI
-	(*CreateProjectResponse)(nil),  // 5: pigeon.project.v1.CreateProjectResponse
-	(*GetProjectRequest)(nil),      // 6: pigeon.project.v1.GetProjectRequest
-	(*GetProjectResponse)(nil),     // 7: pigeon.project.v1.GetProjectResponse
-	(*ListProjectsRequest)(nil),    // 8: pigeon.project.v1.ListProjectsRequest
-	(*ListProjectsResponse)(nil),   // 9: pigeon.project.v1.ListProjectsResponse
-	(*UpdateProjectRequest)(nil),   // 10: pigeon.project.v1.UpdateProjectRequest
-	(*UpdateProjectResponse)(nil),  // 11: pigeon.project.v1.UpdateProjectResponse
-	(*DeleteProjectRequest)(nil),   // 12: pigeon.project.v1.DeleteProjectRequest
-	(*DeleteProjectResponse)(nil),  // 13: pigeon.project.v1.DeleteProjectResponse
-	(*RecoverProjectRequest)(nil),  // 14: pigeon.project.v1.RecoverProjectRequest
-	(*RecoverProjectResponse)(nil), // 15: pigeon.project.v1.RecoverProjectResponse
-	(*timestamppb.Timestamp)(nil),  // 16: google.protobuf.Timestamp
-	(*v1.Branch)(nil),              // 17: pigeon.branch.v1.Branch
-	(*v11.Endpoint)(nil),           // 18: pigeon.endpoint.v1.Endpoint
-	(*v12.Operation)(nil),          // 19: pigeon.operation.v1.Operation
-	(*v13.Role)(nil),               // 20: pigeon.access.v1.Role
-	(*v13.Database)(nil),           // 21: pigeon.access.v1.Database
+	(*MaintenanceWindow)(nil),      // 1: pigeon.project.v1.MaintenanceWindow
+	(*ProjectLimits)(nil),          // 2: pigeon.project.v1.ProjectLimits
+	(*ProjectDefaults)(nil),        // 3: pigeon.project.v1.ProjectDefaults
+	(*CreateProjectRequest)(nil),   // 4: pigeon.project.v1.CreateProjectRequest
+	(*ConnectionURI)(nil),          // 5: pigeon.project.v1.ConnectionURI
+	(*CreateProjectResponse)(nil),  // 6: pigeon.project.v1.CreateProjectResponse
+	(*GetProjectRequest)(nil),      // 7: pigeon.project.v1.GetProjectRequest
+	(*GetProjectResponse)(nil),     // 8: pigeon.project.v1.GetProjectResponse
+	(*ListProjectsRequest)(nil),    // 9: pigeon.project.v1.ListProjectsRequest
+	(*ListProjectsResponse)(nil),   // 10: pigeon.project.v1.ListProjectsResponse
+	(*UpdateProjectRequest)(nil),   // 11: pigeon.project.v1.UpdateProjectRequest
+	(*UpdateProjectResponse)(nil),  // 12: pigeon.project.v1.UpdateProjectResponse
+	(*DeleteProjectRequest)(nil),   // 13: pigeon.project.v1.DeleteProjectRequest
+	(*DeleteProjectResponse)(nil),  // 14: pigeon.project.v1.DeleteProjectResponse
+	(*RecoverProjectRequest)(nil),  // 15: pigeon.project.v1.RecoverProjectRequest
+	(*RecoverProjectResponse)(nil), // 16: pigeon.project.v1.RecoverProjectResponse
+	(*timestamppb.Timestamp)(nil),  // 17: google.protobuf.Timestamp
+	(*v1.Branch)(nil),              // 18: pigeon.branch.v1.Branch
+	(*v11.Endpoint)(nil),           // 19: pigeon.endpoint.v1.Endpoint
+	(*v12.Operation)(nil),          // 20: pigeon.operation.v1.Operation
+	(*v13.Role)(nil),               // 21: pigeon.access.v1.Role
+	(*v13.Database)(nil),           // 22: pigeon.access.v1.Database
 }
 var file_pigeon_project_v1_project_proto_depIdxs = []int32{
-	1,  // 0: pigeon.project.v1.Project.limits:type_name -> pigeon.project.v1.ProjectLimits
-	2,  // 1: pigeon.project.v1.Project.defaults:type_name -> pigeon.project.v1.ProjectDefaults
-	16, // 2: pigeon.project.v1.Project.create_time:type_name -> google.protobuf.Timestamp
-	16, // 3: pigeon.project.v1.Project.update_time:type_name -> google.protobuf.Timestamp
-	16, // 4: pigeon.project.v1.Project.delete_time:type_name -> google.protobuf.Timestamp
-	1,  // 5: pigeon.project.v1.CreateProjectRequest.limits:type_name -> pigeon.project.v1.ProjectLimits
-	2,  // 6: pigeon.project.v1.CreateProjectRequest.defaults:type_name -> pigeon.project.v1.ProjectDefaults
-	0,  // 7: pigeon.project.v1.CreateProjectResponse.project:type_name -> pigeon.project.v1.Project
-	17, // 8: pigeon.project.v1.CreateProjectResponse.branch:type_name -> pigeon.branch.v1.Branch
-	18, // 9: pigeon.project.v1.CreateProjectResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
-	19, // 10: pigeon.project.v1.CreateProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
-	20, // 11: pigeon.project.v1.CreateProjectResponse.role:type_name -> pigeon.access.v1.Role
-	21, // 12: pigeon.project.v1.CreateProjectResponse.database:type_name -> pigeon.access.v1.Database
-	4,  // 13: pigeon.project.v1.CreateProjectResponse.connection_uris:type_name -> pigeon.project.v1.ConnectionURI
-	0,  // 14: pigeon.project.v1.GetProjectResponse.project:type_name -> pigeon.project.v1.Project
-	0,  // 15: pigeon.project.v1.ListProjectsResponse.projects:type_name -> pigeon.project.v1.Project
-	2,  // 16: pigeon.project.v1.UpdateProjectRequest.defaults:type_name -> pigeon.project.v1.ProjectDefaults
-	1,  // 17: pigeon.project.v1.UpdateProjectRequest.limits:type_name -> pigeon.project.v1.ProjectLimits
-	0,  // 18: pigeon.project.v1.UpdateProjectResponse.project:type_name -> pigeon.project.v1.Project
-	19, // 19: pigeon.project.v1.UpdateProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
-	0,  // 20: pigeon.project.v1.DeleteProjectResponse.project:type_name -> pigeon.project.v1.Project
-	19, // 21: pigeon.project.v1.DeleteProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
-	0,  // 22: pigeon.project.v1.RecoverProjectResponse.project:type_name -> pigeon.project.v1.Project
-	19, // 23: pigeon.project.v1.RecoverProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
-	3,  // 24: pigeon.project.v1.ProjectService.CreateProject:input_type -> pigeon.project.v1.CreateProjectRequest
-	6,  // 25: pigeon.project.v1.ProjectService.GetProject:input_type -> pigeon.project.v1.GetProjectRequest
-	8,  // 26: pigeon.project.v1.ProjectService.ListProjects:input_type -> pigeon.project.v1.ListProjectsRequest
-	10, // 27: pigeon.project.v1.ProjectService.UpdateProject:input_type -> pigeon.project.v1.UpdateProjectRequest
-	12, // 28: pigeon.project.v1.ProjectService.DeleteProject:input_type -> pigeon.project.v1.DeleteProjectRequest
-	14, // 29: pigeon.project.v1.ProjectService.RecoverProject:input_type -> pigeon.project.v1.RecoverProjectRequest
-	5,  // 30: pigeon.project.v1.ProjectService.CreateProject:output_type -> pigeon.project.v1.CreateProjectResponse
-	7,  // 31: pigeon.project.v1.ProjectService.GetProject:output_type -> pigeon.project.v1.GetProjectResponse
-	9,  // 32: pigeon.project.v1.ProjectService.ListProjects:output_type -> pigeon.project.v1.ListProjectsResponse
-	11, // 33: pigeon.project.v1.ProjectService.UpdateProject:output_type -> pigeon.project.v1.UpdateProjectResponse
-	13, // 34: pigeon.project.v1.ProjectService.DeleteProject:output_type -> pigeon.project.v1.DeleteProjectResponse
-	15, // 35: pigeon.project.v1.ProjectService.RecoverProject:output_type -> pigeon.project.v1.RecoverProjectResponse
-	30, // [30:36] is the sub-list for method output_type
-	24, // [24:30] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	2,  // 0: pigeon.project.v1.Project.limits:type_name -> pigeon.project.v1.ProjectLimits
+	3,  // 1: pigeon.project.v1.Project.defaults:type_name -> pigeon.project.v1.ProjectDefaults
+	17, // 2: pigeon.project.v1.Project.create_time:type_name -> google.protobuf.Timestamp
+	17, // 3: pigeon.project.v1.Project.update_time:type_name -> google.protobuf.Timestamp
+	17, // 4: pigeon.project.v1.Project.delete_time:type_name -> google.protobuf.Timestamp
+	1,  // 5: pigeon.project.v1.Project.maintenance_window:type_name -> pigeon.project.v1.MaintenanceWindow
+	17, // 6: pigeon.project.v1.Project.maintenance_scheduled_for:type_name -> google.protobuf.Timestamp
+	2,  // 7: pigeon.project.v1.CreateProjectRequest.limits:type_name -> pigeon.project.v1.ProjectLimits
+	3,  // 8: pigeon.project.v1.CreateProjectRequest.defaults:type_name -> pigeon.project.v1.ProjectDefaults
+	1,  // 9: pigeon.project.v1.CreateProjectRequest.maintenance_window:type_name -> pigeon.project.v1.MaintenanceWindow
+	0,  // 10: pigeon.project.v1.CreateProjectResponse.project:type_name -> pigeon.project.v1.Project
+	18, // 11: pigeon.project.v1.CreateProjectResponse.branch:type_name -> pigeon.branch.v1.Branch
+	19, // 12: pigeon.project.v1.CreateProjectResponse.endpoint:type_name -> pigeon.endpoint.v1.Endpoint
+	20, // 13: pigeon.project.v1.CreateProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
+	21, // 14: pigeon.project.v1.CreateProjectResponse.role:type_name -> pigeon.access.v1.Role
+	22, // 15: pigeon.project.v1.CreateProjectResponse.database:type_name -> pigeon.access.v1.Database
+	5,  // 16: pigeon.project.v1.CreateProjectResponse.connection_uris:type_name -> pigeon.project.v1.ConnectionURI
+	0,  // 17: pigeon.project.v1.GetProjectResponse.project:type_name -> pigeon.project.v1.Project
+	0,  // 18: pigeon.project.v1.ListProjectsResponse.projects:type_name -> pigeon.project.v1.Project
+	3,  // 19: pigeon.project.v1.UpdateProjectRequest.defaults:type_name -> pigeon.project.v1.ProjectDefaults
+	2,  // 20: pigeon.project.v1.UpdateProjectRequest.limits:type_name -> pigeon.project.v1.ProjectLimits
+	1,  // 21: pigeon.project.v1.UpdateProjectRequest.maintenance_window:type_name -> pigeon.project.v1.MaintenanceWindow
+	0,  // 22: pigeon.project.v1.UpdateProjectResponse.project:type_name -> pigeon.project.v1.Project
+	20, // 23: pigeon.project.v1.UpdateProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
+	0,  // 24: pigeon.project.v1.DeleteProjectResponse.project:type_name -> pigeon.project.v1.Project
+	20, // 25: pigeon.project.v1.DeleteProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
+	0,  // 26: pigeon.project.v1.RecoverProjectResponse.project:type_name -> pigeon.project.v1.Project
+	20, // 27: pigeon.project.v1.RecoverProjectResponse.operations:type_name -> pigeon.operation.v1.Operation
+	4,  // 28: pigeon.project.v1.ProjectService.CreateProject:input_type -> pigeon.project.v1.CreateProjectRequest
+	7,  // 29: pigeon.project.v1.ProjectService.GetProject:input_type -> pigeon.project.v1.GetProjectRequest
+	9,  // 30: pigeon.project.v1.ProjectService.ListProjects:input_type -> pigeon.project.v1.ListProjectsRequest
+	11, // 31: pigeon.project.v1.ProjectService.UpdateProject:input_type -> pigeon.project.v1.UpdateProjectRequest
+	13, // 32: pigeon.project.v1.ProjectService.DeleteProject:input_type -> pigeon.project.v1.DeleteProjectRequest
+	15, // 33: pigeon.project.v1.ProjectService.RecoverProject:input_type -> pigeon.project.v1.RecoverProjectRequest
+	6,  // 34: pigeon.project.v1.ProjectService.CreateProject:output_type -> pigeon.project.v1.CreateProjectResponse
+	8,  // 35: pigeon.project.v1.ProjectService.GetProject:output_type -> pigeon.project.v1.GetProjectResponse
+	10, // 36: pigeon.project.v1.ProjectService.ListProjects:output_type -> pigeon.project.v1.ListProjectsResponse
+	12, // 37: pigeon.project.v1.ProjectService.UpdateProject:output_type -> pigeon.project.v1.UpdateProjectResponse
+	14, // 38: pigeon.project.v1.ProjectService.DeleteProject:output_type -> pigeon.project.v1.DeleteProjectResponse
+	16, // 39: pigeon.project.v1.ProjectService.RecoverProject:output_type -> pigeon.project.v1.RecoverProjectResponse
+	34, // [34:40] is the sub-list for method output_type
+	28, // [28:34] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_pigeon_project_v1_project_proto_init() }
@@ -2990,7 +3246,7 @@ func file_pigeon_project_v1_project_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pigeon_project_v1_project_proto_rawDesc), len(file_pigeon_project_v1_project_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   16,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

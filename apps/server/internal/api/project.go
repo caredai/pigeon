@@ -11,6 +11,10 @@ import (
 type projectServer struct{ *Handler }
 
 func (s projectServer) CreateProject(ctx context.Context, req *projectv1.CreateProjectRequest) (*projectv1.CreateProjectResponse, error) {
+	window, err := maintenanceWindowFromProto(req.GetMaintenanceWindow())
+	if err != nil {
+		return nil, err
+	}
 	res, err := s.svc.CreateProject(ctx, idempotency(ctx), control.CreateProjectInput{
 		Name:             req.GetName(),
 		PgVersion:        int(req.GetPgVersion()),
@@ -20,6 +24,8 @@ func (s projectServer) CreateProject(ctx context.Context, req *projectv1.CreateP
 		BranchName:       req.GetBranchName(),
 		DatabaseName:     req.GetDatabaseName(),
 		RoleName:         req.GetRoleName(),
+
+		MaintenanceWindow: window,
 	})
 	if err != nil {
 		return nil, err
@@ -109,6 +115,13 @@ func (s projectServer) UpdateProject(ctx context.Context, req *projectv1.UpdateP
 	if req.HasProtectedChildPasswords() {
 		v := req.GetProtectedChildPasswords()
 		in.ProtectedChildPasswords = &v
+	}
+	if req.HasMaintenanceWindow() {
+		w, err := maintenanceWindowFromProto(req.GetMaintenanceWindow())
+		if err != nil {
+			return nil, err
+		}
+		in.MaintenanceWindow = w
 	}
 	res, err := s.svc.UpdateProject(ctx, idempotency(ctx), in)
 	if err != nil {

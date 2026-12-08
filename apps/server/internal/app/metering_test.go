@@ -15,6 +15,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/metering"
 	"github.com/caredai/pigeon/libs/webhooks"
 )
@@ -107,5 +109,35 @@ func checkMetering(t *testing.T, base string, pool *pgxpool.Pool, seen <-chan we
 		case <-timeout:
 			t.Fatalf("within 30s: usage.batch %v, finished operation.status %v", usage, finished)
 		}
+	}
+}
+
+// webhookTx records the webhook messages queued in it.
+type webhookTx struct {
+	core.Tx
+	msgs []core.WebhookMessage
+}
+
+func (tx *webhookTx) EnqueueWebhookMessages(_ context.Context, msgs []core.WebhookMessage) error {
+	tx.msgs = append(tx.msgs, msgs...)
+	return nil
+}
+
+func TestMaintenanceWebhook(t *testing.T) {
+	if maintenanceWebhook(MeteringConfig{}) != nil {
+		t.Fatal("hook without a receiver")
+	}
+	hook := maintenanceWebhook(MeteringConfig{WebhookURL: "https://hooks.example"})
+	tx := &webhookTx{}
+	start := time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC)
+	err := hook(context.Background(), tx, control.MaintenanceScheduled{
+		ProjectID: "p1", Start: start, End: start.Add(time.Hour), EndpointIDs: []string{"ep-a"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tx.msgs) != 1 || tx.msgs[0].Type != metering.TypeMaintenanceScheduled ||
+		!bytes.Contains(tx.msgs[0].Body, []byte(`"scheduledFor":"2026-12-12T03:00:00Z"`)) {
+		t.Fatalf("messages %+v", tx.msgs)
 	}
 }

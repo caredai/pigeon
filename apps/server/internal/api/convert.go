@@ -96,7 +96,45 @@ func projectToProto(p *core.Project) *projectv1.Project {
 	}
 	out.SetLogicalReplication(p.LogicalReplication)
 	out.SetProtectedChildPasswords(p.ProtectedChildPasswords)
+	if p.MaintenanceWindow != nil {
+		out.SetMaintenanceWindow(maintenanceWindowToProto(p.MaintenanceWindow))
+	}
+	if p.MaintenanceScheduledFor != nil {
+		out.SetMaintenanceScheduledFor(timestamp(*p.MaintenanceScheduledFor))
+	}
 	return out
+}
+
+func maintenanceWindowToProto(w *core.MaintenanceWindow) *projectv1.MaintenanceWindow {
+	out := &projectv1.MaintenanceWindow{}
+	days := make([]int32, len(w.Weekdays))
+	for i, d := range w.Weekdays {
+		days[i] = int32(d)
+	}
+	out.SetWeekdays(days)
+	out.SetStartTime(core.FormatTimeOfDay(w.Start))
+	out.SetEndTime(core.FormatTimeOfDay(w.End))
+	return out
+}
+
+// maintenanceWindowFromProto converts a window; nil stays nil. The
+// service validates it.
+func maintenanceWindowFromProto(w *projectv1.MaintenanceWindow) (*core.MaintenanceWindow, error) {
+	if w == nil {
+		return nil, nil
+	}
+	out := &core.MaintenanceWindow{}
+	for _, d := range w.GetWeekdays() {
+		out.Weekdays = append(out.Weekdays, int(d))
+	}
+	var err error
+	if out.Start, err = core.ParseTimeOfDay(w.GetStartTime()); err != nil {
+		return nil, err
+	}
+	if out.End, err = core.ParseTimeOfDay(w.GetEndTime()); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func limitsToProto(l core.ProjectLimits) *projectv1.ProjectLimits {
@@ -210,6 +248,10 @@ func endpointToProto(e *core.Endpoint) *endpointv1.Endpoint {
 	out.SetState(enumValue[endpointv1.ComputeState](endpointv1.ComputeState_value, "COMPUTE_STATE_", string(e.State)))
 	out.SetCreateTime(timestamp(e.CreatedAt))
 	out.SetUpdateTime(timestamp(e.UpdatedAt))
+	out.SetImageVersion(e.ImageVersion)
+	if !e.LastStartedAt.IsZero() {
+		out.SetLastStartTime(timestamp(e.LastStartedAt))
+	}
 	return out
 }
 

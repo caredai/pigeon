@@ -16,7 +16,7 @@ WITH old AS (
     SELECT c.id, c.compute_id FROM endpoints c WHERE c.id = @id AND c.generation = @generation FOR UPDATE
 )
 UPDATE endpoints e
-SET state = @state, generation = e.generation + 1, compute_id = @compute_id,
+SET state = @state, generation = e.generation + 1, compute_id = @compute_id, image_version = @image_version,
     last_started_at = coalesce(@last_started_at, e.last_started_at), updated_at = @updated_at
 FROM old
 WHERE e.id = old.id

@@ -506,6 +506,155 @@ func (b0 UsageEvent_builder) Build() *UsageEvent {
 	return m0
 }
 
+// MaintenanceScheduled is the data of a maintenance.scheduled webhook
+// (architecture §4.4): maintenance will restart the listed computes of a
+// project, to move them to a new compute image, in the maintenance window
+// from scheduled_for to end_time. Pigeon sends it when it sets
+// Project.maintenance_scheduled_for, at least the server's notice period
+// (a day by default) ahead. Endpoints restarted for another reason in the
+// meantime are left alone. The webhook-id is a UUIDv7.
+type MaintenanceScheduled struct {
+	state                   protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_ProjectId    *string                `protobuf:"bytes,1,opt,name=project_id,json=projectId"`
+	xxx_hidden_ScheduledFor *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=scheduled_for,json=scheduledFor"`
+	xxx_hidden_EndTime      *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=end_time,json=endTime"`
+	xxx_hidden_EndpointIds  []string               `protobuf:"bytes,4,rep,name=endpoint_ids,json=endpointIds"`
+	XXX_raceDetectHookData  protoimpl.RaceDetectHookData
+	XXX_presence            [1]uint32
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *MaintenanceScheduled) Reset() {
+	*x = MaintenanceScheduled{}
+	mi := &file_pigeon_metering_v1_metering_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MaintenanceScheduled) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MaintenanceScheduled) ProtoMessage() {}
+
+func (x *MaintenanceScheduled) ProtoReflect() protoreflect.Message {
+	mi := &file_pigeon_metering_v1_metering_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *MaintenanceScheduled) GetProjectId() string {
+	if x != nil {
+		if x.xxx_hidden_ProjectId != nil {
+			return *x.xxx_hidden_ProjectId
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *MaintenanceScheduled) GetScheduledFor() *timestamppb.Timestamp {
+	if x != nil {
+		return x.xxx_hidden_ScheduledFor
+	}
+	return nil
+}
+
+func (x *MaintenanceScheduled) GetEndTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.xxx_hidden_EndTime
+	}
+	return nil
+}
+
+func (x *MaintenanceScheduled) GetEndpointIds() []string {
+	if x != nil {
+		return x.xxx_hidden_EndpointIds
+	}
+	return nil
+}
+
+func (x *MaintenanceScheduled) SetProjectId(v string) {
+	x.xxx_hidden_ProjectId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 4)
+}
+
+func (x *MaintenanceScheduled) SetScheduledFor(v *timestamppb.Timestamp) {
+	x.xxx_hidden_ScheduledFor = v
+}
+
+func (x *MaintenanceScheduled) SetEndTime(v *timestamppb.Timestamp) {
+	x.xxx_hidden_EndTime = v
+}
+
+func (x *MaintenanceScheduled) SetEndpointIds(v []string) {
+	x.xxx_hidden_EndpointIds = v
+}
+
+func (x *MaintenanceScheduled) HasProjectId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *MaintenanceScheduled) HasScheduledFor() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_ScheduledFor != nil
+}
+
+func (x *MaintenanceScheduled) HasEndTime() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_EndTime != nil
+}
+
+func (x *MaintenanceScheduled) ClearProjectId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_ProjectId = nil
+}
+
+func (x *MaintenanceScheduled) ClearScheduledFor() {
+	x.xxx_hidden_ScheduledFor = nil
+}
+
+func (x *MaintenanceScheduled) ClearEndTime() {
+	x.xxx_hidden_EndTime = nil
+}
+
+type MaintenanceScheduled_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	ProjectId    *string
+	ScheduledFor *timestamppb.Timestamp
+	EndTime      *timestamppb.Timestamp
+	EndpointIds  []string
+}
+
+func (b0 MaintenanceScheduled_builder) Build() *MaintenanceScheduled {
+	m0 := &MaintenanceScheduled{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.ProjectId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 4)
+		x.xxx_hidden_ProjectId = b.ProjectId
+	}
+	x.xxx_hidden_ScheduledFor = b.ScheduledFor
+	x.xxx_hidden_EndTime = b.EndTime
+	x.xxx_hidden_EndpointIds = b.EndpointIds
+	return m0
+}
+
 var File_pigeon_metering_v1_metering_proto protoreflect.FileDescriptor
 
 const file_pigeon_metering_v1_metering_proto_rawDesc = "" +
@@ -530,7 +679,13 @@ const file_pigeon_metering_v1_metering_proto_rawDesc = "" +
 	"\n" +
 	"start_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tstartTime\x125\n" +
 	"\bend_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12\x14\n" +
-	"\x05value\x18\a \x01(\x01R\x05value*\xb8\x01\n" +
+	"\x05value\x18\a \x01(\x01R\x05value\"\xd0\x01\n" +
+	"\x14MaintenanceScheduled\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12?\n" +
+	"\rscheduled_for\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\fscheduledFor\x125\n" +
+	"\bend_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12!\n" +
+	"\fendpoint_ids\x18\x04 \x03(\tR\vendpointIds*\xb8\x01\n" +
 	"\x06Metric\x12\x16\n" +
 	"\x12METRIC_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19METRIC_COMPUTE_CU_SECONDS\x10\x01\x12\x1d\n" +
@@ -541,24 +696,27 @@ const file_pigeon_metering_v1_metering_proto_rawDesc = "" +
 	"\x16com.pigeon.metering.v1B\rMeteringProtoP\x01ZFgithub.com/caredai/pigeon/libs/proto/gen/pigeon/metering/v1;meteringv1\xa2\x02\x03PMX\xaa\x02\x12Pigeon.Metering.V1\xca\x02\x12Pigeon\\Metering\\V1\xe2\x02\x1ePigeon\\Metering\\V1\\GPBMetadata\xea\x02\x14Pigeon::Metering::V1b\beditionsp\xe8\a"
 
 var file_pigeon_metering_v1_metering_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_pigeon_metering_v1_metering_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_pigeon_metering_v1_metering_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_pigeon_metering_v1_metering_proto_goTypes = []any{
 	(Metric)(0),                   // 0: pigeon.metering.v1.Metric
 	(*UsageBatch)(nil),            // 1: pigeon.metering.v1.UsageBatch
 	(*UsageEvent)(nil),            // 2: pigeon.metering.v1.UsageEvent
-	(*timestamppb.Timestamp)(nil), // 3: google.protobuf.Timestamp
+	(*MaintenanceScheduled)(nil),  // 3: pigeon.metering.v1.MaintenanceScheduled
+	(*timestamppb.Timestamp)(nil), // 4: google.protobuf.Timestamp
 }
 var file_pigeon_metering_v1_metering_proto_depIdxs = []int32{
-	3, // 0: pigeon.metering.v1.UsageBatch.create_time:type_name -> google.protobuf.Timestamp
+	4, // 0: pigeon.metering.v1.UsageBatch.create_time:type_name -> google.protobuf.Timestamp
 	2, // 1: pigeon.metering.v1.UsageBatch.events:type_name -> pigeon.metering.v1.UsageEvent
 	0, // 2: pigeon.metering.v1.UsageEvent.metric:type_name -> pigeon.metering.v1.Metric
-	3, // 3: pigeon.metering.v1.UsageEvent.start_time:type_name -> google.protobuf.Timestamp
-	3, // 4: pigeon.metering.v1.UsageEvent.end_time:type_name -> google.protobuf.Timestamp
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	4, // 3: pigeon.metering.v1.UsageEvent.start_time:type_name -> google.protobuf.Timestamp
+	4, // 4: pigeon.metering.v1.UsageEvent.end_time:type_name -> google.protobuf.Timestamp
+	4, // 5: pigeon.metering.v1.MaintenanceScheduled.scheduled_for:type_name -> google.protobuf.Timestamp
+	4, // 6: pigeon.metering.v1.MaintenanceScheduled.end_time:type_name -> google.protobuf.Timestamp
+	7, // [7:7] is the sub-list for method output_type
+	7, // [7:7] is the sub-list for method input_type
+	7, // [7:7] is the sub-list for extension type_name
+	7, // [7:7] is the sub-list for extension extendee
+	0, // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_pigeon_metering_v1_metering_proto_init() }
@@ -572,7 +730,7 @@ func file_pigeon_metering_v1_metering_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pigeon_metering_v1_metering_proto_rawDesc), len(file_pigeon_metering_v1_metering_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

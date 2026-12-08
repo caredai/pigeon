@@ -95,6 +95,8 @@ type Querier interface {
 	// never block the batch.
 	ListExpiredBranches(ctx context.Context, arg ListExpiredBranchesParams) ([]Branch, error)
 	ListIPAllowRules(ctx context.Context, projectID uuid.UUID) ([]IpAllowRule, error)
+	// Projects the maintenance sweep looks at (core.Tx.ListMaintenanceCandidates).
+	ListMaintenanceCandidates(ctx context.Context, arg ListMaintenanceCandidatesParams) ([]uuid.UUID, error)
 	// Newest first. Pass the last id of the previous page, or the max UUID.
 	ListOperations(ctx context.Context, arg ListOperationsParams) ([]Operation, error)
 	// The orphan sweep: orphans created before @before, oldest first, each
@@ -131,6 +133,7 @@ type Querier interface {
 	RecordWebhookFailed(ctx context.Context, arg RecordWebhookFailedParams) (int64, error)
 	RecoverProject(ctx context.Context, arg RecoverProjectParams) (int64, error)
 	SetCurrentBranchArchived(ctx context.Context, arg SetCurrentBranchArchivedParams) error
+	SetMaintenanceScheduledFor(ctx context.Context, arg SetMaintenanceScheduledForParams) (int64, error)
 	SetTimelineArchived(ctx context.Context, arg SetTimelineArchivedParams) (int64, error)
 	SoftDeleteBranch(ctx context.Context, arg SoftDeleteBranchParams) (int64, error)
 	SoftDeleteDatabase(ctx context.Context, arg SoftDeleteDatabaseParams) (int64, error)

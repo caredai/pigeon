@@ -70,6 +70,13 @@ type Project struct {
 	// ProtectedChildPasswords gives a child branch of a protected branch
 	// new passwords for the roles it inherits.
 	ProtectedChildPasswords bool
+	// MaintenanceWindow is when maintenance may restart the project's
+	// computes; nil uses the server's default window.
+	MaintenanceWindow *MaintenanceWindow
+	// MaintenanceScheduledFor is the start of the window in which
+	// maintenance will restart computes, once it has given notice; nil
+	// when none is scheduled.
+	MaintenanceScheduledFor *time.Time
 }
 
 // IsDeleted reports whether the project was soft-deleted.

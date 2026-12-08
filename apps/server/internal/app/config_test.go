@@ -135,6 +135,13 @@ func TestConfigValidate(t *testing.T) {
 		"no stuck threshold": {func(c *Config) {
 			c.StuckOperationInterval, c.StuckOperationAfter = time.Minute, 0
 		}, "stuck-operation threshold"},
+		"short maintenance": {func(c *Config) { c.MaintenanceInterval = time.Millisecond }, "sweep interval"},
+		"bad maintenance window": {func(c *Config) {
+			c.MaintenanceInterval, c.MaintenanceWindow = time.Minute, "1-7 03:00-03:30"
+		}, "--maintenance-window"},
+		"no maintenance notice": {func(c *Config) {
+			c.MaintenanceInterval, c.MaintenanceAfter = time.Minute, time.Hour
+		}, "maintenance threshold"},
 		"ingestion without webhooks": {func(c *Config) { c.Metering.Addr = ":8081" }, "--webhook-url"},
 		"bad webhook URL": {func(c *Config) {
 			c.Metering.WebhookURL, c.Metering.WebhookSecret = "hooks.example", "whsec_"+strings.Repeat("A", 32)

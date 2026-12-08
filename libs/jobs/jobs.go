@@ -73,6 +73,11 @@ type Config struct {
 	// runs them around every insert and every job.
 	Plugins []rivertype.Plugin
 	Logger  *slog.Logger
+	// OnOperationStatus, if set, is called inside the transaction that
+	// moves an Operation to a new status, with the Operation as written.
+	// An error rolls the status change back. apps/server uses it to queue
+	// the operation.status webhook in the same transaction.
+	OnOperationStatus func(ctx context.Context, tx core.Tx, op core.Operation) error
 	// Now returns the time written to Operations; tests override it.
 	Now func() time.Time
 }

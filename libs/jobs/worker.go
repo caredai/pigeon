@@ -193,6 +193,11 @@ func (r *runner) move(ctx context.Context, tx core.Tx, op *core.Operation, to co
 	if !ok {
 		return errChanged
 	}
+	if h := r.cfg.OnOperationStatus; h != nil {
+		if err := h(ctx, tx, next); err != nil {
+			return err
+		}
+	}
 	*op = next
 	return nil
 }

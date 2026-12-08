@@ -237,7 +237,9 @@ func settingsFromProto(s *endpointv1.ComputeSettings) control.ComputeSettings {
 
 // Operations.
 
-func operationToProto(op *core.Operation) *operationv1.Operation {
+// OperationToProto converts op to its API message; the operation.status
+// webhook carries the same message.
+func OperationToProto(op *core.Operation) *operationv1.Operation {
 	out := &operationv1.Operation{}
 	out.SetId(op.ID)
 	out.SetProjectId(op.ProjectID)
@@ -263,7 +265,7 @@ func operationToProto(op *core.Operation) *operationv1.Operation {
 func operationsToProto(ops []core.Operation) []*operationv1.Operation {
 	out := make([]*operationv1.Operation, len(ops))
 	for i := range ops {
-		out[i] = operationToProto(&ops[i])
+		out[i] = OperationToProto(&ops[i])
 	}
 	return out
 }

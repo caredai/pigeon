@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +59,36 @@ func TestRunFinishes(t *testing.T) {
 	// A duplicate delivery of a finished Operation does nothing.
 	if err := r.run(context.Background(), jobOf(a), 1, 3); err != nil || len(h.called()) != 1 {
 		t.Fatalf("rerun: %v, %d calls", err, len(h.called()))
+	}
+}
+
+func TestRunOnOperationStatus(t *testing.T) {
+	s := newMemStore(nil)
+	r := newRunner(s, map[core.OperationAction]core.OperationHandler{core.ActionStartCompute: &recorder{}})
+	var seen []core.OperationStatus
+	r.cfg.OnOperationStatus = func(_ context.Context, tx core.Tx, o core.Operation) error {
+		if o.Status == core.OperationFinished && len(seen) == 1 {
+			seen = append(seen, "refused")
+			return errors.New("outbox down")
+		}
+		seen = append(seen, o.Status)
+		return nil
+	}
+	a := op("01", "b1", core.ActionStartCompute)
+	s.add(t, a)
+	// The hook's error rolls the status change back and fails the attempt.
+	if err := r.run(context.Background(), jobOf(a), 1, 3); err == nil {
+		t.Fatal("run succeeded although the hook failed")
+	}
+	if got := s.get(a.ID); got.Status != core.OperationRunning {
+		t.Fatalf("after a refused hook: %s", got.Status)
+	}
+	if err := r.run(context.Background(), jobOf(a), 2, 3); err != nil {
+		t.Fatal(err)
+	}
+	want := []core.OperationStatus{core.OperationRunning, "refused", core.OperationFinished}
+	if !slices.Equal(seen, want) || s.get(a.ID).Status != core.OperationFinished {
+		t.Fatalf("hook saw %v, operation %s", seen, s.get(a.ID).Status)
 	}
 }
 

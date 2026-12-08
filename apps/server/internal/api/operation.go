@@ -15,7 +15,7 @@ func (s operationServer) GetOperation(ctx context.Context, req *operationv1.GetO
 		return nil, err
 	}
 	out := &operationv1.GetOperationResponse{}
-	out.SetOperation(operationToProto(&op))
+	out.SetOperation(OperationToProto(&op))
 	return out, nil
 }
 

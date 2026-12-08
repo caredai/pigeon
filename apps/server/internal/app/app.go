@@ -277,6 +277,8 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			MaxWorkers: cfg.MaxWorkers,
 			Plugins:    riverOtel,
 			Logger:     log,
+
+			OnOperationStatus: operationWebhook(cfg.Metering),
 		})
 		if err != nil {
 			return nil, err
@@ -398,6 +400,22 @@ func meteringTasks(cfg MeteringConfig, store core.Store, log *slog.Logger) ([]jo
 	add("usage_aggregator", cfg.AggregateInterval, agg.Run)
 	add("webhook_sender", cfg.SendInterval, sender.Run)
 	return tasks, nil
+}
+
+// operationWebhook queues an operation.status webhook with every status
+// change the job runner writes, in the same transaction, or is nil when no
+// webhook URL is configured.
+func operationWebhook(cfg MeteringConfig) func(context.Context, core.Tx, core.Operation) error {
+	if cfg.WebhookURL == "" {
+		return nil
+	}
+	return func(ctx context.Context, tx core.Tx, op core.Operation) error {
+		msg, err := metering.OperationStatusMessage(api.OperationToProto(&op), time.Now())
+		if err != nil {
+			return err
+		}
+		return tx.EnqueueWebhookMessages(ctx, []core.WebhookMessage{msg})
+	}
 }
 
 func serviceConfig(cfg Config, inv *cache.Invalidator, history core.HistoryReader) control.Config {

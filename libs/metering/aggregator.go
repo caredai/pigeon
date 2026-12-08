@@ -144,6 +144,22 @@ func UsageBatchMessage(projectID string, events []*meteringv1.UsageEvent, now ti
 	return core.WebhookMessage{ID: id, Type: TypeUsageBatch, Body: body, CreatedAt: now}, nil
 }
 
+// TypeOperationStatus is the webhook type of an Operation status change.
+// Its data is the pigeon.operation.v1.Operation as written.
+const TypeOperationStatus = "operation.status"
+
+// OperationStatusMessage is the webhook for op having moved to its current
+// status. Each change gets its own message ID; receivers order the changes
+// of one Operation by update_time.
+func OperationStatusMessage(op proto.Message, now time.Time) (core.WebhookMessage, error) {
+	id := uuid.NewV7().String()
+	body, err := Envelope(TypeOperationStatus, now, op)
+	if err != nil {
+		return core.WebhookMessage{}, err
+	}
+	return core.WebhookMessage{ID: id, Type: TypeOperationStatus, Body: body, CreatedAt: now}, nil
+}
+
 // Envelope is the Standard Webhooks payload {"type", "timestamp", "data"}
 // with data in protobuf JSON.
 func Envelope(typ string, at time.Time, data proto.Message) ([]byte, error) {

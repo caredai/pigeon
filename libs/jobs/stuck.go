@@ -97,6 +97,11 @@ func (c *Client) failIfStuck(ctx context.Context, op core.Operation, cutoff time
 		if err != nil {
 			return err
 		}
+		if ok && c.cfg.OnOperationStatus != nil {
+			if err := c.cfg.OnOperationStatus(ctx, tx, cur); err != nil {
+				return err
+			}
+		}
 		if ok {
 			failed = true
 			c.cfg.Logger.Warn("failed a stuck operation", "operation_id", cur.ID, "project_id", cur.ProjectID,

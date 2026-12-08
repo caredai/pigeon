@@ -54,7 +54,8 @@ func fakeWebhookReceiver(t *testing.T, cfg *Config) (<-chan webhookSeen, *webhoo
 }
 
 // checkMetering pushes pageserver usage for a project the API created
-// and waits for its usage.batch webhook.
+// and waits for its usage.batch webhook and an operation.status webhook
+// of a finished Operation.
 func checkMetering(t *testing.T, base string, pool *pgxpool.Pool, seen <-chan webhookSeen, signer *webhooks.Signer) {
 	t.Helper()
 	ctx := context.Background()
@@ -76,22 +77,35 @@ func checkMetering(t *testing.T, base string, pool *pgxpool.Pool, seen <-chan we
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("pageserver push: %s", res.Status)
 	}
+	// The project's creation also ran Operations, each of which reports
+	// its finish as an operation.status webhook.
+	var usage, finished bool
 	timeout := time.After(30 * time.Second)
-	for {
+	for !usage || !finished {
 		select {
 		case m := <-seen:
 			if err := signer.Verify(m.id, m.timestamp, m.signature, m.body, time.Now(), time.Minute); err != nil {
 				t.Fatalf("webhook %s: %v", m.id, err)
 			}
-			if !strings.Contains(string(m.body), projectID) {
+			body := string(m.body)
+			if !strings.Contains(body, projectID) {
 				continue
 			}
-			if !strings.Contains(string(m.body), `"type":"usage.batch"`) || !strings.Contains(string(m.body), "METRIC_ROOT_STORAGE_BYTES") {
+			switch {
+			case strings.Contains(body, `"type":"usage.batch"`):
+				if !strings.Contains(body, "METRIC_ROOT_STORAGE_BYTES") {
+					t.Fatalf("webhook body %s", m.body)
+				}
+				usage = true
+			case strings.Contains(body, `"type":"operation.status"`):
+				if strings.Contains(body, `"status":"STATUS_FINISHED"`) {
+					finished = true
+				}
+			default:
 				t.Fatalf("webhook body %s", m.body)
 			}
-			return
 		case <-timeout:
-			t.Fatal("no usage.batch webhook within 30s")
+			t.Fatalf("within 30s: usage.batch %v, finished operation.status %v", usage, finished)
 		}
 	}
 }

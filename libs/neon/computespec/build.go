@@ -83,6 +83,12 @@ type Input struct {
 	// anonymized branch's computes preload anon, whose SECURITY LABEL
 	// provider and masking functions need it.
 	ExtraPreloadLibraries []string
+	// PlainRoles lists roles of Roles that compute_ctl must create as
+	// plain roles, outside neon_superuser and without BYPASSRLS: the
+	// Data API's authenticator. They go into local_proxy_config, with
+	// the provider of the Data API (JWKS).
+	PlainRoles []string
+	JWKS       *JWKSSettings
 }
 
 // preloadable are the libraries ExtraPreloadLibraries may name.
@@ -172,6 +178,11 @@ func Build(in Input) (*Spec, error) {
 	if in.LogsExportHost != "" {
 		if err := ValidateHostPort(in.LogsExportHost); err != nil {
 			fail("logs export host: %w", err)
+		}
+	}
+	for _, name := range in.PlainRoles {
+		if !slices.ContainsFunc(in.Roles, func(r Role) bool { return r.Name == name }) {
+			fail("plain role %q is not a role of the spec", name)
 		}
 	}
 
@@ -309,6 +320,14 @@ func Build(in Input) (*Spec, error) {
 	}
 	if in.LogsExportHost != "" {
 		s.LogsExportHost = ptr(in.LogsExportHost)
+	}
+	if len(in.PlainRoles) > 0 {
+		j := JWKSSettings{ID: "pigeon", ProviderName: "pigeon", JWKSURL: "https://localhost/.well-known/jwks.json"}
+		if in.JWKS != nil {
+			j = *in.JWKS
+		}
+		j.RoleNames = slices.Clone(in.PlainRoles)
+		s.LocalProxyConfig = &LocalProxySpec{JWKS: []JWKSSettings{j}}
 	}
 	s.Autoprewarm = in.Autoprewarm
 	if in.OffloadLFCIntervalSeconds != 0 {

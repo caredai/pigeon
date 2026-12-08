@@ -60,9 +60,31 @@ type Spec struct {
 	// logs (spec.rs logs_export_host).
 	LogsExportHost *string `json:"logs_export_host,omitempty"`
 
+	// LocalProxyConfig is spec.rs LocalProxySpec. Pigeon runs no
+	// local_proxy; it sets the JWKS entries only because compute_ctl
+	// creates the roles they name as plain roles, outside neon_superuser
+	// (compute_tools/src/spec_apply.rs, CreateAndAlterRoles): the Data
+	// API's authenticator.
+	LocalProxyConfig *LocalProxySpec `json:"local_proxy_config,omitempty"`
+
 	// DeltaOperations drop roles and databases, which the declarative
 	// Cluster cannot express.
 	DeltaOperations []DeltaOp `json:"delta_operations,omitempty"`
+}
+
+// LocalProxySpec is compute_api::spec::LocalProxySpec, without TLS.
+type LocalProxySpec struct {
+	JWKS []JWKSSettings `json:"jwks,omitempty"`
+}
+
+// JWKSSettings is compute_api::spec::JwksSettings: an identity provider
+// whose JWTs log in as RoleNames.
+type JWKSSettings struct {
+	ID           string   `json:"id"`
+	RoleNames    []string `json:"role_names"`
+	JWKSURL      string   `json:"jwks_url"`
+	ProviderName string   `json:"provider_name"`
+	JWTAudience  *string  `json:"jwt_audience,omitempty"`
 }
 
 // DeltaOp is compute_api::spec::DeltaOp. compute_ctl applies "delete_db"

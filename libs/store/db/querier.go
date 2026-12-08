@@ -36,6 +36,7 @@ type Querier interface {
 	CreateTimeTravelCompute(ctx context.Context, arg CreateTimeTravelComputeParams) error
 	CreateTimeline(ctx context.Context, arg CreateTimelineParams) error
 	DeleteBackupSchedules(ctx context.Context, branchID uuid.UUID) error
+	DeleteDataAPI(ctx context.Context, branchID uuid.UUID) error
 	DeleteIPAllowRules(ctx context.Context, projectID uuid.UUID) error
 	DeleteTelemetryExport(ctx context.Context, projectID uuid.UUID) (int64, error)
 	DeleteTenantSafekeepers(ctx context.Context, tenantID string) error
@@ -49,6 +50,7 @@ type Querier interface {
 	GetBranch(ctx context.Context, id uuid.UUID) (Branch, error)
 	GetBranchRestore(ctx context.Context, operationID uuid.UUID) (BranchRestore, error)
 	GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branch, error)
+	GetDataAPI(ctx context.Context, branchID uuid.UUID) (DataApi, error)
 	GetDatabase(ctx context.Context, arg GetDatabaseParams) (Database, error)
 	GetEndpoint(ctx context.Context, id string) (Endpoint, error)
 	GetEndpointByComputeID(ctx context.Context, computeID *string) (Endpoint, error)
@@ -104,6 +106,7 @@ type Querier interface {
 	ListBranchOrphanedTimelines(ctx context.Context, branchID uuid.UUID) ([]Timeline, error)
 	ListBranches(ctx context.Context, projectID uuid.UUID) ([]Branch, error)
 	ListChildTimelines(ctx context.Context, timelineID *string) ([]Timeline, error)
+	ListDataAPIs(ctx context.Context, projectID uuid.UUID) ([]DataApi, error)
 	ListDatabases(ctx context.Context, branchID uuid.UUID) ([]Database, error)
 	ListDeletedDatabases(ctx context.Context, branchID uuid.UUID) ([]string, error)
 	ListDeletedRoles(ctx context.Context, branchID uuid.UUID) ([]string, error)
@@ -156,6 +159,7 @@ type Querier interface {
 	PurgeSnapshots(ctx context.Context, arg PurgeSnapshotsParams) error
 	PurgeUsageSamples(ctx context.Context, before *time.Time) (int64, error)
 	PurgeWebhookMessages(ctx context.Context, before *time.Time) (int64, error)
+	PutDataAPI(ctx context.Context, arg PutDataAPIParams) error
 	// Inserts a key, or takes over an expired one that was not purged yet.
 	// Returns 0 rows if a live record holds the key.
 	PutIdempotencyKey(ctx context.Context, arg PutIdempotencyKeyParams) (int64, error)
@@ -165,6 +169,7 @@ type Querier interface {
 	RecoverProject(ctx context.Context, arg RecoverProjectParams) (int64, error)
 	SetBackupScheduleNext(ctx context.Context, arg SetBackupScheduleNextParams) (int64, error)
 	SetCurrentBranchArchived(ctx context.Context, arg SetCurrentBranchArchivedParams) error
+	SetDataAPIStatus(ctx context.Context, arg SetDataAPIStatusParams) (int64, error)
 	SetMaintenanceScheduledFor(ctx context.Context, arg SetMaintenanceScheduledForParams) (int64, error)
 	SetTimelineArchived(ctx context.Context, arg SetTimelineArchivedParams) (int64, error)
 	SoftDeleteBranch(ctx context.Context, arg SoftDeleteBranchParams) (int64, error)

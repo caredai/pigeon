@@ -77,6 +77,7 @@ type state struct {
 	usageID    int64
 	webhooks   map[string]core.WebhookMessage
 	telemetry  map[string]core.TelemetryExport
+	dataAPIs   map[string]core.DataAPI
 }
 
 func newState() *state {
@@ -101,6 +102,7 @@ func newState() *state {
 		schedules:  map[string][]core.BackupSchedule{},
 		webhooks:   map[string]core.WebhookMessage{},
 		telemetry:  map[string]core.TelemetryExport{},
+		dataAPIs:   map[string]core.DataAPI{},
 	}
 }
 
@@ -130,6 +132,7 @@ func (s *state) clone() *state {
 		usageID:    s.usageID,
 		webhooks:   maps.Clone(s.webhooks),
 		telemetry:  maps.Clone(s.telemetry),
+		dataAPIs:   maps.Clone(s.dataAPIs),
 	}
 }
 
@@ -838,6 +841,11 @@ func (tx *Tx) PurgeProject(_ context.Context, id string, at time.Time) error {
 		}
 	}
 	delete(tx.st.telemetry, id)
+	for bid, d := range tx.st.dataAPIs {
+		if d.ProjectID == id {
+			delete(tx.st.dataAPIs, bid)
+		}
+	}
 	delete(tx.st.shards, p.TenantID)
 	for tl, sk := range tx.st.sks {
 		if sk.TenantID == p.TenantID {

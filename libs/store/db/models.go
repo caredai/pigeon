@@ -83,6 +83,29 @@ type ComputeEvent struct {
 	At         time.Time
 }
 
+type DataApi struct {
+	BranchID                    uuid.UUID
+	ProjectID                   uuid.UUID
+	Database                    string
+	ProviderName                string
+	JwksUrls                    []string
+	Jwks                        []byte
+	JwtAudience                 string
+	Schemas                     []string
+	AnonRole                    string
+	MaxRows                     int32
+	SchemaAutoReload            bool
+	Status                      string
+	Error                       string
+	Generation                  int64
+	AuthenticatorVerifier       string
+	SealedAuthenticatorPassword []byte
+	AdminVerifier               string
+	SealedAdminPassword         []byte
+	CreatedAt                   time.Time
+	UpdatedAt                   time.Time
+}
+
 type Database struct {
 	BranchID  uuid.UUID
 	Name      string

@@ -86,6 +86,9 @@ const (
 	ActionDeleteSnapshot     OperationAction = "delete_snapshot"
 	ActionInitAnonymization  OperationAction = "initialize_anonymized_branch"
 	ActionAnonymizeBranch    OperationAction = "anonymize_branch"
+	// ActionApplyDataAPI converges a branch's Data API to its stored
+	// configuration: runs, reconfigures or stops its PostgREST.
+	ActionApplyDataAPI OperationAction = "apply_data_api"
 )
 
 // Operation is one asynchronous mutation of data-plane state. It doubles as

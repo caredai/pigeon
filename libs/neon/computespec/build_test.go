@@ -272,6 +272,31 @@ func TestExtraPreloadLibraries(t *testing.T) {
 	t.Fatal("no shared_preload_libraries")
 }
 
+func TestPlainRoles(t *testing.T) {
+	in := validInput(t)
+	s, err := Build(in)
+	if err != nil || s.LocalProxyConfig != nil {
+		t.Fatalf("without plain roles: %v %v", s.LocalProxyConfig, err)
+	}
+	in.PlainRoles = []string{"authenticator"}
+	if _, err := Build(in); err == nil {
+		t.Fatal("plain role outside Roles accepted")
+	}
+	v := "SCRAM-SHA-256$x"
+	in.Roles = append(in.Roles, Role{Name: "authenticator", EncryptedPassword: &v})
+	aud := "app"
+	in.JWKS = &JWKSSettings{ID: "idp", JWKSURL: "https://idp.example/jwks", ProviderName: "IdP", JWTAudience: &aud}
+	s, err = Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(s)
+	want := `"local_proxy_config":{"jwks":[{"id":"idp","role_names":["authenticator"],"jwks_url":"https://idp.example/jwks","provider_name":"IdP","jwt_audience":"app"}]}`
+	if !strings.Contains(string(b), want) {
+		t.Fatalf("spec JSON lacks %s: %s", want, b)
+	}
+}
+
 func TestDeltaOperations(t *testing.T) {
 	in := validInput(t)
 	s, err := Build(in)

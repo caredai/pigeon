@@ -327,6 +327,8 @@ type Tx interface {
 	ReplaceIPAllowRules(ctx context.Context, projectID string, rules []IPAllowRule, at time.Time) error
 	// TelemetryStore holds the projects' telemetry exports.
 	TelemetryStore
+	// DataAPIStore holds the branches' Data APIs.
+	DataAPIStore
 
 	// CreateOperation inserts op. Its status must be OperationScheduling.
 	CreateOperation(ctx context.Context, op *Operation) error

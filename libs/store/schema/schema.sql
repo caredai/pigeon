@@ -174,6 +174,37 @@ CREATE TABLE project_telemetry_exports (
     CHECK (metrics OR logs)
 );
 
+-- A branch's managed Data API (architecture §4.7): one PostgREST serving
+-- one database, run by the apply_data_api Operation. A disabled one stays
+-- so later specs drop its login roles. The sealed passwords are those of
+-- the authenticator and of Pigeon's internal admin role, under Pigeon's
+-- envelope encryption with the branch and role as associated data.
+CREATE TABLE data_apis (
+    branch_id                     uuid        PRIMARY KEY REFERENCES branches (id) ON DELETE CASCADE,
+    project_id                    uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    database                      text        NOT NULL,
+    provider_name                 text        NOT NULL DEFAULT '',
+    jwks_urls                     text[]      NOT NULL DEFAULT '{}',
+    jwks                          bytea,
+    jwt_audience                  text        NOT NULL DEFAULT '',
+    schemas                       text[]      NOT NULL CHECK (cardinality(schemas) > 0),
+    anon_role                     text        NOT NULL,
+    max_rows                      integer     NOT NULL DEFAULT 0 CHECK (max_rows >= 0),
+    schema_auto_reload            boolean     NOT NULL DEFAULT false,
+    status                        text        NOT NULL CHECK (status IN ('provisioning', 'ready', 'failed', 'disabled')),
+    error                         text        NOT NULL DEFAULT '',
+    generation                    bigint      NOT NULL,
+    authenticator_verifier        text        NOT NULL,
+    sealed_authenticator_password bytea       NOT NULL,
+    admin_verifier                text        NOT NULL,
+    sealed_admin_password         bytea       NOT NULL,
+    created_at                    timestamptz NOT NULL,
+    updated_at                    timestamptz NOT NULL,
+    CHECK (cardinality(jwks_urls) > 0 OR jwks IS NOT NULL)
+);
+
+CREATE INDEX data_apis_project_idx ON data_apis (project_id);
+
 -- Request deduplication for Idempotency-Key. Written in the same
 -- transaction as the business write and its Operations.
 CREATE TABLE idempotency_keys (

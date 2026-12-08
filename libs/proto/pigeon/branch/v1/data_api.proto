@@ -1,0 +1,230 @@
+edition = "2023";
+
+package pigeon.branch.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+import "pigeon/operation/v1/operation.proto";
+
+// The managed Data API (architecture §4.7): a PostgREST per branch that
+// serves one database over HTTP. Requests carry JWTs from the project's
+// identity provider; PostgREST verifies them against the provider's JSON
+// Web Key Set and switches to the role in their role claim
+// ("authenticated" for signed-in users, the anonymous role otherwise),
+// so Row-Level Security decides what each user sees. pg_session_jwt's
+// auth.user_id() returns the token's sub claim inside policies.
+//
+// It connects through the proxy to the branch's read_write endpoint, so
+// it wakes a suspended compute. It excludes the project's IP allowlist.
+service DataAPIService {
+  // Enables or reconfigures the branch's Data API (apply_data_api).
+  // FAILED_PRECONDITION when the branch has no read_write endpoint or the
+  // project has an IP allowlist.
+  rpc EnableDataAPI(EnableDataAPIRequest) returns (EnableDataAPIResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (google.api.http) = {
+      put: "/v1/projects/{project_id}/branches/{branch_id}/data_api"
+      body: "*"
+    };
+  }
+  // NOT_FOUND when the branch never had a Data API.
+  rpc GetDataAPI(GetDataAPIRequest) returns (GetDataAPIResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/branches/{branch_id}/data_api"};
+  }
+  // Stops the Data API and drops its login role. NOT_FOUND when it is not
+  // enabled.
+  rpc DisableDataAPI(DisableDataAPIRequest) returns (DisableDataAPIResponse) {
+    option (google.api.http) = {delete: "/v1/projects/{project_id}/branches/{branch_id}/data_api"};
+  }
+  // Fetches the JWKS URLs again and reloads PostgREST's schema cache, for
+  // example after DDL without schema_auto_reload. NOT_FOUND when it is
+  // not enabled.
+  rpc RefreshDataAPI(RefreshDataAPIRequest) returns (RefreshDataAPIResponse) {
+    option (google.api.http) = {
+      post: "/v1/projects/{project_id}/branches/{branch_id}/data_api/refresh"
+      body: "*"
+    };
+  }
+  // Runs the security advisor lints over the exposed schemas: tables
+  // without Row-Level Security, permissive policies, SECURITY DEFINER
+  // views and functions, missing grants. Wakes the endpoint.
+  rpc GetDataAPIAdvisors(GetDataAPIAdvisorsRequest) returns (GetDataAPIAdvisorsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/branches/{branch_id}/data_api/advisors"};
+  }
+}
+
+// A branch's Data API.
+message DataAPI {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    // apply_data_api has not finished yet.
+    STATUS_PROVISIONING = 1;
+    STATUS_READY = 2;
+    // The last apply failed; error says why.
+    STATUS_FAILED = 3;
+    STATUS_DISABLED = 4;
+  }
+
+  string project_id = 1;
+  string branch_id = 2;
+  string database = 3;
+  // The read_write endpoint it connects to; empty without one.
+  string endpoint_id = 4;
+  // The REST base URL: <base>/<endpoint_id>/<database>/rest/v1. Empty
+  // while disabled.
+  string url = 5;
+  string provider_name = 6;
+  repeated string jwks_urls = 7;
+  // The inline JSON Web Key Set, public keys only.
+  bytes jwks = 8;
+  string jwt_audience = 9;
+  repeated string schemas = 10;
+  string anon_role = 11;
+  int32 max_rows = 12;
+  bool schema_auto_reload = 13;
+  Status status = 14;
+  string error = 15;
+  google.protobuf.Timestamp create_time = 16;
+  google.protobuf.Timestamp update_time = 17;
+}
+
+message EnableDataAPIRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  // The database to serve; may be empty when the branch has exactly one.
+  string database = 3 [(buf.validate.field).string.max_len = 63];
+  // A display name for the identity provider.
+  string provider_name = 4 [(buf.validate.field).string.max_len = 64];
+  // https URLs of the provider's JSON Web Key Sets, fetched at every
+  // apply and refresh.
+  repeated string jwks_urls = 5 [
+    (buf.validate.field).repeated.max_items = 4,
+    (buf.validate.field).repeated.items.string.uri = true,
+    (buf.validate.field).repeated.items.string.max_len = 2048
+  ];
+  // An inline JSON Web Key Set of public keys (Ed25519, EC or RSA),
+  // for providers without a JWKS URL.
+  bytes jwks = 6 [(buf.validate.field).bytes.max_len = 65536];
+  // If set, the JWT's aud claim must contain it.
+  string jwt_audience = 7 [(buf.validate.field).string.max_len = 256];
+  // Exposed schemas; default public.
+  repeated string schemas = 8 [
+    (buf.validate.field).repeated.max_items = 16,
+    (buf.validate.field).repeated.items.string = {
+      min_len: 1
+      max_len: 63
+    }
+  ];
+  // The role of requests without a JWT; default anonymous.
+  string anon_role = 9 [(buf.validate.field).string.max_len = 63];
+  // Caps the rows a request returns; 0 is unlimited.
+  int32 max_rows = 10 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 1000000
+  }];
+  // Reloads the schema cache after every DDL through an event trigger.
+  // PostgREST then holds a listening connection, so the endpoint never
+  // suspends.
+  bool schema_auto_reload = 11;
+
+  option (buf.validate.message).cel = {
+    id: "enable_data_api.keys"
+    message: "give jwks_urls, jwks or both"
+    expression: "size(this.jwks_urls) > 0 || size(this.jwks) > 0"
+  };
+}
+
+message EnableDataAPIResponse {
+  DataAPI data_api = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}
+
+message GetDataAPIRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message GetDataAPIResponse {
+  DataAPI data_api = 1;
+}
+
+message DisableDataAPIRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message DisableDataAPIResponse {
+  DataAPI data_api = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}
+
+message RefreshDataAPIRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message RefreshDataAPIResponse {
+  DataAPI data_api = 1;
+  repeated pigeon.operation.v1.Operation operations = 2;
+}
+
+message GetDataAPIAdvisorsRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+// One advisor finding.
+message AdvisorFinding {
+  enum Level {
+    LEVEL_UNSPECIFIED = 0;
+    LEVEL_INFO = 1;
+    LEVEL_WARN = 2;
+    LEVEL_ERROR = 3;
+  }
+
+  // The lint's name, e.g. rls_disabled_in_public.
+  string lint = 1;
+  Level level = 2;
+  string schema = 3;
+  // The table, view, function or extension; empty for a schema finding.
+  string object = 4;
+  string detail = 5;
+  string remediation = 6;
+}
+
+message GetDataAPIAdvisorsResponse {
+  repeated AdvisorFinding findings = 1;
+}

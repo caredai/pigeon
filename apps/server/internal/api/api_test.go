@@ -61,13 +61,25 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func newClients(t *testing.T, token string, opts ...connect.ClientOption) *clients {
 	t.Helper()
+	return newClientsWith(t, token, nil, opts...)
+}
+
+// newClientsWith lets mod change the service's and the API's
+// configuration.
+func newClientsWith(t *testing.T, token string, mod func(*control.Config, *Config), opts ...connect.ClientOption) *clients {
+	t.Helper()
 	st := controltest.NewStore()
 	n := 0
-	svc := control.New(st, &controltest.Jobs{}, control.Config{RegionID: "local", RoleSecret: func() (string, string, error) {
+	scfg := control.Config{RegionID: "local", RoleSecret: func() (string, string, error) {
 		n++
 		return fmt.Sprintf("pw-%d", n), fmt.Sprintf("SCRAM-SHA-256$4096:c2FsdA==$%d:x", n), nil
-	}})
-	h, err := New(Config{Service: svc, Token: testToken, ProxyDomain: "db.example.test", Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	}}
+	acfg := Config{Token: testToken, ProxyDomain: "db.example.test", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if mod != nil {
+		mod(&scfg, &acfg)
+	}
+	acfg.Service = control.New(st, &controltest.Jobs{}, scfg)
+	h, err := New(acfg)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -44,6 +44,8 @@ type Config struct {
 	// hostnames are "<endpoint_id>[-pooler].<ProxyDomain>". Without it,
 	// CreateProject returns no connection URIs.
 	ProxyDomain string
+	// DataAPIAdvisors serves GetDataAPIAdvisors; nil refuses it.
+	DataAPIAdvisors DataAPIAdvisors
 	// Log defaults to slog.Default().
 	Log *slog.Logger
 	// Interceptors run before the API's own, outermost first (the
@@ -55,6 +57,7 @@ type Config struct {
 type Handler struct {
 	svc         *control.Service
 	proxyDomain string
+	advisors    DataAPIAdvisors
 	log         *slog.Logger
 	opts        []connect.HandlerOption
 	// routes maps mux patterns to the Connect handlers and the REST
@@ -77,7 +80,7 @@ func New(cfg Config) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &Handler{svc: cfg.Service, proxyDomain: cfg.ProxyDomain, log: cfg.Log}
+	h := &Handler{svc: cfg.Service, proxyDomain: cfg.ProxyDomain, advisors: cfg.DataAPIAdvisors, log: cfg.Log}
 	// Order: the caller's, then authenticate, then validate, then map
 	// errors from the handler (the two before already return Connect
 	// errors).
@@ -97,6 +100,7 @@ func New(cfg Config) (*Handler, error) {
 	add(projectv1connect.NewTelemetryServiceHandler(telemetryServer{h}, h.opts...))
 	add(branchv1connect.NewBranchServiceHandler(branchServer{h}, h.opts...))
 	add(branchv1connect.NewAnonymizationServiceHandler(anonymizationServer{h}, h.opts...))
+	add(branchv1connect.NewDataAPIServiceHandler(dataAPIServer{h}, h.opts...))
 	add(endpointv1connect.NewEndpointServiceHandler(endpointServer{h}, h.opts...))
 	add(operationv1connect.NewOperationServiceHandler(operationServer{h}, h.opts...))
 	add(accessv1connect.NewAccessServiceHandler(accessServer{h}, h.opts...))

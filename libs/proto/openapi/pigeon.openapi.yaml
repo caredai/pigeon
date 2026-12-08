@@ -410,6 +410,40 @@ components:
           title: rules
       title: SetIPAllowlistResponse
       additionalProperties: false
+    pigeon.branch.v1.AdvisorFinding:
+      type: object
+      properties:
+        lint:
+          type: string
+          title: lint
+          description: The lint's name, e.g. rls_disabled_in_public.
+        level:
+          title: level
+          $ref: '#/components/schemas/pigeon.branch.v1.AdvisorFinding.Level'
+        schema:
+          type: string
+          title: schema
+        object:
+          type: string
+          title: object
+          description: The table, view, function or extension; empty for a schema finding.
+        detail:
+          type: string
+          title: detail
+        remediation:
+          type: string
+          title: remediation
+      title: AdvisorFinding
+      additionalProperties: false
+      description: One advisor finding.
+    pigeon.branch.v1.AdvisorFinding.Level:
+      type: string
+      title: Level
+      enum:
+        - LEVEL_UNSPECIFIED
+        - LEVEL_INFO
+        - LEVEL_WARN
+        - LEVEL_ERROR
     pigeon.branch.v1.AnonymizationStatus:
       type: object
       properties:
@@ -662,6 +696,83 @@ components:
              them: an Idempotency-Key replay returns none.
       title: CreateBranchResponse
       additionalProperties: false
+    pigeon.branch.v1.DataAPI:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+        branchId:
+          type: string
+          title: branch_id
+        database:
+          type: string
+          title: database
+        endpointId:
+          type: string
+          title: endpoint_id
+          description: The read_write endpoint it connects to; empty without one.
+        url:
+          type: string
+          title: url
+          description: |-
+            The REST base URL: <base>/<endpoint_id>/<database>/rest/v1. Empty
+             while disabled.
+        providerName:
+          type: string
+          title: provider_name
+        jwksUrls:
+          type: array
+          items:
+            type: string
+          title: jwks_urls
+        jwks:
+          type: string
+          title: jwks
+          format: byte
+          description: The inline JSON Web Key Set, public keys only.
+        jwtAudience:
+          type: string
+          title: jwt_audience
+        schemas:
+          type: array
+          items:
+            type: string
+          title: schemas
+        anonRole:
+          type: string
+          title: anon_role
+        maxRows:
+          type: integer
+          title: max_rows
+          format: int32
+        schemaAutoReload:
+          type: boolean
+          title: schema_auto_reload
+        status:
+          title: status
+          $ref: '#/components/schemas/pigeon.branch.v1.DataAPI.Status'
+        error:
+          type: string
+          title: error
+        createTime:
+          title: create_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updateTime:
+          title: update_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: DataAPI
+      additionalProperties: false
+      description: A branch's Data API.
+    pigeon.branch.v1.DataAPI.Status:
+      type: string
+      title: Status
+      enum:
+        - STATUS_UNSPECIFIED
+        - STATUS_PROVISIONING
+        - STATUS_READY
+        - STATUS_FAILED
+        - STATUS_DISABLED
     pigeon.branch.v1.DeleteBranchRequest:
       type: object
       properties:
@@ -695,6 +806,128 @@ components:
             $ref: '#/components/schemas/pigeon.operation.v1.Operation'
           title: operations
       title: DeleteBranchResponse
+      additionalProperties: false
+    pigeon.branch.v1.DisableDataAPIRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+      title: DisableDataAPIRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.branch.v1.DisableDataAPIResponse:
+      type: object
+      properties:
+        dataApi:
+          title: data_api
+          $ref: '#/components/schemas/pigeon.branch.v1.DataAPI'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: DisableDataAPIResponse
+      additionalProperties: false
+    pigeon.branch.v1.EnableDataAPIRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+        database:
+          type: string
+          title: database
+          maxLength: 63
+          description: The database to serve; may be empty when the branch has exactly one.
+        providerName:
+          type: string
+          title: provider_name
+          maxLength: 64
+          description: A display name for the identity provider.
+        jwksUrls:
+          type: array
+          items:
+            type: string
+            maxLength: 2048
+            format: uri
+          title: jwks_urls
+          maxItems: 4
+          description: |-
+            https URLs of the provider's JSON Web Key Sets, fetched at every
+             apply and refresh.
+        jwks:
+          type: string
+          title: jwks
+          format: byte
+          description: |
+            An inline JSON Web Key Set of public keys (Ed25519, EC or RSA),
+             for providers without a JWKS URL.
+            bytes.max_len = 65536
+        jwtAudience:
+          type: string
+          title: jwt_audience
+          maxLength: 256
+          description: If set, the JWT's aud claim must contain it.
+        schemas:
+          type: array
+          items:
+            type: string
+            maxLength: 63
+            minLength: 1
+          title: schemas
+          maxItems: 16
+          description: Exposed schemas; default public.
+        anonRole:
+          type: string
+          title: anon_role
+          maxLength: 63
+          description: The role of requests without a JWT; default anonymous.
+        maxRows:
+          type: integer
+          title: max_rows
+          maximum: 1000000
+          minimum: 0
+          format: int32
+          description: Caps the rows a request returns; 0 is unlimited.
+        schemaAutoReload:
+          type: boolean
+          title: schema_auto_reload
+          description: |-
+            Reloads the schema cache after every DDL through an event trigger.
+             PostgREST then holds a listening connection, so the endpoint never
+             suspends.
+      title: EnableDataAPIRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+      description: |
+        enable_data_api.keys // give jwks_urls, jwks or both
+    pigeon.branch.v1.EnableDataAPIResponse:
+      type: object
+      properties:
+        dataApi:
+          title: data_api
+          $ref: '#/components/schemas/pigeon.branch.v1.DataAPI'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: EnableDataAPIResponse
       additionalProperties: false
     pigeon.branch.v1.GetAnonymizationStatusRequest:
       type: object
@@ -748,6 +981,56 @@ components:
             $ref: '#/components/schemas/pigeon.endpoint.v1.Endpoint'
           title: endpoints
       title: GetBranchResponse
+      additionalProperties: false
+    pigeon.branch.v1.GetDataAPIAdvisorsRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+      title: GetDataAPIAdvisorsRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.branch.v1.GetDataAPIAdvisorsResponse:
+      type: object
+      properties:
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.branch.v1.AdvisorFinding'
+          title: findings
+      title: GetDataAPIAdvisorsResponse
+      additionalProperties: false
+    pigeon.branch.v1.GetDataAPIRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+      title: GetDataAPIRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.branch.v1.GetDataAPIResponse:
+      type: object
+      properties:
+        dataApi:
+          title: data_api
+          $ref: '#/components/schemas/pigeon.branch.v1.DataAPI'
+      title: GetDataAPIResponse
       additionalProperties: false
     pigeon.branch.v1.GetMaskingRulesRequest:
       type: object
@@ -861,6 +1144,35 @@ components:
          cannot be masked; mask the key they reference, and the references
          follow (the foreign keys cascade updates during the run).
         masking_rule.expression // set exactly one of masking_function and masking_value
+    pigeon.branch.v1.RefreshDataAPIRequest:
+      type: object
+      properties:
+        projectId:
+          type: string
+          title: project_id
+          format: uuid
+        branchId:
+          type: string
+          title: branch_id
+          format: uuid
+      title: RefreshDataAPIRequest
+      required:
+        - projectId
+        - branchId
+      additionalProperties: false
+    pigeon.branch.v1.RefreshDataAPIResponse:
+      type: object
+      properties:
+        dataApi:
+          title: data_api
+          $ref: '#/components/schemas/pigeon.branch.v1.DataAPI'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.operation.v1.Operation'
+          title: operations
+      title: RefreshDataAPIResponse
+      additionalProperties: false
     pigeon.branch.v1.ResetBranchRequest:
       type: object
       properties:
@@ -1448,6 +1760,7 @@ components:
         - ACTION_DELETE_SNAPSHOT
         - ACTION_INITIALIZE_ANONYMIZED_BRANCH
         - ACTION_ANONYMIZE_BRANCH
+        - ACTION_APPLY_DATA_API
     pigeon.operation.v1.GetOperationRequest:
       type: object
       properties:
@@ -3320,6 +3633,263 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/pigeon.snapshot.v1.UpdateBackupScheduleResponse'
+  /v1/projects/{projectId}/branches/{branchId}/data_api:
+    get:
+      tags:
+        - DataAPIService
+      summary: GetDataAPI
+      description: NOT_FOUND when the branch never had a Data API.
+      operationId: pigeon.branch.v1.DataAPIService.GetDataAPI
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.GetDataAPIResponse'
+    put:
+      tags:
+        - DataAPIService
+      summary: EnableDataAPI
+      description: |-
+        Enables or reconfigures the branch's Data API (apply_data_api).
+         FAILED_PRECONDITION when the branch has no read_write endpoint or the
+         project has an IP allowlist.
+      operationId: pigeon.branch.v1.DataAPIService.EnableDataAPI
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                database:
+                  type: string
+                  title: database
+                  maxLength: 63
+                  description: The database to serve; may be empty when the branch has exactly one.
+                providerName:
+                  type: string
+                  title: provider_name
+                  maxLength: 64
+                  description: A display name for the identity provider.
+                jwksUrls:
+                  type: array
+                  items:
+                    type: string
+                    maxLength: 2048
+                    format: uri
+                  title: jwks_urls
+                  maxItems: 4
+                  description: |-
+                    https URLs of the provider's JSON Web Key Sets, fetched at every
+                     apply and refresh.
+                jwks:
+                  type: string
+                  title: jwks
+                  format: byte
+                  description: |
+                    An inline JSON Web Key Set of public keys (Ed25519, EC or RSA),
+                     for providers without a JWKS URL.
+                    bytes.max_len = 65536
+                jwtAudience:
+                  type: string
+                  title: jwt_audience
+                  maxLength: 256
+                  description: If set, the JWT's aud claim must contain it.
+                schemas:
+                  type: array
+                  items:
+                    type: string
+                    maxLength: 63
+                    minLength: 1
+                  title: schemas
+                  maxItems: 16
+                  description: Exposed schemas; default public.
+                anonRole:
+                  type: string
+                  title: anon_role
+                  maxLength: 63
+                  description: The role of requests without a JWT; default anonymous.
+                maxRows:
+                  type: integer
+                  title: max_rows
+                  maximum: 1000000
+                  minimum: 0
+                  format: int32
+                  description: Caps the rows a request returns; 0 is unlimited.
+                schemaAutoReload:
+                  type: boolean
+                  title: schema_auto_reload
+                  description: |-
+                    Reloads the schema cache after every DDL through an event trigger.
+                     PostgREST then holds a listening connection, so the endpoint never
+                     suspends.
+              title: EnableDataAPIRequest
+              additionalProperties: false
+              description: |
+                enable_data_api.keys // give jwks_urls, jwks or both
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.EnableDataAPIResponse'
+    delete:
+      tags:
+        - DataAPIService
+      summary: DisableDataAPI
+      description: |-
+        Stops the Data API and drops its login role. NOT_FOUND when it is not
+         enabled.
+      operationId: pigeon.branch.v1.DataAPIService.DisableDataAPI
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.DisableDataAPIResponse'
+  /v1/projects/{projectId}/branches/{branchId}/data_api/advisors:
+    get:
+      tags:
+        - DataAPIService
+      summary: GetDataAPIAdvisors
+      description: |-
+        Runs the security advisor lints over the exposed schemas: tables
+         without Row-Level Security, permissive policies, SECURITY DEFINER
+         views and functions, missing grants. Wakes the endpoint.
+      operationId: pigeon.branch.v1.DataAPIService.GetDataAPIAdvisors
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.GetDataAPIAdvisorsResponse'
+  /v1/projects/{projectId}/branches/{branchId}/data_api/refresh:
+    post:
+      tags:
+        - DataAPIService
+      summary: RefreshDataAPI
+      description: |-
+        Fetches the JWKS URLs again and reloads PostgREST's schema cache, for
+         example after DDL without schema_auto_reload. NOT_FOUND when it is
+         not enabled.
+      operationId: pigeon.branch.v1.DataAPIService.RefreshDataAPI
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: project_id
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: branch_id
+            format: uuid
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.branch.v1.RefreshDataAPIResponse'
   /v1/projects/{projectId}/branches/{branchId}/databases:
     get:
       tags:
@@ -4752,6 +5322,18 @@ tags:
        succeeded and while it runs. It has no Time Travel, cannot be reset or
        restored, and is a parent or restore source only at its head once
        anonymized.
+  - name: DataAPIService
+    description: |-
+      The managed Data API (architecture §4.7): a PostgREST per branch that
+       serves one database over HTTP. Requests carry JWTs from the project's
+       identity provider; PostgREST verifies them against the provider's JSON
+       Web Key Set and switches to the role in their role claim
+       ("authenticated" for signed-in users, the anonymous role otherwise),
+       so Row-Level Security decides what each user sees. pg_session_jwt's
+       auth.user_id() returns the token's sub claim inside policies.
+
+       It connects through the proxy to the branch's read_write endpoint, so
+       it wakes a suspended compute. It excludes the project's IP allowlist.
   - name: ProjectService
   - name: TelemetryService
     description: |-

@@ -6,13 +6,13 @@ import (
 )
 
 func TestOperationStatus(t *testing.T) {
-	terminal := []OperationStatus{OperationFinished, OperationSkipped, OperationFailed, OperationError, OperationCancelled}
+	terminal := []OperationStatus{OperationFinished, OperationSkipped, OperationFailed, OperationCancelled}
 	for _, s := range terminal {
 		if !s.IsTerminal() {
 			t.Errorf("%s should be terminal", s)
 		}
 	}
-	for _, s := range []OperationStatus{OperationScheduling, OperationRunning, OperationCancelling} {
+	for _, s := range []OperationStatus{OperationScheduling, OperationRunning, OperationError, OperationCancelling} {
 		if s.IsTerminal() {
 			t.Errorf("%s should not be terminal", s)
 		}

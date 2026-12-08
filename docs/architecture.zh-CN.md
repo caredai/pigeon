@@ -223,7 +223,7 @@ Project (1:1 Neon Tenant, pg_version 创建后不可变且当前只接受 19, re
 
 ### 4.3 Operation 与并发控制
 
-- 所有异步变更（创建分支、启动/挂起 Compute、Restore、归档/解档、应用配置、删除租户等）均生成一条 `Operation`，字段至少包括：`id`、`project_id`、`branch_id`、`endpoint_id`、`action`、`status`、`error`、`created_at`、`updated_at`。终态：成功 `finished`/`skipped`，失败 `failed`/`error`/`cancelled`。
+- 所有异步变更（创建分支、启动/挂起 Compute、Restore、归档/解档、应用配置、删除租户等）均生成一条 `Operation`，字段至少包括：`id`、`project_id`、`branch_id`、`endpoint_id`、`action`、`status`、`error`、`created_at`、`updated_at`。终态：成功 `finished`/`skipped`，失败 `failed`/`cancelled`。`error` 表示某次尝试失败，作业执行器会重试（`error → running`）或放弃（`error → failed`）；它与 `scheduling`、`running`、`cancelling` 一样属于未完成状态，继续持有 Operation 的锁。
 - 写 RPC 同步返回资源当前视图及其触发的 Operation 列表（与 Neon `operations` 字段对齐），上层平台可轮询或订阅 Operation webhook。
 - **资源锁**：同一项目/分支上存在未结束的冲突 Operation 时，新的冲突写请求返回 `ABORTED`（REST 映射为 `423 Locked`），客户端指数退避重试；锁粒度与冲突矩阵在 `control` 中集中定义。
 - `Idempotency-Key` 负责请求级去重，Operation 负责执行级状态；二者都写在同一 PG 事务中，River 任务以 Operation ID 作为唯一键。

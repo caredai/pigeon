@@ -24,10 +24,13 @@ const (
 )
 
 // IsTerminal reports whether s is final: finished and skipped are success,
-// failed, error and cancelled are failure.
+// failed and cancelled are failure. error is not final: an attempt failed
+// and the job runner will retry it (error → running) or give up
+// (error → failed). Unfinished Operations (scheduling, running, error,
+// cancelling) hold their locks.
 func (s OperationStatus) IsTerminal() bool {
 	switch s {
-	case OperationFinished, OperationSkipped, OperationFailed, OperationError, OperationCancelled:
+	case OperationFinished, OperationSkipped, OperationFailed, OperationCancelled:
 		return true
 	}
 	return false
@@ -39,11 +42,12 @@ func (s OperationStatus) IsSuccess() bool {
 }
 
 // operationTransitions lists the allowed status changes. Running Operations
-// may be retried (error → running) by the job runner; terminal success and
-// failure are final.
+// may be retried (error → running) by the job runner, and a handler may find
+// mid-run that there is nothing to do (running → skipped); terminal success
+// and failure are final.
 var operationTransitions = map[OperationStatus][]OperationStatus{
 	OperationScheduling: {OperationRunning, OperationSkipped, OperationCancelling, OperationCancelled},
-	OperationRunning:    {OperationFinished, OperationFailed, OperationError, OperationCancelling},
+	OperationRunning:    {OperationFinished, OperationSkipped, OperationFailed, OperationError, OperationCancelling},
 	OperationError:      {OperationRunning, OperationFailed, OperationCancelled},
 	OperationCancelling: {OperationCancelled, OperationFinished, OperationFailed},
 }

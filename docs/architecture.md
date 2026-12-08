@@ -223,7 +223,7 @@ Project (1:1 Neon Tenant, pg_version immutable after creation and currently 19 o
 
 ### 4.3 Operations & Concurrency Control
 
-- Every asynchronous mutation (create branch, start/suspend compute, restore, archive/unarchive, apply config, delete tenant, etc.) creates an `Operation` with at least `id`, `project_id`, `branch_id`, `endpoint_id`, `action`, `status`, `error`, `created_at`, `updated_at`. Terminal states: success `finished`/`skipped`; failure `failed`/`error`/`cancelled`.
+- Every asynchronous mutation (create branch, start/suspend compute, restore, archive/unarchive, apply config, delete tenant, etc.) creates an `Operation` with at least `id`, `project_id`, `branch_id`, `endpoint_id`, `action`, `status`, `error`, `created_at`, `updated_at`. Terminal states: success `finished`/`skipped`; failure `failed`/`cancelled`. `error` means an attempt failed and the job runner will retry it (`error → running`) or give up (`error → failed`); like `scheduling`, `running` and `cancelling`, it is unfinished and holds the Operation's locks.
 - Write RPCs synchronously return the current resource view plus the Operations they triggered (matching Neon's `operations` field); upstream platforms poll or subscribe to Operation webhooks.
 - **Resource locks**: While a conflicting Operation on the same project/branch is unfinished, new conflicting writes return `ABORTED` (mapped to `423 Locked` in REST) and clients retry with exponential backoff. Lock granularity and the conflict matrix are defined centrally in `control`.
 - `Idempotency-Key` deduplicates requests; Operations track execution state. Both are written in the same PG transaction, and River jobs use the Operation ID as their unique key.

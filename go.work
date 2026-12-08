@@ -4,6 +4,7 @@ use (
 	./apps/server
 	./libs/computeplan
 	./libs/core
+	./libs/crypto
 	./libs/neon
 	./libs/pgident
 	./libs/proto

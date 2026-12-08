@@ -1,0 +1,118 @@
+package crypto
+
+import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Verifiers PostgreSQL 18 stored for these passwords (CREATE ROLE ...
+// PASSWORD, scram_iterations 4096), recomputed here from the same salt.
+func TestSCRAMVerifierMatchesPostgres(t *testing.T) {
+	for _, c := range []struct{ password, want string }{
+		{"pencil", "SCRAM-SHA-256$4096:fqUSAfV3+R83h6Nkzetkmw==$bQp8W4E7WTnTUjmoDmVVXpi9aWPj9wniezbcDJD4L1U=:gXqqdtDolw+sQMpHiV+PNTcGp6s+Ot/6Ow3697k9q3s="},
+		{"Tr0ub4dour&3 x~", "SCRAM-SHA-256$4096:QD/83+bOd7E4lDG8aWlEeQ==$5BT5m35GMaG4oGD/NJKjRscOWT3/P0Y5Nf1W/1crfHE=:MBbvK8+cy2dyMX4gIj8xNNEjbHEQ6ZpbGpL7srLArqw="},
+	} {
+		saltB64 := strings.Split(strings.Split(c.want, "$")[1], ":")[1]
+		salt, err := base64.StdEncoding.DecodeString(saltB64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := scramVerifier(c.password, salt, 4096)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != c.want {
+			t.Errorf("%q:\n got %s\nwant %s", c.password, got, c.want)
+		}
+		if err := ValidateSCRAMVerifier(got); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := SCRAMVerifier("pässword"); err == nil {
+		t.Error("non-ASCII password accepted")
+	}
+	for _, bad := range []string{"md5abc", "SCRAM-SHA-256$x:AA==$AA==:AA==", "SCRAM-SHA-256$4096:AA==$AA==:AA=="} {
+		if ValidateSCRAMVerifier(bad) == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestGeneratePassword(t *testing.T) {
+	a, b := GeneratePassword(), GeneratePassword()
+	if len(a) != PasswordLength || a == b || !IsPrintableASCII(a) || strings.ContainsAny(a, " $:") {
+		t.Fatalf("%q %q", a, b)
+	}
+}
+
+func TestSignAndVerify(t *testing.T) {
+	s, err := GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_800_000_000, 0)
+	tok, err := s.ComputeToken("compute-1", now, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Header names the algorithm Neon expects and the key.
+	var header map[string]string
+	h, _ := b64url.DecodeString(strings.Split(tok, ".")[0])
+	if err := json.Unmarshal(h, &header); err != nil || header["alg"] != "EdDSA" || header["kid"] != s.KeyID() {
+		t.Fatalf("header %v", header)
+	}
+	var claims ComputeClaims
+	jwks := JWKS{Keys: []JWK{s.JWK()}}
+	if err := Verify(tok, jwks, &claims); err != nil {
+		t.Fatal(err)
+	}
+	if claims.ComputeID != "compute-1" || claims.Audience[0] != "compute" || claims.ExpiresAt != now.Add(time.Hour).Unix() {
+		t.Fatalf("%+v", claims)
+	}
+	other, _ := GenerateSigner()
+	if Verify(tok, JWKS{Keys: []JWK{other.JWK()}}, &claims) == nil {
+		t.Fatal("verified with the wrong key")
+	}
+	if _, err := s.ComputeToken("", now, time.Hour); err == nil {
+		t.Fatal("empty compute ID")
+	}
+
+	st, err := s.StorageToken("pageserverapi", now, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sc map[string]any
+	if err := Verify(st, jwks, &sc); err != nil || sc["scope"] != "pageserverapi" {
+		t.Fatalf("%v %v", sc, err)
+	}
+	// The JWKS shape compute_ctl's jsonwebtoken::jwk::JwkSet parses.
+	b, _ := json.Marshal(jwks)
+	if !strings.Contains(string(b), `"kty":"OKP","crv":"Ed25519"`) {
+		t.Fatal(string(b))
+	}
+}
+
+func TestSignerPEM(t *testing.T) {
+	// openssl genpkey -algorithm ed25519
+	const keyPEM = `-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIHnfu8zgJ48HW8+r0vh7RmqxZvaL6hCv/I8M6S6HZmOD
+-----END PRIVATE KEY-----
+`
+	s, err := ParseSignerPEM([]byte(keyPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(s.PublicKeyPEM()), "-----BEGIN PUBLIC KEY-----") {
+		t.Fatal("public key PEM")
+	}
+	if len(s.key) != ed25519.PrivateKeySize {
+		t.Fatal("key size")
+	}
+	if _, err := ParseSignerPEM([]byte("junk")); err == nil {
+		t.Fatal("parsed junk")
+	}
+}

@@ -1,0 +1,10 @@
+# Pinned toolchain (architecture §2). `mise install` sets it up.
+[tools]
+go = "1.27.2"
+node = "26.14.0"
+pnpm = "12.26.0"
+buf = "1.73.0"
+sqlc = "1.31.1"
+atlas = "1.0.1"
+golangci-lint = "2.14.0"
+helm = "4.0.4"

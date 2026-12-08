@@ -1,0 +1,109 @@
+# golangci-lint v2. Layering follows architecture §3.1.
+version: "2"
+
+run:
+  go: "1.27"
+
+linters:
+  default: standard
+  enable:
+    - depguard
+    - errorlint
+    - misspell
+    - nolintlint
+    - revive
+    - unconvert
+  settings:
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+    depguard:
+      rules:
+        # Pure libraries: standard library only.
+        pure:
+          files:
+            - "**/libs/computeplan/**"
+            - "**/libs/pgident/**"
+          list-mode: lax
+          deny:
+            - pkg: github.com/caredai/pigeon
+              desc: computeplan and pgident are pure libraries and import no other Pigeon module
+        # core: domain models and ports; no infrastructure.
+        core:
+          files:
+            - "**/libs/core/**"
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/caredai/pigeon/libs/computeplan
+            - github.com/caredai/pigeon/libs/pgident
+        # control: application services over core ports.
+        control:
+          files:
+            - "**/libs/control/**"
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/caredai/pigeon/libs/core
+            - github.com/caredai/pigeon/libs/computeplan
+            - github.com/caredai/pigeon/libs/pgident
+        # Infrastructure modules implement core ports and never import each
+        # other, control, or apps.
+        infra:
+          files:
+            - "**/libs/neon/**"
+            - "**/libs/runtime/**"
+            - "**/libs/store/**"
+            - "**/libs/jobs/**"
+            - "**/libs/metering/**"
+            - "**/libs/webhooks/**"
+            - "**/libs/cache/**"
+            - "**/libs/crypto/**"
+          list-mode: lax
+          deny:
+            - pkg: github.com/caredai/pigeon/apps
+              desc: only apps/server is a composition root
+            - pkg: github.com/caredai/pigeon/libs/control
+              desc: infrastructure implements core ports; control depends on core, not on infrastructure
+            - pkg: github.com/caredai/pigeon/libs/neon
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/runtime
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/store
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/jobs
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/metering
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/webhooks
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/cache
+              desc: infrastructure modules do not import each other
+            - pkg: github.com/caredai/pigeon/libs/crypto
+              desc: infrastructure modules do not import each other
+        # Nothing but apps/* imports apps/*.
+        libs:
+          files:
+            - "**/libs/**"
+          list-mode: lax
+          deny:
+            - pkg: github.com/caredai/pigeon/apps
+              desc: libraries never import applications
+  exclusions:
+    generated: strict
+    presets:
+      - std-error-handling
+    paths:
+      - libs/proto/gen
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/caredai/pigeon
+  exclusions:
+    generated: strict

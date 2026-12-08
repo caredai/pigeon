@@ -1,0 +1,5 @@
+packages:
+  - tools/nx-go
+# nx's postinstall only prepares the cloud client; Pigeon does not use Nx Cloud.
+allowBuilds:
+  nx: false

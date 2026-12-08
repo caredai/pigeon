@@ -1,0 +1,9 @@
+{
+  "name": "pigeon",
+  "private": true,
+  "description": "Task orchestration only: Nx runs Go, buf and lint targets. No application TypeScript.",
+  "packageManager": "pnpm@12.26.0",
+  "devDependencies": {
+    "nx": "24.1.1"
+  }
+}

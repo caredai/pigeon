@@ -1,0 +1,8 @@
+node_modules/
+.nx/
+dist/
+bin/
+*.test
+*.out
+.env
+.env.*

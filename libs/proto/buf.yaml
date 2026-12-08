@@ -1,0 +1,16 @@
+# Pigeon's open contract: the single source of truth for the control API and
+# metering payloads (architecture §1.3, §5.2).
+version: v2
+modules:
+  - path: .
+    excludes:
+      - gen
+deps:
+  - buf.build/bufbuild/protovalidate
+  - buf.build/googleapis/googleapis
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

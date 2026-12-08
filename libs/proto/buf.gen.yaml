@@ -1,0 +1,21 @@
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/caredai/pigeon/libs/proto/gen
+  disable:
+    - module: buf.build/bufbuild/protovalidate
+    - module: buf.build/googleapis/googleapis
+plugins:
+  # Generators are pinned as tools in go.mod.
+  - local: [go, tool, protoc-gen-go]
+    out: gen
+    opt:
+      - paths=source_relative
+      - default_api_level=API_OPAQUE
+  - local: [go, tool, protoc-gen-connect-go]
+    out: gen
+    opt:
+      - paths=source_relative
+      - simple

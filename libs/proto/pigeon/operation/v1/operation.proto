@@ -1,0 +1,95 @@
+edition = "2023";
+
+package pigeon.operation.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+// An Operation is one asynchronous mutation of data-plane state (AIP-151).
+// Write RPCs return the Operations they start; clients poll them or receive
+// Operation webhooks. Operations are also the audit log.
+message Operation {
+  // UUIDv7.
+  string id = 1;
+  string project_id = 2;
+  // Empty when the Operation does not target a branch.
+  string branch_id = 3;
+  // Empty when the Operation does not target an endpoint.
+  string endpoint_id = 4;
+  Action action = 5;
+  Status status = 6;
+  // Set when status is FAILED or ERROR.
+  string error = 7;
+  google.protobuf.Timestamp create_time = 8;
+  google.protobuf.Timestamp update_time = 9;
+}
+
+// Terminal states: FINISHED and SKIPPED are success; FAILED, ERROR and
+// CANCELLED are failure.
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  STATUS_SCHEDULING = 1;
+  STATUS_RUNNING = 2;
+  STATUS_FINISHED = 3;
+  STATUS_SKIPPED = 4;
+  STATUS_FAILED = 5;
+  STATUS_ERROR = 6;
+  STATUS_CANCELLING = 7;
+  STATUS_CANCELLED = 8;
+}
+
+enum Action {
+  ACTION_UNSPECIFIED = 0;
+  ACTION_CREATE_TIMELINE = 1;
+  ACTION_DELETE_TIMELINE = 2;
+  ACTION_START_COMPUTE = 3;
+  ACTION_SUSPEND_COMPUTE = 4;
+  ACTION_RESTART_COMPUTE = 5;
+  ACTION_APPLY_CONFIG = 6;
+  ACTION_RESTORE_BRANCH = 7;
+  ACTION_DETACH_ANCESTOR = 8;
+  ACTION_ARCHIVE_TIMELINE = 9;
+  ACTION_UNARCHIVE_TIMELINE = 10;
+  ACTION_TENANT_CONFIG = 11;
+  ACTION_DELETE_TENANT = 12;
+  ACTION_SUSPEND_PROJECT = 13;
+  ACTION_IMPORT_PGDATA = 14;
+  ACTION_CREATE_SCHEMA_ONLY_BRANCH = 15;
+}
+
+service OperationService {
+  rpc GetOperation(GetOperationRequest) returns (GetOperationResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/operations/{operation_id}"};
+  }
+  rpc ListOperations(ListOperationsRequest) returns (ListOperationsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/projects/{project_id}/operations"};
+  }
+}
+
+message GetOperationRequest {
+  string project_id = 1 [(buf.validate.field).required = true];
+  string operation_id = 2 [(buf.validate.field).string.uuid = true];
+}
+
+message GetOperationResponse {
+  Operation operation = 1;
+}
+
+message ListOperationsRequest {
+  string project_id = 1 [(buf.validate.field).required = true];
+  // At most 1000; 0 means the server default.
+  int32 page_size = 2 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 1000
+  }];
+  string page_token = 3;
+}
+
+message ListOperationsResponse {
+  // Newest first.
+  repeated Operation operations = 1;
+  string next_page_token = 2;
+}

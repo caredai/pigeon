@@ -121,6 +121,7 @@ type Timeline struct {
 	AncestorTimelineID *string
 	AncestorLsn        *int64
 	Archived           bool
+	State              string
 	CreatedAt          time.Time
 	DeletedAt          *time.Time
 }

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/pgident"
 )
 
 // Store is an in-memory core.Store.
@@ -226,6 +227,14 @@ func (s *Store) SetIPAllowRules(projectID string, rules []core.IPAllowRule) {
 	s.state.ipRules[projectID] = slices.Clone(rules)
 }
 
+// Timeline returns a timeline as stored, including a deleted one.
+func (s *Store) Timeline(id pgident.TimelineID) (core.Timeline, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.state.timelines[id.String()]
+	return t, ok
+}
+
 // Endpoint returns an endpoint as stored, including a deleted one.
 func (s *Store) Endpoint(id string) (core.Endpoint, bool) {
 	s.mu.Lock()
@@ -345,7 +354,64 @@ func (tx *Tx) CreateTimeline(_ context.Context, t *core.Timeline) error {
 	if _, ok := tx.st.projects[t.ProjectID]; !ok {
 		return notFound("project", t.ProjectID)
 	}
-	tx.st.timelines[t.ID.String()] = *t
+	c := *t
+	c.State, c.DeletedAt = core.TimelineCreating, nil
+	if c.AncestorTimelineID.IsZero() {
+		c.AncestorLsn = 0
+	}
+	tx.st.timelines[t.ID.String()] = c
+	return nil
+}
+
+// GetTimeline implements core.Tx.
+func (tx *Tx) GetTimeline(_ context.Context, id pgident.TimelineID) (core.Timeline, error) {
+	t, ok := tx.st.timelines[id.String()]
+	if !ok {
+		return core.Timeline{}, notFound("timeline", id.String())
+	}
+	return t, nil
+}
+
+// MarkTimelineReady implements core.Tx.
+func (tx *Tx) MarkTimelineReady(_ context.Context, id pgident.TimelineID, ancestorLsn pgident.Lsn) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	t, ok := tx.st.timelines[id.String()]
+	if !ok {
+		return notFound("timeline", id.String())
+	}
+	t.State = core.TimelineReady
+	if !t.AncestorTimelineID.IsZero() {
+		t.AncestorLsn = ancestorLsn
+	}
+	tx.st.timelines[id.String()] = t
+	return nil
+}
+
+// MarkTimelineDeleted implements core.Tx.
+func (tx *Tx) MarkTimelineDeleted(_ context.Context, id pgident.TimelineID, at time.Time) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	if t, ok := tx.st.timelines[id.String()]; ok && t.DeletedAt == nil {
+		t.DeletedAt = &at
+		tx.st.timelines[id.String()] = t
+	}
+	return nil
+}
+
+// MarkProjectTimelinesDeleted implements core.Tx.
+func (tx *Tx) MarkProjectTimelinesDeleted(_ context.Context, projectID string, at time.Time) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	for id, t := range tx.st.timelines {
+		if t.ProjectID == projectID && t.DeletedAt == nil {
+			t.DeletedAt = &at
+			tx.st.timelines[id] = t
+		}
+	}
 	return nil
 }
 
@@ -385,6 +451,15 @@ func (tx *Tx) GetBranch(_ context.Context, id string) (core.Branch, error) {
 		return core.Branch{}, notFound("branch", id)
 	}
 	return b, nil
+}
+
+// GetBranchWithDeleted implements core.Tx.
+func (tx *Tx) GetBranchWithDeleted(_ context.Context, id string) (core.Branch, bool, error) {
+	b, ok := tx.st.branches[id]
+	if !ok {
+		return core.Branch{}, false, notFound("branch", id)
+	}
+	return b, tx.st.branchDel[id], nil
 }
 
 // ListBranches implements core.Tx.

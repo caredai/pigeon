@@ -5,12 +5,29 @@ VALUES (@timeline_id, @project_id, @ancestor_timeline_id, @ancestor_lsn, @create
 -- name: GetTimeline :one
 SELECT * FROM timelines WHERE timeline_id = @timeline_id;
 
+-- ancestor_lsn is only set for a branch-mode timeline (the CHECK keeps it
+-- NULL on a root).
+-- name: MarkTimelineReady :execrows
+UPDATE timelines
+SET state = 'ready',
+    ancestor_lsn = CASE WHEN ancestor_timeline_id IS NULL THEN NULL ELSE @ancestor_lsn::bigint END
+WHERE timeline_id = @timeline_id;
+
+-- name: MarkTimelineDeleted :execrows
+UPDATE timelines SET deleted_at = @deleted_at WHERE timeline_id = @timeline_id AND deleted_at IS NULL;
+
+-- name: MarkProjectTimelinesDeleted :execrows
+UPDATE timelines SET deleted_at = @deleted_at WHERE project_id = @project_id AND deleted_at IS NULL;
+
 -- name: CreateBranch :exec
 INSERT INTO branches (id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, expires_at, ttl_seconds, created_at, updated_at)
 VALUES (@id, @project_id, @name, @kind, @parent_id, @current_timeline_id, @is_default, @protected, @expires_at, @ttl_seconds, @created_at, @created_at);
 
 -- name: GetBranch :one
 SELECT * FROM branches WHERE id = @id AND deleted_at IS NULL;
+
+-- name: GetBranchWithDeleted :one
+SELECT * FROM branches WHERE id = @id;
 
 -- name: ListBranches :many
 SELECT * FROM branches WHERE project_id = @project_id AND deleted_at IS NULL ORDER BY id;

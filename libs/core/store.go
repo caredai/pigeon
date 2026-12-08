@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/caredai/pigeon/libs/pgident"
 )
 
 // ErrNotFound is returned by Store when a resource does not exist (or is
@@ -49,14 +51,28 @@ type Tx interface {
 	// SoftDeleteProject sets deleted_at on a live project.
 	SoftDeleteProject(ctx context.Context, id string, at time.Time) error
 
-	// CreateTimeline inserts t.
+	// CreateTimeline inserts t in TimelineCreating.
 	CreateTimeline(ctx context.Context, t *Timeline) error
+	// GetTimeline returns a timeline, including a deleted one.
+	GetTimeline(ctx context.Context, id pgident.TimelineID) (Timeline, error)
+	// MarkTimelineReady moves a timeline to TimelineReady and records the
+	// branch point storage chose (ignored for a root timeline).
+	MarkTimelineReady(ctx context.Context, id pgident.TimelineID, ancestorLsn pgident.Lsn) error
+	// MarkTimelineDeleted sets deleted_at on a timeline not deleted yet.
+	MarkTimelineDeleted(ctx context.Context, id pgident.TimelineID, at time.Time) error
+	// MarkProjectTimelinesDeleted sets deleted_at on every timeline of a
+	// project not deleted yet.
+	MarkProjectTimelinesDeleted(ctx context.Context, projectID string, at time.Time) error
 
 	// CreateBranch inserts b. A taken name or a second default branch
 	// returns ErrAlreadyExists.
 	CreateBranch(ctx context.Context, b *Branch) error
 	// GetBranch returns a live branch.
 	GetBranch(ctx context.Context, id string) (Branch, error)
+	// GetBranchWithDeleted returns a branch, including a soft-deleted
+	// one, and whether it is deleted. Operation handlers use it: a
+	// deleted branch's storage is still theirs to clean up.
+	GetBranchWithDeleted(ctx context.Context, id string) (Branch, bool, error)
 	// ListBranches returns a project's live branches in ID order.
 	ListBranches(ctx context.Context, projectID string) ([]Branch, error)
 	// CountBranches counts a project's live branches.

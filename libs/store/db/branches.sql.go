@@ -118,8 +118,34 @@ func (q *Queries) GetBranch(ctx context.Context, id uuid.UUID) (Branch, error) {
 	return i, err
 }
 
+const getBranchWithDeleted = `-- name: GetBranchWithDeleted :one
+SELECT id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, archived, expires_at, ttl_seconds, created_at, updated_at, deleted_at FROM branches WHERE id = $1
+`
+
+func (q *Queries) GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branch, error) {
+	row := q.db.QueryRow(ctx, getBranchWithDeleted, id)
+	var i Branch
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Name,
+		&i.Kind,
+		&i.ParentID,
+		&i.CurrentTimelineID,
+		&i.IsDefault,
+		&i.Protected,
+		&i.Archived,
+		&i.ExpiresAt,
+		&i.TtlSeconds,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const getTimeline = `-- name: GetTimeline :one
-SELECT timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, archived, created_at, deleted_at FROM timelines WHERE timeline_id = $1
+SELECT timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, archived, state, created_at, deleted_at FROM timelines WHERE timeline_id = $1
 `
 
 func (q *Queries) GetTimeline(ctx context.Context, timelineID string) (Timeline, error) {
@@ -131,6 +157,7 @@ func (q *Queries) GetTimeline(ctx context.Context, timelineID string) (Timeline,
 		&i.AncestorTimelineID,
 		&i.AncestorLsn,
 		&i.Archived,
+		&i.State,
 		&i.CreatedAt,
 		&i.DeletedAt,
 	)
@@ -220,6 +247,62 @@ func (q *Queries) ListExpiredBranches(ctx context.Context, arg ListExpiredBranch
 		return nil, err
 	}
 	return items, nil
+}
+
+const markProjectTimelinesDeleted = `-- name: MarkProjectTimelinesDeleted :execrows
+UPDATE timelines SET deleted_at = $1 WHERE project_id = $2 AND deleted_at IS NULL
+`
+
+type MarkProjectTimelinesDeletedParams struct {
+	DeletedAt *time.Time
+	ProjectID uuid.UUID
+}
+
+func (q *Queries) MarkProjectTimelinesDeleted(ctx context.Context, arg MarkProjectTimelinesDeletedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markProjectTimelinesDeleted, arg.DeletedAt, arg.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markTimelineDeleted = `-- name: MarkTimelineDeleted :execrows
+UPDATE timelines SET deleted_at = $1 WHERE timeline_id = $2 AND deleted_at IS NULL
+`
+
+type MarkTimelineDeletedParams struct {
+	DeletedAt  *time.Time
+	TimelineID string
+}
+
+func (q *Queries) MarkTimelineDeleted(ctx context.Context, arg MarkTimelineDeletedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markTimelineDeleted, arg.DeletedAt, arg.TimelineID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markTimelineReady = `-- name: MarkTimelineReady :execrows
+UPDATE timelines
+SET state = 'ready',
+    ancestor_lsn = CASE WHEN ancestor_timeline_id IS NULL THEN NULL ELSE $1::bigint END
+WHERE timeline_id = $2
+`
+
+type MarkTimelineReadyParams struct {
+	AncestorLsn int64
+	TimelineID  string
+}
+
+// ancestor_lsn is only set for a branch-mode timeline (the CHECK keeps it
+// NULL on a root).
+func (q *Queries) MarkTimelineReady(ctx context.Context, arg MarkTimelineReadyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markTimelineReady, arg.AncestorLsn, arg.TimelineID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const softDeleteBranch = `-- name: SoftDeleteBranch :execrows

@@ -137,6 +137,24 @@ type Timeline struct {
 	ID                 pgident.TimelineID
 	ProjectID          string
 	AncestorTimelineID pgident.TimelineID // zero for a root timeline
-	AncestorLsn        pgident.Lsn
-	CreatedAt          time.Time
+	// AncestorLsn is the branch point. Zero on a branch-mode timeline
+	// means the parent's head; create_timeline records the LSN the
+	// pageserver chose.
+	AncestorLsn pgident.Lsn
+	State       TimelineState
+	CreatedAt   time.Time
+	// DeletedAt is set once delete_timeline (or delete_tenant) removed
+	// the timeline from storage.
+	DeletedAt *time.Time
 }
+
+// TimelineState says whether a timeline exists in storage.
+type TimelineState string
+
+const (
+	// TimelineCreating: recorded in the metadata store; create_timeline
+	// has not created it in storage yet.
+	TimelineCreating TimelineState = "creating"
+	// TimelineReady: created in storage, AncestorLsn resolved.
+	TimelineReady TimelineState = "ready"
+)

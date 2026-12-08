@@ -359,6 +359,55 @@ func (t *Tx) CreateTimeline(ctx context.Context, tl *core.Timeline) error {
 	return mapErr(t.q.CreateTimeline(ctx, arg), "create timeline %s", tl.ID)
 }
 
+// GetTimeline implements core.Tx.
+func (t *Tx) GetTimeline(ctx context.Context, id pgident.TimelineID) (core.Timeline, error) {
+	r, err := t.q.GetTimeline(ctx, id.String())
+	if err != nil {
+		return core.Timeline{}, mapErr(err, "timeline %s", id)
+	}
+	tl := core.Timeline{
+		ID:        id,
+		ProjectID: r.ProjectID.String(),
+		State:     core.TimelineState(r.State),
+		CreatedAt: utc(r.CreatedAt),
+		DeletedAt: utcPtr(r.DeletedAt),
+	}
+	if r.AncestorTimelineID != nil {
+		if tl.AncestorTimelineID, err = pgident.ParseTimelineID(*r.AncestorTimelineID); err != nil {
+			return core.Timeline{}, fmt.Errorf("store: timeline %s: %w", id, err)
+		}
+	}
+	if r.AncestorLsn != nil {
+		tl.AncestorLsn = pgident.Lsn(*r.AncestorLsn)
+	}
+	return tl, nil
+}
+
+// MarkTimelineReady implements core.Tx.
+func (t *Tx) MarkTimelineReady(ctx context.Context, id pgident.TimelineID, ancestorLsn pgident.Lsn) error {
+	n, err := t.q.MarkTimelineReady(ctx, db.MarkTimelineReadyParams{
+		TimelineID: id.String(), AncestorLsn: int64(ancestorLsn),
+	})
+	return affected(n, err, "timeline %s", id)
+}
+
+// MarkTimelineDeleted implements core.Tx. Marking a timeline that is
+// already deleted changes nothing.
+func (t *Tx) MarkTimelineDeleted(ctx context.Context, id pgident.TimelineID, at time.Time) error {
+	_, err := t.q.MarkTimelineDeleted(ctx, db.MarkTimelineDeletedParams{TimelineID: id.String(), DeletedAt: &at})
+	return mapErr(err, "delete timeline %s", id)
+}
+
+// MarkProjectTimelinesDeleted implements core.Tx.
+func (t *Tx) MarkProjectTimelinesDeleted(ctx context.Context, projectID string, at time.Time) error {
+	pid, err := parseID("project", projectID)
+	if err != nil {
+		return err
+	}
+	_, err = t.q.MarkProjectTimelinesDeleted(ctx, db.MarkProjectTimelinesDeletedParams{ProjectID: pid, DeletedAt: &at})
+	return mapErr(err, "delete timelines of project %s", projectID)
+}
+
 func toBranch(r db.Branch) (core.Branch, error) {
 	tl, err := pgident.ParseTimelineID(r.CurrentTimelineID)
 	if err != nil {
@@ -424,6 +473,20 @@ func (t *Tx) GetBranch(ctx context.Context, id string) (core.Branch, error) {
 		return core.Branch{}, mapErr(err, "branch %s", id)
 	}
 	return toBranch(r)
+}
+
+// GetBranchWithDeleted implements core.Tx.
+func (t *Tx) GetBranchWithDeleted(ctx context.Context, id string) (core.Branch, bool, error) {
+	uid, err := parseID("branch", id)
+	if err != nil {
+		return core.Branch{}, false, err
+	}
+	r, err := t.q.GetBranchWithDeleted(ctx, uid)
+	if err != nil {
+		return core.Branch{}, false, mapErr(err, "branch %s", id)
+	}
+	b, err := toBranch(r)
+	return b, r.DeletedAt != nil, err
 }
 
 // ListBranches implements core.Tx.

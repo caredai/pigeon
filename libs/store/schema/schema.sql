@@ -34,6 +34,9 @@ CREATE TABLE timelines (
     ancestor_timeline_id text        REFERENCES timelines (timeline_id),
     ancestor_lsn         bigint      CHECK (ancestor_lsn >= 0),
     archived             boolean     NOT NULL DEFAULT false,
+    -- creating: recorded, not yet created in storage; ready: created by
+    -- the create_timeline Operation. deleted_at marks it gone from storage.
+    state                text        NOT NULL DEFAULT 'creating' CHECK (state IN ('creating', 'ready')),
     created_at           timestamptz NOT NULL,
     deleted_at           timestamptz,
     CHECK ((ancestor_timeline_id IS NULL) = (ancestor_lsn IS NULL))

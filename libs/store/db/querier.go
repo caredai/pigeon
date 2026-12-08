@@ -25,6 +25,7 @@ type Querier interface {
 	CreateProject(ctx context.Context, arg CreateProjectParams) error
 	CreateTimeline(ctx context.Context, arg CreateTimelineParams) error
 	GetBranch(ctx context.Context, id uuid.UUID) (Branch, error)
+	GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branch, error)
 	GetEndpoint(ctx context.Context, id string) (Endpoint, error)
 	GetEndpointByComputeID(ctx context.Context, computeID *string) (Endpoint, error)
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
@@ -55,6 +56,11 @@ type Querier interface {
 	ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, error)
 	ListRunningEndpoints(ctx context.Context) ([]Endpoint, error)
 	ListUnfinishedOperations(ctx context.Context, projectID uuid.UUID) ([]Operation, error)
+	MarkProjectTimelinesDeleted(ctx context.Context, arg MarkProjectTimelinesDeletedParams) (int64, error)
+	MarkTimelineDeleted(ctx context.Context, arg MarkTimelineDeletedParams) (int64, error)
+	// ancestor_lsn is only set for a branch-mode timeline (the CHECK keeps it
+	// NULL on a root).
+	MarkTimelineReady(ctx context.Context, arg MarkTimelineReadyParams) (int64, error)
 	// Inserts a key, or takes over an expired one that was not purged yet.
 	// Returns 0 rows if a live record holds the key.
 	PutIdempotencyKey(ctx context.Context, arg PutIdempotencyKeyParams) (int64, error)

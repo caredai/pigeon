@@ -164,6 +164,63 @@ func TestCoreStoreRoundTrip(t *testing.T) {
 		if _, err := tx.GetProject(ctx, "not-a-uuid"); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("malformed ID: %v", err)
 		}
+		b, deleted, err := tx.GetBranchWithDeleted(ctx, child.ID)
+		if err != nil || !deleted || b.Name != "feature" {
+			t.Errorf("deleted branch with deleted: %+v %v %v", b, deleted, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Timeline lifecycle: creating -> ready (with the resolved branch
+	// point) -> deleted.
+	later := now.Add(time.Minute)
+	err = s.InTx(ctx, func(tx core.Tx) error {
+		tl, err := tx.GetTimeline(ctx, childTL.ID)
+		if err != nil {
+			return err
+		}
+		want := childTL
+		want.State = core.TimelineCreating
+		if !reflect.DeepEqual(tl, want) {
+			t.Errorf("timeline:\n got %+v\nwant %+v", tl, want)
+		}
+		if err := tx.MarkTimelineReady(ctx, childTL.ID, 0x2000000); err != nil {
+			return err
+		}
+		if err := tx.MarkTimelineReady(ctx, root.ID, 0x2000000); err != nil {
+			return err
+		}
+		if err := tx.MarkTimelineReady(ctx, pgident.NewTimelineID(), 0); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("ready unknown: %v", err)
+		}
+		if err := tx.MarkTimelineDeleted(ctx, childTL.ID, now); err != nil {
+			return err
+		}
+		if err := tx.MarkTimelineDeleted(ctx, childTL.ID, later); err != nil {
+			t.Errorf("delete twice: %v", err)
+		}
+		return tx.MarkProjectTimelinesDeleted(ctx, p.ID, later)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.ReadTx(ctx, func(tx core.Tx) error {
+		tl, err := tx.GetTimeline(ctx, childTL.ID)
+		if err != nil || tl.State != core.TimelineReady || tl.AncestorLsn != 0x2000000 ||
+			tl.DeletedAt == nil || !tl.DeletedAt.Equal(now) {
+			t.Errorf("child timeline: %+v %v", tl, err)
+		}
+		tl, err = tx.GetTimeline(ctx, root.ID)
+		if err != nil || tl.State != core.TimelineReady || tl.AncestorLsn != 0 ||
+			tl.DeletedAt == nil || !tl.DeletedAt.Equal(later) {
+			t.Errorf("root timeline: %+v %v", tl, err)
+		}
+		if _, err := tx.GetTimeline(ctx, pgident.NewTimelineID()); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("unknown timeline: %v", err)
+		}
 		return nil
 	})
 	if err != nil {

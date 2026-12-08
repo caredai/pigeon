@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -31,6 +32,10 @@ var (
 // compute failed and will not become ready.
 type ComputeProbe func(ctx context.Context, c core.ComputeInstance) (ready bool, err error)
 
+// ComputeTerminator shuts down a running compute's Postgres cleanly, so
+// the last WAL reaches the safekeepers before the compute is deleted.
+type ComputeTerminator func(ctx context.Context, c core.ComputeInstance) error
+
 // ComputesConfig configures Computes.
 type ComputesConfig struct {
 	// ComputeLimits are the technical CU rules; zero means
@@ -47,6 +52,11 @@ type ComputesConfig struct {
 	// Probe decides readiness once the runtime reports a compute running;
 	// nil treats a running compute with an address as ready.
 	Probe ComputeProbe
+	// Terminate shuts Postgres down cleanly before suspend_compute stops
+	// the compute (compute_ctl /terminate); nil skips it.
+	Terminate ComputeTerminator
+	// Log defaults to slog.Default().
+	Log *slog.Logger
 	// WakeTimeout bounds one wake-up, from the state change to a ready
 	// compute; default 60 s.
 	WakeTimeout time.Duration
@@ -81,6 +91,9 @@ func NewComputes(store core.Store, runtime core.ComputeRuntime, cfg ComputesConf
 	}
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = 100 * time.Millisecond
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
 	}
 	return &Computes{store: store, runtime: runtime, cfg: cfg, flights: map[string]*wakeFlight{}}
 }

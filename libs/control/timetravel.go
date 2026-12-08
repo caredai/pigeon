@@ -242,5 +242,7 @@ func (c *Computes) timeTravelConfig(ctx context.Context, tx core.Tx, computeID s
 	out.SuspendTimeoutSeconds = int64(computeplan.SuspendDisabled)
 	out.Settings = computeplan.PostgresSettings(TimeTravelBounds, c.cfg.ComputeLimits)
 	out.PgBouncer = computeplan.PgBouncerSettings(TimeTravelBounds)
+	// Like Neon, Time Travel computes export no tenant telemetry.
+	out.LogsExportHost = ""
 	return out, nil
 }

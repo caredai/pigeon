@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/caredai/pigeon/libs/pgident"
@@ -214,6 +215,10 @@ func TestBuildRejects(t *testing.T) {
 		"deleted db still listed":     func(in *Input) { in.DeleteDatabases = []string{"appdb"} },
 		"no pg version":               func(in *Input) { in.PgVersion = 0 },
 		"pg version below manifest":   func(in *Input) { in.PgVersion = 13 },
+		"log destination":             func(in *Input) { in.Settings["log_destination"] = "csvlog" },
+		"logs host without port":      func(in *Input) { in.LogsExportHost = "logs.example" },
+		"logs host port zero":         func(in *Input) { in.LogsExportHost = "logs.example:0" },
+		"logs host quote":             func(in *Input) { in.LogsExportHost = `a"b:514` },
 		"unquoted option": func(in *Input) {
 			v := "C'; DROP TABLE t; --"
 			in.Databases[0].Options = []GenericOption{{Name: "LC_COLLATE", Value: &v, Vartype: "enum"}}
@@ -226,6 +231,25 @@ func TestBuildRejects(t *testing.T) {
 				t.Fatal("Build accepted an invalid input")
 			}
 		})
+	}
+}
+
+func TestLogsExportHost(t *testing.T) {
+	in := validInput(t)
+	s, err := Build(in)
+	if err != nil || s.LogsExportHost != nil {
+		t.Fatalf("without host: %v %v", s.LogsExportHost, err)
+	}
+	for _, host := range []string{"pigeon-logs.pigeon.svc:10514", "10.0.0.7:514", "[fd00::1]:514"} {
+		in.LogsExportHost = host
+		s, err := Build(in)
+		if err != nil || s.LogsExportHost == nil || *s.LogsExportHost != host {
+			t.Fatalf("%s: %v", host, err)
+		}
+		b, _ := json.Marshal(s)
+		if !strings.Contains(string(b), `"logs_export_host":`) {
+			t.Fatalf("%s: not in JSON: %s", host, b)
+		}
 	}
 }
 

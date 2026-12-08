@@ -56,6 +56,10 @@ type Spec struct {
 	Autoprewarm               bool    `json:"autoprewarm,omitempty"`
 	OffloadLFCIntervalSeconds *uint64 `json:"offload_lfc_interval_seconds,omitempty"`
 
+	// LogsExportHost is where compute_ctl's rsyslogd forwards Postgres
+	// logs (spec.rs logs_export_host).
+	LogsExportHost *string `json:"logs_export_host,omitempty"`
+
 	// DeltaOperations drop roles and databases, which the declarative
 	// Cluster cannot express.
 	DeltaOperations []DeltaOp `json:"delta_operations,omitempty"`

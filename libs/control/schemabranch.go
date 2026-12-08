@@ -142,6 +142,8 @@ func (c *Computes) schemaCopyConfig(ctx context.Context, tx core.Tx, computeID s
 	if err != nil {
 		return ComputeConfig{}, err
 	}
+	// Internal computes export no tenant telemetry.
+	out.LogsExportHost = ""
 	// The handler stops them; compute_ctl never suspends itself.
 	out.SuspendTimeoutSeconds = int64(computeplan.SuspendDisabled)
 	out.InheritedData = false

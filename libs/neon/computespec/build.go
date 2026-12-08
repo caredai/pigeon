@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/caredai/pigeon/libs/pgident"
@@ -66,6 +68,15 @@ type Input struct {
 	EndpointStorageToken      string
 	Autoprewarm               bool
 	OffloadLFCIntervalSeconds uint64
+
+	// LogsExportHost (host:port), if set, makes compute_ctl forward the
+	// compute's Postgres logs there: it sets log_destination to
+	// 'stderr,syslog' and has rsyslogd send them over plain TCP in RFC
+	// 5424 format (../neon compute_tools/src/rsyslog.rs and
+	// config_template/compute_rsyslog_postgres_export_template.conf).
+	// compute_ctl fails the start when rsyslogd is not running, as in
+	// the Docker compute image.
+	LogsExportHost string
 }
 
 // Shard is the pageserver of one tenant shard.
@@ -94,6 +105,7 @@ var reservedSettings = map[string]bool{
 	"neon.compute_mode":           true,
 	"neon.extension_server_port":  true,
 	"neon.auth_token":             true,
+	"log_destination":             true,
 	"hot_standby":                 true,
 	"recovery_target_lsn":         true,
 	"primary_conninfo":            true,
@@ -147,6 +159,11 @@ func Build(in Input) (*Spec, error) {
 	}
 	if in.SuspendTimeoutSeconds < -1 {
 		fail("suspend timeout %d < -1", in.SuspendTimeoutSeconds)
+	}
+	if in.LogsExportHost != "" {
+		if err := ValidateHostPort(in.LogsExportHost); err != nil {
+			fail("logs export host: %w", err)
+		}
 	}
 
 	ps, err := pageservers(in.Pageservers, in.StripeSize)
@@ -272,6 +289,9 @@ func Build(in Input) (*Spec, error) {
 	if in.EndpointStorageToken != "" {
 		s.EndpointStorageToken = ptr(in.EndpointStorageToken)
 	}
+	if in.LogsExportHost != "" {
+		s.LogsExportHost = ptr(in.LogsExportHost)
+	}
 	s.Autoprewarm = in.Autoprewarm
 	if in.OffloadLFCIntervalSeconds != 0 {
 		s.OffloadLFCIntervalSeconds = ptr(in.OffloadLFCIntervalSeconds)
@@ -349,3 +369,20 @@ func pageservers(shards []Shard, stripe uint32) (*PageserverConnectionInfo, erro
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// ValidateHostPort checks a host:port the way compute_ctl's rsyslog
+// configuration takes it: a host name or IP literal and a port 1–65535,
+// with no character that would break the generated config.
+func ValidateHostPort(hp string) error {
+	host, port, err := net.SplitHostPort(hp)
+	if err != nil {
+		return fmt.Errorf("%q: %w", hp, err)
+	}
+	if host == "" || strings.ContainsAny(host, " \t\"'\\/\x00\r\n") {
+		return fmt.Errorf("%q: invalid host", hp)
+	}
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+		return fmt.Errorf("%q: invalid port", hp)
+	}
+	return nil
+}

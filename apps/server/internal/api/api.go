@@ -14,6 +14,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/proto/gen/pigeon/access/v1/accessv1connect"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1/branchv1connect"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/endpoint/v1/endpointv1connect"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/operation/v1/operationv1connect"
@@ -32,7 +33,7 @@ type Config struct {
 	Log *slog.Logger
 }
 
-// Handler serves the four Connect services.
+// Handler serves the Connect services.
 type Handler struct {
 	svc  *control.Service
 	log  *slog.Logger
@@ -71,4 +72,5 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle(branchv1connect.NewBranchServiceHandler(branchServer{h}, h.opts...))
 	mux.Handle(endpointv1connect.NewEndpointServiceHandler(endpointServer{h}, h.opts...))
 	mux.Handle(operationv1connect.NewOperationServiceHandler(operationServer{h}, h.opts...))
+	mux.Handle(accessv1connect.NewAccessServiceHandler(accessServer{h}, h.opts...))
 }

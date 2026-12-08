@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,8 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caredai/pigeon/apps/server/internal/hook"
+	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
+	"github.com/caredai/pigeon/libs/neon/computespec"
+	"github.com/caredai/pigeon/libs/pgident"
 )
 
 func TestComputeCtlProbe(t *testing.T) {
@@ -142,5 +148,101 @@ func TestComputeCtlActivity(t *testing.T) {
 	}
 	if _, err := activity(ctx, core.ComputeInstance{ComputeID: "compute-1"}); err == nil {
 		t.Error("no address")
+	}
+}
+
+func TestComputeCtlConfigurer(t *testing.T) {
+	signer, err := crypto.GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwks := crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}}
+	var (
+		reply  atomic.Value // "ok", "500", "412" or "412-failed"
+		posted atomic.Value
+	)
+	reply.Store("ok")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		var c crypto.ComputeClaims
+		if crypto.Verify(tok, jwks, &c) != nil || c.ComputeID != "compute-1" {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		mode := reply.Load().(string)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/status":
+			st := "configuration"
+			if mode == "412-failed" {
+				st = "failed"
+			}
+			_, _ = w.Write([]byte(`{"status":"` + st + `"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/configure":
+			var body map[string]json.RawMessage
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, `{"error":"bad json"}`, http.StatusBadRequest)
+				return
+			}
+			posted.Store(body)
+			switch mode {
+			case "500":
+				http.Error(w, `{"error":"compute configuration failed"}`, http.StatusInternalServerError)
+			case "412", "412-failed":
+				http.Error(w, `{"error":"invalid compute status"}`, http.StatusPreconditionFailed)
+			default:
+				_, _ = w.Write([]byte(`{"status":"running"}`))
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	topo := hook.StaticTopology{
+		Pageservers: []computespec.Shard{{PageserverID: 1, LibpqURL: "postgresql://ps:6400"}},
+		Safekeepers: []string{"sk:5454"},
+	}
+	configure, err := ComputeCtlConfigurer(signer, srv.Client(), topo, jwks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := "SCRAM-SHA-256$4096:c2FsdA==$c3RvcmVk:c2VydmVy"
+	cc := control.ComputeConfig{
+		Project:          core.Project{ID: "proj-1", TenantID: pgident.NewTenantID()},
+		Branch:           core.Branch{ID: "br-1", CurrentTimelineID: pgident.NewTimelineID()},
+		Endpoint:         core.Endpoint{ID: "ep-cool-darkness-123456", Type: core.EndpointReadWrite, ComputeID: "compute-1"},
+		Roles:            []core.Role{{Name: "alice", SCRAMVerifier: verifier}},
+		Databases:        []core.Database{{Name: "app", Owner: "alice"}},
+		DeletedRoles:     []string{"bob"},
+		DeletedDatabases: []string{"old"},
+	}
+	inst := core.ComputeInstance{ComputeID: "compute-1", HTTPAddr: strings.TrimPrefix(srv.URL, "http://")}
+	ctx := context.Background()
+	if err := configure(ctx, inst, cc); err != nil {
+		t.Fatal(err)
+	}
+	body := posted.Load().(map[string]json.RawMessage)
+	var spec computespec.Spec
+	if err := json.Unmarshal(body["spec"], &spec); err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.Cluster.Roles) != 1 || *spec.Cluster.Roles[0].EncryptedPassword != verifier ||
+		len(spec.DeltaOperations) != 2 || spec.DeltaOperations[1].Name != "bob" {
+		t.Errorf("spec: %+v", spec)
+	}
+	var ctl computespec.ComputeCtlConfig
+	if err := json.Unmarshal(body["compute_ctl_config"], &ctl); err != nil || !strings.Contains(string(ctl.JWKS), `"keys"`) {
+		t.Errorf("compute_ctl_config: %s %v", body["compute_ctl_config"], err)
+	}
+
+	for mode, broken := range map[string]bool{"500": true, "412-failed": true, "412": false} {
+		reply.Store(mode)
+		err := configure(ctx, inst, cc)
+		if err == nil || errors.Is(err, control.ErrComputeBroken) != broken {
+			t.Errorf("%s: %v", mode, err)
+		}
+	}
+	if err := configure(ctx, core.ComputeInstance{ComputeID: "compute-1"}, cc); err == nil {
+		t.Error("configure without an address succeeded")
 	}
 }

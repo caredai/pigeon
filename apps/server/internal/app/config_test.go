@@ -51,12 +51,17 @@ func TestConfigValidate(t *testing.T) {
 			t.Errorf("%s: %v", role, err)
 		}
 	}
-	// A worker needs neither the proxy token nor the storage topology, an
-	// api process no storage controller.
+	// A worker needs no proxy token, an api process no storage
+	// controller. Both need the storage topology: the worker pushes specs
+	// with apply_config.
 	w := validConfig(t, RoleWorker)
-	w.ProxyToken, w.APIToken, w.RegionID, w.Storage = "", "", "", StorageConfig{ControllerURL: "http://storcon:1234"}
+	w.ProxyToken, w.APIToken, w.RegionID = "", "", ""
 	if err := w.Validate(); err != nil {
 		t.Errorf("worker: %v", err)
+	}
+	w.Storage.Safekeepers = nil
+	if err := w.Validate(); err == nil || !strings.Contains(err.Error(), "safekeepers") {
+		t.Errorf("worker without safekeepers: %v", err)
 	}
 	a := validConfig(t, RoleAPI)
 	a.Storage.ControllerURL = ""

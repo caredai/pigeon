@@ -61,7 +61,7 @@ func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	spec, err := computespec.Build(specInput(&cc, &st))
+	spec, err := computespec.Build(SpecInput(&cc, &st))
 	if err != nil {
 		// Bad stored state; retrying will not fix it.
 		log.Error("spec pull: build spec", "endpoint_id", cc.Endpoint.ID, "err", err)
@@ -81,8 +81,11 @@ func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
 	log.Info("spec pulled", "endpoint_id", cc.Endpoint.ID)
 }
 
-// specInput maps the control-plane state onto computespec.Input.
-func specInput(cc *control.ComputeConfig, st *Storage) computespec.Input {
+// SpecInput maps the control-plane state onto computespec.Input. The spec
+// pull and apply_config (compute_ctl /configure) send the same spec.
+// Deleted roles and databases become delete_role and delete_db delta
+// operations on every spec, which compute_ctl applies idempotently.
+func SpecInput(cc *control.ComputeConfig, st *Storage) computespec.Input {
 	mode := computespec.Mode{Kind: computespec.ModePrimary}
 	if cc.Endpoint.Type == core.EndpointReadOnly {
 		mode.Kind = computespec.ModeReplica
@@ -109,6 +112,8 @@ func specInput(cc *control.ComputeConfig, st *Storage) computespec.Input {
 		StorageAuthToken:      st.StorageAuthToken,
 		Roles:                 roles,
 		Databases:             dbs,
+		DeleteRoles:           cc.DeletedRoles,
+		DeleteDatabases:       cc.DeletedDatabases,
 		Settings:              cc.Settings,
 		PgBouncer:             cc.PgBouncer,
 		SuspendTimeoutSeconds: cc.SuspendTimeoutSeconds,

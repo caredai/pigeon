@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/control/controltest"
 	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/proto/gen/pigeon/access/v1/accessv1connect"
 	branchv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1/branchv1connect"
 	endpointv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/endpoint/v1"
@@ -34,6 +36,7 @@ type clients struct {
 	branches  branchv1connect.BranchServiceClient
 	endpoints endpointv1connect.EndpointServiceClient
 	ops       operationv1connect.OperationServiceClient
+	access    accessv1connect.AccessServiceClient
 	url       string
 	hc        *http.Client
 }
@@ -55,7 +58,11 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 func newClients(t *testing.T, token string, opts ...connect.ClientOption) *clients {
 	t.Helper()
 	st := controltest.NewStore()
-	svc := control.New(st, &controltest.Jobs{}, control.Config{RegionID: "local"})
+	n := 0
+	svc := control.New(st, &controltest.Jobs{}, control.Config{RegionID: "local", RoleSecret: func() (string, string, error) {
+		n++
+		return fmt.Sprintf("pw-%d", n), fmt.Sprintf("SCRAM-SHA-256$4096:c2FsdA==$%d:x", n), nil
+	}})
 	h, err := New(Config{Service: svc, Token: testToken, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
@@ -79,6 +86,7 @@ func newClients(t *testing.T, token string, opts ...connect.ClientOption) *clien
 		branches:  branchv1connect.NewBranchServiceClient(hc, srv.URL, opts...),
 		endpoints: endpointv1connect.NewEndpointServiceClient(hc, srv.URL, opts...),
 		ops:       operationv1connect.NewOperationServiceClient(hc, srv.URL, opts...),
+		access:    accessv1connect.NewAccessServiceClient(hc, srv.URL, opts...),
 		url:       srv.URL,
 		hc:        hc,
 	}
@@ -422,6 +430,7 @@ func TestToConnectError(t *testing.T) {
 		{core.ErrAlreadyExists, connect.CodeAlreadyExists},
 		{control.ErrLocked, connect.CodeAborted},
 		{core.ErrLimitExceeded, connect.CodeFailedPrecondition},
+		{core.ErrFailedPrecondition, connect.CodeFailedPrecondition},
 		{context.DeadlineExceeded, connect.CodeDeadlineExceeded},
 		{connect.NewError(connect.CodeUnavailable, errors.New("x")), connect.CodeUnavailable},
 	} {

@@ -129,6 +129,11 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 	p.closers = append(p.closers, func() { _ = dockerClient.Close() })
 
 	hc := &http.Client{}
+	jwks := crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}}
+	configure, err := ComputeCtlConfigurer(signer, hc, cfg.Storage.topology(), jwks)
+	if err != nil {
+		return nil, err
+	}
 	computes := control.NewComputes(coreStore, runtime, control.ComputesConfig{
 		SpecURL: cfg.SpecURL,
 		SpecToken: func(computeID string) (string, error) {
@@ -136,6 +141,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 		},
 		Probe:       ComputeCtlProbe(signer, hc),
 		Terminate:   ComputeCtlTerminator(signer, hc),
+		Configure:   configure,
 		Log:         log,
 		WakeTimeout: cfg.WakeTimeout,
 	})
@@ -201,7 +207,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 			Computes:    computes,
 			AccessCache: accessCache,
 			Topology:    cfg.Storage.topology(),
-			JWKS:        crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}},
+			JWKS:        jwks,
 			ProxyToken:  cfg.ProxyToken,
 			Log:         log,
 		})
@@ -214,11 +220,19 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 }
 
 func serviceConfig(cfg Config, inv *cache.Invalidator) control.Config {
-	c := control.Config{RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion}
+	c := control.Config{RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion, RoleSecret: roleSecret}
 	if inv != nil {
 		c.Invalidator = inv
 	}
 	return c
+}
+
+// roleSecret generates a role password and the SCRAM-SHA-256 verifier
+// Pigeon stores in its place (architecture §4.5).
+func roleSecret() (string, string, error) {
+	pw := crypto.GeneratePassword()
+	v, err := crypto.SCRAMVerifier(pw)
+	return pw, v, err
 }
 
 // cacheFor builds the access-control cache of the hooks and the

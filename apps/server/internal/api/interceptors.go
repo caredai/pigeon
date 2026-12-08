@@ -81,7 +81,7 @@ func toConnectError(ctx context.Context, log *slog.Logger, procedure string, err
 	case errors.Is(err, control.ErrLocked):
 		// A conflicting Operation is unfinished; retry later (REST 423).
 		code = connect.CodeAborted
-	case errors.Is(err, core.ErrLimitExceeded):
+	case errors.Is(err, core.ErrLimitExceeded), errors.Is(err, core.ErrFailedPrecondition):
 		code = connect.CodeFailedPrecondition
 	case errors.Is(err, context.Canceled):
 		code = connect.CodeCanceled

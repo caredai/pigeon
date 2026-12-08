@@ -2,15 +2,18 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
+	"github.com/caredai/pigeon/apps/server/internal/hook"
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/neon/computectl"
+	"github.com/caredai/pigeon/libs/neon/computespec"
 )
 
 // probeTimeout bounds one /status call; a wake-up polls again after it.
@@ -105,4 +108,61 @@ func ComputeCtlActivity(signer *crypto.Signer, hc *http.Client) control.ComputeA
 		}
 		return time.Time{}, errors.New("compute_ctl reports no start time")
 	}
+}
+
+// configureTimeout bounds one /configure call, which waits until
+// compute_ctl has applied the spec.
+const configureTimeout = time.Minute
+
+// ComputeCtlConfigurer returns a control.ComputeConfigurer that builds the
+// compute's spec exactly as the spec pull does (hook.SpecInput) and pushes
+// it with compute_ctl's /configure (neon compute_tools/src/http/routes/
+// configure.rs). compute_ctl accepts it only while running and answers
+// 500 when applying fails, leaving the compute failed; that, or a later
+// 412 whose /status says failed, is reported as control.ErrComputeBroken.
+func ComputeCtlConfigurer(signer *crypto.Signer, hc *http.Client, topo hook.Topology, jwks crypto.JWKS) (control.ComputeConfigurer, error) {
+	keys, err := json.Marshal(jwks)
+	if err != nil {
+		return nil, err
+	}
+	ctlConfig, err := json.Marshal(computespec.ComputeCtlConfig{JWKS: keys})
+	if err != nil {
+		return nil, err
+	}
+	token := func(_ context.Context, computeID string) (string, error) {
+		return signer.ComputeToken(computeID, time.Now(), time.Minute)
+	}
+	return func(ctx context.Context, c core.ComputeInstance, cc control.ComputeConfig) error {
+		if c.HTTPAddr == "" {
+			return errors.New("compute has no HTTP address")
+		}
+		st, err := topo.Storage(ctx, cc.Project.TenantID, cc.Branch.CurrentTimelineID)
+		if err != nil {
+			return fmt.Errorf("storage topology: %w", err)
+		}
+		spec, err := computespec.Build(hook.SpecInput(&cc, &st))
+		if err != nil {
+			return err
+		}
+		body, err := json.Marshal(spec)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(ctx, configureTimeout)
+		defer cancel()
+		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.ComputeID, HTTP: hc, Token: token}
+		err = cl.Configure(ctx, body, ctlConfig)
+		var ce *computectl.Error
+		switch {
+		case err == nil:
+			return nil
+		case errors.As(err, &ce) && ce.Status == http.StatusInternalServerError:
+			return fmt.Errorf("%w: %w", control.ErrComputeBroken, err)
+		case computectl.IsInvalidStatus(err):
+			if s, serr := cl.Status(ctx); serr == nil && s.Status == computectl.StatusFailed {
+				return fmt.Errorf("%w: %w", control.ErrComputeBroken, err)
+			}
+		}
+		return err
+	}, nil
 }

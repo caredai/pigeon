@@ -111,8 +111,8 @@ type DockerConfig struct {
 
 // StorageConfig locates the storage layer: the storage_controller the
 // worker creates tenants and timelines through, and the static topology
-// served in compute specs until storage_controller's notify hooks are
-// persisted.
+// in compute specs (served by the hooks, pushed by apply_config) until
+// storage_controller's notify hooks are persisted.
 type StorageConfig struct {
 	// ControllerURL is the storage_controller's HTTP API,
 	// http://host:port. Its auth public key must be the signing key's.
@@ -144,6 +144,10 @@ func (c *Config) Validate() error {
 	} else if u, err := url.Parse(c.SpecURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.HasSuffix(c.SpecURL, "/") {
 		errs = append(errs, fmt.Errorf("spec URL %q must be an http(s) URL without a trailing slash", c.SpecURL))
 	}
+	// The hooks serve the spec pull and the worker's apply_config pushes
+	// the same spec, so both roles need the storage topology.
+	need(c.Storage.PageserverURL != "", "pageserver URL (--pageserver-url)")
+	need(len(c.Storage.Safekeepers) > 0, "safekeepers (--safekeepers)")
 	if c.SpecTokenTTL <= 0 || c.WakeTimeout <= 0 {
 		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))
 	}
@@ -165,8 +169,6 @@ func (c *Config) Validate() error {
 		need(c.ProxyToken != "", "proxy token (PIGEON_PROXY_TOKEN)")
 		need(c.APIToken != "", "API token (PIGEON_API_TOKEN)")
 		need(c.RegionID != "", "region ID (--region-id)")
-		need(c.Storage.PageserverURL != "", "pageserver URL (--pageserver-url)")
-		need(len(c.Storage.Safekeepers) > 0, "safekeepers (--safekeepers)")
 		switch c.Cache.busKind() {
 		case CacheBusValkey:
 			need(c.Cache.ValkeyURL != "", "Valkey URL (--valkey-url) for --cache-bus valkey")

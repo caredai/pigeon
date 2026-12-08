@@ -3,7 +3,7 @@
 # already built in the pigeon-pg19-dev container: cargo release binaries
 # from /build/cargo-target/release (the release build of AGENTS.md; the
 # image built on 2026-12-08 had --features testing) and
-# /build/neon/pg_install/v19. Run from anywhere; nothing is written to the
+# /build/neon/pg_install/{v19,v17}. Run from anywhere; nothing is written to the
 # repository.
 set -eu
 tag=${1:-neon:local}
@@ -15,6 +15,8 @@ mkdir -p "$ctx/bin"
 for b in pageserver pagectl safekeeper storage_broker storage_controller proxy neon_local; do
   docker cp "$container:/build/cargo-target/release/$b" "$ctx/bin/$b"
 done
-docker cp "$container:/build/neon/pg_install/v19" "$ctx/v19"
+for v in v19 v17; do
+  docker cp "$container:/build/neon/pg_install/$v" "$ctx/$v"
+done
 cp "$here/Dockerfile" "$ctx/Dockerfile"
 docker build --pull=false -t "$tag" "$ctx"

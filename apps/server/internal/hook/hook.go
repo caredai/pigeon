@@ -46,6 +46,10 @@ type Config struct {
 	ProxyToken string
 	// Storcon, if set, serves storage_controller's notify-attach hook.
 	Storcon *StorconHook
+	// Middleware, if set, wraps every route where it is registered, so
+	// the request carries its pattern (telemetry.HTTPMiddleware). It sits
+	// outside the authentication, which it sees rejecting requests.
+	Middleware func(http.Handler) http.Handler
 	// Log defaults to slog.Default().
 	Log *slog.Logger
 	// Now defaults to time.Now.
@@ -90,12 +94,18 @@ const ProxyPrefix = "/proxy/api/v1"
 
 // Register adds the routes to mux.
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /compute/api/v2/computes/{compute_id}/spec", h.spec)
-	mux.Handle("GET "+ProxyPrefix+"/get_endpoint_access_control", h.proxyAuth(h.accessControl))
-	mux.Handle("GET "+ProxyPrefix+"/wake_compute", h.proxyAuth(h.wakeCompute))
-	mux.Handle("GET "+ProxyPrefix+"/endpoints/{endpoint_id}/jwks", h.proxyAuth(h.endpointJWKS))
+	handle := func(pattern string, handler http.Handler) {
+		if h.cfg.Middleware != nil {
+			handler = h.cfg.Middleware(handler)
+		}
+		mux.Handle(pattern, handler)
+	}
+	handle("GET /compute/api/v2/computes/{compute_id}/spec", http.HandlerFunc(h.spec))
+	handle("GET "+ProxyPrefix+"/get_endpoint_access_control", h.proxyAuth(h.accessControl))
+	handle("GET "+ProxyPrefix+"/wake_compute", h.proxyAuth(h.wakeCompute))
+	handle("GET "+ProxyPrefix+"/endpoints/{endpoint_id}/jwks", h.proxyAuth(h.endpointJWKS))
 	if h.cfg.Storcon != nil {
-		mux.HandleFunc("PUT "+StorconPrefix+storcon.NotifyAttachPath, h.notifyAttach)
+		handle("PUT "+StorconPrefix+storcon.NotifyAttachPath, http.HandlerFunc(h.notifyAttach))
 	}
 }
 

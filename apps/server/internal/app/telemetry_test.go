@@ -97,7 +97,7 @@ func (r *recorder) check(t *testing.T, pool *pgxpool.Pool) {
 			}
 		}
 	}
-	for _, prefix := range []string{"rpc.server.", "db.client.operation.duration", "pgxpool.", "river."} {
+	for _, prefix := range []string{"rpc.server.", "http.server.", "db.client.operation.duration", "pgxpool.", "river."} {
 		if !slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, prefix) }) {
 			t.Errorf("no %s* metric in %v", prefix, names)
 		}
@@ -106,6 +106,21 @@ func (r *recorder) check(t *testing.T, pool *pgxpool.Pool) {
 		t.Fatal("no data points")
 	}
 	t.Logf("%d metrics, %d data points, %d spans: %v", len(names), points, len(r.spans.GetSpans()), names)
+
+	// The hook spans are named by route template; checkHooks put an
+	// endpoint ID into their paths.
+	for _, route := range []string{"GET /proxy/api/v1/endpoints/{endpoint_id}/jwks", "GET /proxy/api/v1/get_endpoint_access_control"} {
+		if !slices.ContainsFunc(r.spans.GetSpans(), func(s tracetest.SpanStub) bool { return s.Name == route }) {
+			t.Errorf("no %q span", route)
+		}
+	}
+	for _, s := range r.spans.GetSpans() {
+		for _, id := range ids {
+			if strings.Contains(s.Name, id) {
+				t.Errorf("span name %q carries an identifier", s.Name)
+			}
+		}
+	}
 
 	// The CreateProject span has database spans under it, and the
 	// create_timeline job's span links back to the request that enqueued

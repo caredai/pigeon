@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/neon/computespec"
 	"github.com/caredai/pigeon/libs/neon/cplane"
+	"github.com/caredai/pigeon/libs/neon/storcon"
 )
 
 const proxyToken = "proxy-secret"
@@ -148,4 +151,52 @@ func errorReason(t *testing.T, rec *httptest.ResponseRecorder) (cplane.Reason, *
 		t.Fatalf("error body without reason: %s", rec.Body)
 	}
 	return e.Status.Details.ErrorInfo.Reason, e.Status.Details.RetryInfo
+}
+
+// Middleware wraps every route where it is registered: it sees the route
+// pattern, never only the raw path, and also the requests the
+// authentication rejects.
+func TestMiddlewareWrapsEveryRoute(t *testing.T) {
+	e := newEnv(t, nil, nil)
+	var patterns []string
+	h, err := hook.New(hook.Config{
+		Computes: e.cpu, Topology: testTopology, JWKS: crypto.JWKS{Keys: []crypto.JWK{e.signer.JWK()}},
+		ProxyToken: proxyToken, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Storcon: &hook.StorconHook{Attacher: e.svc, Nodes: nodes{}, Token: storconToken},
+		Middleware: func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				patterns = append(patterns, r.Pattern)
+				next.ServeHTTP(w, r)
+			})
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h.Register(mux)
+	ep := e.proj.Endpoint.ID
+	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/compute/api/v2/computes/compute-x/spec", nil),
+		httptest.NewRequest(http.MethodGet, accessPath(ep, "owner"), nil),
+		httptest.NewRequest(http.MethodGet, wakePath(ep), nil),
+		httptest.NewRequest(http.MethodGet, hook.ProxyPrefix+"/endpoints/"+ep+"/jwks", nil),
+		httptest.NewRequest(http.MethodPut, hook.StorconPrefix+storcon.NotifyAttachPath, strings.NewReader("{}")),
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req) // no token: rejected
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s: %d", req.Method, req.URL.Path, rec.Code)
+		}
+	}
+	want := []string{
+		"GET /compute/api/v2/computes/{compute_id}/spec",
+		"GET " + hook.ProxyPrefix + "/get_endpoint_access_control",
+		"GET " + hook.ProxyPrefix + "/wake_compute",
+		"GET " + hook.ProxyPrefix + "/endpoints/{endpoint_id}/jwks",
+		"PUT " + hook.StorconPrefix + storcon.NotifyAttachPath,
+	}
+	if !slices.Equal(patterns, want) {
+		t.Errorf("patterns %q, want %q", patterns, want)
+	}
 }

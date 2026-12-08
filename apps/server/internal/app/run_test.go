@@ -127,6 +127,7 @@ func TestAssembleAndServe(t *testing.T) {
 			}
 			if role == RoleAll {
 				checkStorage(t, base, cfg.APIToken, pool, storconCalls)
+				checkHooks(t, base, cfg.ProxyToken, pool)
 			}
 			if role == RoleAPI {
 				checkNotifyAttach(t, base, cfg.Storage.HookToken, pool)
@@ -268,6 +269,32 @@ func checkStorage(t *testing.T, base, token string, pool *pgxpool.Pool, calls <-
 		case <-timeout:
 			t.Fatalf("timeline state %s", state)
 		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// checkHooks calls the proxy hooks with a real endpoint ID in the path and
+// the query, so checkTelemetry sees their spans and metrics. It does not
+// wake the endpoint: that would start a Docker container.
+func checkHooks(t *testing.T, base, token string, pool *pgxpool.Pool) {
+	t.Helper()
+	var id string
+	if err := pool.QueryRow(context.Background(), `SELECT id FROM endpoints LIMIT 1`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		hook.ProxyPrefix + "/endpoints/" + id + "/jwks",
+		hook.ProxyPrefix + "/get_endpoint_access_control?endpointish=" + id + "&role=app&session_id=s-1",
+	} {
+		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode >= 500 {
+			t.Errorf("%s: %d", path, resp.StatusCode)
 		}
 	}
 }

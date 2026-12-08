@@ -272,6 +272,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			Topology:    topology,
 			JWKS:        jwks,
 			ProxyToken:  cfg.ProxyToken,
+			Middleware:  tel.HTTPMiddleware(),
 			Log:         log,
 		}
 		if cfg.Storage.topologyKind() == TopologyStorcon {

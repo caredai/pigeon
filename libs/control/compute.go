@@ -344,10 +344,20 @@ func (c *Computes) wake(ctx context.Context, endpointID string) (Wake, error) {
 			}
 			continue
 
-		case core.ComputeStarting, core.ComputeRestarting:
+		case core.ComputeStarting:
 			// Someone else started it, or a wake-up died between the
 			// state change and the runtime call; StartCompute is
 			// idempotent for the same ComputeID.
+			return c.startAndWait(ctx, ep, false)
+
+		case core.ComputeRestarting:
+			// restart_compute shuts the old compute down cleanly before
+			// it starts the new one. Starting the new one here would
+			// replace the old one first, so wait while it still runs;
+			// once it is gone, joining the start is safe again.
+			if err := c.awaitReplaced(ctx, ep); err != nil {
+				return Wake{}, err
+			}
 			return c.startAndWait(ctx, ep, false)
 
 		case core.ComputeInit, core.ComputeIdle, core.ComputeFailed:
@@ -451,6 +461,29 @@ func (c *Computes) startAndWait(ctx context.Context, ep core.Endpoint, cold bool
 		ep.State, ep.Generation = core.ComputeActive, ep.Generation+1
 	}
 	return Wake{Endpoint: ep, Compute: inst, Cold: cold}, nil
+}
+
+// awaitReplaced polls the runtime until it no longer runs a compute of ep
+// other than ep.ComputeID.
+func (c *Computes) awaitReplaced(ctx context.Context, ep core.Endpoint) error {
+	tick := time.NewTicker(c.cfg.PollInterval)
+	defer tick.Stop()
+	for {
+		inst, err := c.runtime.InspectCompute(ctx, ep.ID)
+		switch {
+		case errors.Is(err, core.ErrNotFound):
+			return nil
+		case err != nil:
+			return fmt.Errorf("%w: inspect %s: %w", ErrComputeNotReady, ep.ID, err)
+		case inst.ComputeID == ep.ComputeID || inst.Phase != core.ComputePhaseRunning:
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w: endpoint %s is restarting: %w", ErrComputeNotReady, ep.ID, ctx.Err())
+		case <-tick.C:
+		}
+	}
 }
 
 func (c *Computes) waitReady(ctx context.Context, ep core.Endpoint, inst core.ComputeInstance) (core.ComputeInstance, error) {

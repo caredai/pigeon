@@ -18,6 +18,7 @@ type Runtime struct {
 	mu       sync.Mutex
 	computes map[string]*fakeCompute
 	launches []core.ComputeLaunch
+	created  int
 	startErr error
 	// PendingPolls is how many InspectCompute calls a new compute stays
 	// pending for.
@@ -65,6 +66,15 @@ func (r *Runtime) Launches() []core.ComputeLaunch {
 	return slices.Clone(r.launches)
 }
 
+// Created returns how many computes StartCompute created, not counting
+// calls that returned a compute already pending or running under the same
+// ComputeID.
+func (r *Runtime) Created() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.created
+}
+
 // StartCompute implements core.ComputeRuntime.
 func (r *Runtime) StartCompute(_ context.Context, c core.ComputeLaunch) (core.ComputeInstance, error) {
 	r.mu.Lock()
@@ -82,6 +92,7 @@ func (r *Runtime) StartCompute(_ context.Context, c core.ComputeLaunch) (core.Co
 		Phase: core.ComputePhasePending, Image: c.Image, StartedAt: time.Now().UTC(),
 	}}
 	r.computes[c.EndpointID] = fc
+	r.created++
 	if r.PendingPolls == 0 {
 		fc.run()
 	} else {

@@ -157,7 +157,7 @@
    - **P2** 已于 2026-12-07 完成：台账是 `REL_19_STABLE_neon` 上的 `PATCHES.md`。103 个提交中，port 72 个、squash 15 个、drop 15 个、defer 1 个（C 组前移时丢弃 2 个后为 70 / 15 / 17 / 1）。
    - **P3** 已于 2026-12-07 完成：A–G 各组都已合入 `REL_19_STABLE_neon`。台账中已没有 `todo` 行：已前移 85 行、丢弃 17 行、推迟 1 行。
      - A 组（基础设施）和 B 组（smgr）已前移并合入。两组都能以 `-Werror` 编译；在不加载 `neon` 扩展、Neon 补丁不生效的情况下，`make check` 243/243 全部通过。
-     - `a6f2a366616`（nbtree/hash 索引扫描预取）推迟到 M1 之后。它只是性能特性，而 PG 19 重写了 `nbtsearch.c`。
+     - `a6f2a366616`（nbtree/hash 索引扫描预取）推迟到 M1 之后。它只是性能特性，而 PG 19 重写了 `nbtsearch.c`。已于 2026-12-08 在 N9 中前移（见下文）。
      - `81d4dd1ea1f` 移到 D 组，因为它依赖 `am_wal_redo_postgres`。
      - PG 18 的大杂烩提交 `3750bd51f7a` 已拆分：smgr 部分已前移，WAL redo 部分随 D 组处理。
      - 前移时顺带修复了 Neon 的两个缺陷：`log_newpage_range` 中 `GetBufferDescriptor` 的差一错误，以及 `BufferUsageAdd` 丢失 `temp_blk_*_time`。
@@ -249,8 +249,9 @@
      - 后端等待 pageserver 时会忽略查询取消、`statement_timeout` 和终止，因为 PG 18+ 的 `smgr.c` 在每次 smgr 调用外屏蔽中断。现在由 `neon_check_for_interrupts()` 在这些等待中处理取消和终止（`63cd9b5a5`）。已于 2026-12-08 审核，并在 `3ef8956d5` 中收窄：`63cd9b5a5` 会越过所有中断屏蔽，包括 buffer content lock（PG 19 的 `BufferLockAcquire()` 会屏蔽中断）以及 `CommitTransaction()` 在写完提交记录之后的屏蔽，在那里 ERROR 会升级为 PANIC。现在只越过 smgr.c 自己的那一层屏蔽（屏蔽计数恰好为 1），其他屏蔽照常生效，与 PG 17 一致。`test_cancellations` 还会预热系统表的 VM 和 FSM fork，因为 PG 19 的访问时剪枝会在规划阶段读取它们（`1b3116aa7`）。
      - last-written-LSN 缓存写满后报 "out of shared memory"：PG 19 的共享哈希表预分配全部元素、无法增长，而该缓存先插入后淘汰。现在多分配一个条目（`cc0c01d87`）。这个缺陷会影响生产。
      - PG 19 输出变化：`restore_from_wal*.sh` 改为读取补零的 LSN 和 122 字节的 checkpoint 记录（`8e652dd19`）；multixact 回卷测试适配 64 位 `MultiXactOffset`，它不再在 2^32 处回卷（`a45406930`）。
-     - `test_lfc_prefetch` 在 v19 上标为 xfail，因为索引扫描预取（`a6f2a366616`）推迟到 N9（`f5623dd69`）。
+     - `test_lfc_prefetch` 在 v19 上标为 xfail，因为索引扫描预取（`a6f2a366616`）推迟到 N9（`f5623dd69`）。N9 前移该补丁后已去掉 xfail（`9df141174`）。
      - `emergency_relocate` 的失败来自未带 `testing` feature 的局部重建；完整重建后通过。
      - 被淘汰的 FSM 和 VM 页可能被读回旧版本（`107476f25`）。neon 扩展在淘汰这些页时会写 WAL，但多页路径用镜像记录的*起始* LSN 标记页面和 last-written LSN，而且没有 flush，所以之后的读取可能拿到镜像之前的版本。在 v19 上，一个第 1 层 FSM 页丢失了 VACUUM 写入的更新；`fsm_search` 随后清掉根节点条目，被删除的索引页永远不会被重用，`test_nbtree_pagesplit_cycleid` 因此每次都失败。是否出现取决于缓冲区淘汰顺序，而淘汰顺序会随 OID 分配变化。现在该路径改用记录的结束 LSN 并 flush，和单页路径一致。这个缺陷从 Neon 移植 PG 17 时就存在，v17 也受影响。2026-12-08 在本修复之上关闭 `ea90ba87f` 的兜底，`test_pg_regress` 12 次（4 种参数 × 3 轮）全部通过且没有 VM 警告，说明这也是该警告的根因。`ea90ba87f` 作为安全网保留：清除 VM 位总是安全的。
+   - **N9** 进行中（2026-12-08）。Neon 的 nbtree 索引扫描预取 `a6f2a366616` 已前移（`../neon-postgres` `b874d46138a`，合并于 `19cba3ee753`，台账 `7be764e0cc1`；neon 子模块指针 `9df141174`）。hash vacuum 部分丢弃，因为 PG 19 的 `hashbulkdelete()` 已经通过 read stream 读取 bucket 页；GUC `enable_indexscan_prefetch` 和 `enable_indexonlyscan_prefetch` 移到 `guc_parameters.dat`；`_bt_first()` 只在启用预取的 index-only scan 中向 `_bt_search()` 要下降栈。`make check` 通过 243/243；在 v19 上 `test_lfc_prefetch`（已去掉 xfail）、`test_prefetch_buffer_resize`、`test_pg_regress` 组和 `test_cancellations` 全部通过（19/19）。N9 剩余工作：在 communicator 上实现真正异步的 `smgr_startreadv`、`io_method=worker`，以及对照 Q4 基准调优 LFC 和预取。
 3. **X4**：在 `pg_graphql` 和 `pg_jsonschema` 中建 `pg19` 分支，应用 PR #667 和 #111。
 4. **Q1**：在第一次推送前，禁用 `neon` 中需要自托管 runner 或 Neon secrets 的 workflow，避免任务一直排队。已于 2026-12-08 在 `wal/v19` 上完成（`aed7f9b91`）：28 个 workflow 去掉了 push、pull_request、pull_request_target、schedule 和 merge_group 触发器，保留 `workflow_dispatch`/`workflow_call`；`actionlint`、`cleanup-caches-by-a-branch` 和 `regenerate-pg-setting` 运行在 GitHub 托管的 runner 上，保留原有触发器。不含这个提交的分支（`main` 以及更早的 topic 分支）仍带着这些触发器，推送它们之前需要先在仓库层面关闭 Actions。~~建好本地回归容器~~ 已于 2026-12-07 完成：使用 Neon 的 `build-tools` 镜像，构建产物放在 Docker volume 中，命令写在 AGENTS.md。M3 时再评估自建服务器。

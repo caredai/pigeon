@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -15,7 +13,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/neon/internal/superuser"
 )
+
+// appName is the application_name of the load's sessions.
+const appName = "pigeon_schema_load"
 
 // Loader implements core.SchemaLoader over pgx.
 type Loader struct {
@@ -183,40 +185,16 @@ func reassign(e Entry, dbOwner string) string {
 
 // SealRole implements core.SchemaLoader.
 func (l Loader) SealRole(ctx context.Context, t core.SchemaLoadTarget) error {
-	conn, err := l.connect(ctx, t)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-	if _, err := conn.Exec(ctx, "ALTER ROLE "+quoteIdent(t.User)+" NOLOGIN NOSUPERUSER PASSWORD NULL"); err != nil {
-		return fmt.Errorf("schemaload: seal role %s: %w", t.User, err)
+	if err := superuser.Seal(ctx, t, l.ConnectTimeout, appName); err != nil {
+		return fmt.Errorf("schemaload: %w", err)
 	}
 	return nil
 }
 
 func (l Loader) connect(ctx context.Context, t core.SchemaLoadTarget) (*pgx.Conn, error) {
-	host, port, err := net.SplitHostPort(t.Addr)
+	conn, err := superuser.Connect(ctx, t, l.ConnectTimeout, appName)
 	if err != nil {
-		return nil, fmt.Errorf("schemaload: address %q: %w", t.Addr, err)
-	}
-	cfg, err := pgx.ParseConfig("sslmode=disable")
-	if err != nil {
-		return nil, err
-	}
-	p, err := strconv.ParseUint(port, 10, 16)
-	if err != nil {
-		return nil, fmt.Errorf("schemaload: port %q: %w", port, err)
-	}
-	cfg.Host, cfg.Port, cfg.User, cfg.Password, cfg.Database = host, uint16(p), t.User, t.Password, t.Database
-	cfg.ConnectTimeout = l.ConnectTimeout
-	if cfg.ConnectTimeout <= 0 {
-		cfg.ConnectTimeout = 10 * time.Second
-	}
-	cfg.RuntimeParams["application_name"] = "pigeon_schema_load"
-	conn, err := pgx.ConnectConfig(ctx, cfg)
-	if err != nil {
-		// pgx's error does not include the password.
-		return nil, fmt.Errorf("schemaload: connect to %s/%s: %w", t.Addr, t.Database, err)
+		return nil, fmt.Errorf("schemaload: %w", err)
 	}
 	return conn, nil
 }
@@ -242,7 +220,7 @@ func targetRoles(ctx context.Context, conn *pgx.Conn) (map[string]bool, error) {
 	return out, nil
 }
 
-func quoteIdent(s string) string { return pgx.Identifier{s}.Sanitize() }
+func quoteIdent(s string) string { return superuser.QuoteIdent(s) }
 
 func unquoteIdent(s string) string {
 	if len(s) >= 2 && s[0] == '"' {

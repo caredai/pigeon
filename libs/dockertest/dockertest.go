@@ -64,7 +64,9 @@ var ReadyTimeout = 60 * time.Second
 type Spec struct {
 	Image string
 	Env   []string
-	Cmd   []string
+	// Entrypoint, if set, replaces the image's entrypoint.
+	Entrypoint []string
+	Cmd        []string
 	// Port is the container's TCP port, published on a random port of
 	// 127.0.0.1.
 	Port int
@@ -259,6 +261,7 @@ func Start(ctx context.Context, spec Spec) (*Container, error) {
 		"Env":          spec.Env,
 		"Cmd":          spec.Cmd,
 		"Labels":       map[string]string{Label: "1"},
+		"Entrypoint":   spec.Entrypoint,
 		"ExposedPorts": map[string]any{port: struct{}{}},
 		"HostConfig": map[string]any{
 			"PortBindings": map[string]any{port: []map[string]string{{"HostIp": "127.0.0.1", "HostPort": ""}}},

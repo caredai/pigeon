@@ -35,8 +35,8 @@ type SweeperConfig struct {
 }
 
 // Sweeper runs the lifecycle sweeps the worker schedules periodically:
-// scale-to-zero (SuspendIdle), the reaper (Reap) and the project purge
-// (Purge). They change state only through Operations scheduled with the
+// scale-to-zero (SuspendIdle), the reaper (Reap), the project purge
+// (Purge) and the branch expiry (ExpireBranches). They change state only through Operations scheduled with the
 // conflict check, so they never race an Operation on the same resource.
 type Sweeper struct {
 	svc     *Service
@@ -198,6 +198,78 @@ func (s *Sweeper) Purge(ctx context.Context) (int, error) {
 		}
 	}
 	return n, errors.Join(errs...)
+}
+
+// ExpireBranches deletes every branch whose expiry has passed, through the
+// DeleteBranch path: suspend_compute for its endpoints, delete_timeline, and
+// the soft deletion of the endpoints and the branch (architecture §4.1).
+// Branches of deleted projects wait: if the project is recovered, the next
+// sweep deletes them, so a branch that expired while its project was deleted
+// does not come back; if it is purged, the purge removes them. A branch that
+// is default, protected or a parent is never deleted, a project with a
+// conflicting unfinished Operation is left for the next sweep, and so is a
+// branch whose expiry moved or that changed in between. It returns how many
+// branches it deleted.
+func (s *Sweeper) ExpireBranches(ctx context.Context) (int, error) {
+	var bs []core.Branch
+	err := s.svc.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		bs, err = tx.ListExpiredBranches(ctx, s.cfg.Now(), s.cfg.BatchSize)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	for _, b := range bs {
+		ok, err := s.svc.expireBranch(ctx, b.ProjectID, b.ID, s.cfg.Now())
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if ok {
+			n++
+			s.cfg.Log.Info("deleted expired branch", "project_id", b.ProjectID, "branch_id", b.ID, "expires_at", b.ExpiresAt)
+		}
+	}
+	return n, errors.Join(errs...)
+}
+
+// expireBranch deletes a branch of a live project if, under the project
+// lock, it still expires no later than cutoff and may be deleted. It reports
+// false, without error, when there is nothing to do: the project or branch
+// is gone or deleted, the expiry was cleared or moved, the branch may not be
+// deleted, or a conflicting Operation is unfinished.
+func (s *Service) expireBranch(ctx context.Context, projectID, branchID string, cutoff time.Time) (bool, error) {
+	ok := false
+	err := s.store.InTx(ctx, func(tx core.Tx) error {
+		if _, err := lockLiveProject(ctx, tx, projectID); err != nil {
+			return err
+		}
+		b, err := projectBranch(ctx, tx, projectID, branchID)
+		if err != nil {
+			return err
+		}
+		if b.ExpiresAt == nil || b.ExpiresAt.After(cutoff) {
+			return nil
+		}
+		if _, err := s.deleteBranch(ctx, tx, b, now()); err != nil {
+			return err
+		}
+		ok = true
+		return nil
+	})
+	switch {
+	case errors.Is(err, ErrLocked), errors.Is(err, core.ErrNotFound), errors.Is(err, core.ErrInvalidArgument):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	if ok {
+		s.invalidate(ctx, core.ProjectChanged(projectID))
+	}
+	return ok, nil
 }
 
 // schedulePurge schedules suspend_project and delete_tenant for a deleted

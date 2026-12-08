@@ -269,39 +269,46 @@ func (s *Service) DeleteBranch(ctx context.Context, idem Idempotency, projectID,
 		if err != nil {
 			return BranchResult{}, err
 		}
-		hasChildren, err := tx.HasChildBranches(ctx, b.ID)
-		if err != nil {
-			return BranchResult{}, err
-		}
-		if err := b.CanDelete(hasChildren); err != nil {
-			return BranchResult{}, err
-		}
-		eps, err := tx.ListEndpoints(ctx, projectID, b.ID)
-		if err != nil {
-			return BranchResult{}, err
-		}
-		var ops []pendingOp
-		for _, ep := range eps {
-			ops = append(ops, newOp(at, projectID, b.ID, ep.ID, core.ActionSuspendCompute))
-		}
-		ops = append(ops, newOp(at, projectID, b.ID, "", core.ActionDeleteTimeline))
-		created, err := s.schedule(ctx, tx, projectID, ops...)
-		if err != nil {
-			return BranchResult{}, err
-		}
-		for _, ep := range eps {
-			if err := tx.SoftDeleteEndpoint(ctx, ep.ID, at); err != nil {
-				return BranchResult{}, err
-			}
-		}
-		if err := tx.SoftDeleteBranch(ctx, b.ID, at); err != nil {
-			return BranchResult{}, err
-		}
-		b.UpdatedAt = at
-		return BranchResult{Branch: b, Endpoints: eps, Operations: created}, nil
+		return s.deleteBranch(ctx, tx, b, at)
 	})
 	if err == nil {
 		s.invalidate(ctx, core.ProjectChanged(projectID))
 	}
 	return out, err
+}
+
+// deleteBranch is DeleteBranch inside its transaction, which holds the
+// project lock: it checks that b may be deleted, schedules the Operations
+// and soft-deletes the endpoints and the branch.
+func (s *Service) deleteBranch(ctx context.Context, tx core.Tx, b core.Branch, at time.Time) (BranchResult, error) {
+	hasChildren, err := tx.HasChildBranches(ctx, b.ID)
+	if err != nil {
+		return BranchResult{}, err
+	}
+	if err := b.CanDelete(hasChildren); err != nil {
+		return BranchResult{}, err
+	}
+	eps, err := tx.ListEndpoints(ctx, b.ProjectID, b.ID)
+	if err != nil {
+		return BranchResult{}, err
+	}
+	var ops []pendingOp
+	for _, ep := range eps {
+		ops = append(ops, newOp(at, b.ProjectID, b.ID, ep.ID, core.ActionSuspendCompute))
+	}
+	ops = append(ops, newOp(at, b.ProjectID, b.ID, "", core.ActionDeleteTimeline))
+	created, err := s.schedule(ctx, tx, b.ProjectID, ops...)
+	if err != nil {
+		return BranchResult{}, err
+	}
+	for _, ep := range eps {
+		if err := tx.SoftDeleteEndpoint(ctx, ep.ID, at); err != nil {
+			return BranchResult{}, err
+		}
+	}
+	if err := tx.SoftDeleteBranch(ctx, b.ID, at); err != nil {
+		return BranchResult{}, err
+	}
+	b.UpdatedAt = at
+	return BranchResult{Branch: b, Endpoints: eps, Operations: created}, nil
 }

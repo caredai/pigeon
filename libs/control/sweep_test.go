@@ -308,3 +308,89 @@ func TestPurge(t *testing.T) {
 		t.Fatalf("after the purge: %d %v", n, err)
 	}
 }
+
+func TestExpireBranches(t *testing.T) {
+	s := newSweepEnv(t)
+	ctx := context.Background()
+	branch := func(t *testing.T, pid, name string, ttl time.Duration) control.BranchResult {
+		t.Helper()
+		br, err := s.svc.CreateBranch(ctx, noIdem, control.CreateBranchInput{
+			ProjectID: pid, Name: name, ExpiresIn: ttl, Endpoint: &control.ComputeSettings{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.store.FinishOperations()
+		return br
+	}
+	gone := func(t *testing.T, pid, id string) bool {
+		t.Helper()
+		_, err := s.svc.GetBranch(ctx, pid, id)
+		if err != nil && !errors.Is(err, core.ErrNotFound) {
+			t.Fatal(err)
+		}
+		return err != nil
+	}
+
+	res := s.newProject(t)
+	pid := res.Project.ID
+	dev := branch(t, pid, "dev", time.Hour)
+	later := branch(t, pid, "later", 3*time.Hour)
+	keep := branch(t, pid, "keep", 0)
+
+	if n, err := s.sw.ExpireBranches(ctx); err != nil || n != 0 {
+		t.Fatalf("nothing expired: %d %v", n, err)
+	}
+
+	// dev expired: deleted through DeleteBranch, once.
+	s.clock = s.clock.Add(2 * time.Hour)
+	if n, err := s.sw.ExpireBranches(ctx); err != nil || n != 1 {
+		t.Fatalf("expire: %d %v", n, err)
+	}
+	if got := s.unfinished(pid); got[core.ActionSuspendCompute] != 1 || got[core.ActionDeleteTimeline] != 1 || len(got) != 2 {
+		t.Fatalf("operations %v", got)
+	}
+	if !gone(t, pid, dev.Branch.ID) || gone(t, pid, later.Branch.ID) || gone(t, pid, keep.Branch.ID) || gone(t, pid, res.Branch.ID) {
+		t.Fatal("wrong branches deleted")
+	}
+	if _, err := s.svc.GetEndpoint(ctx, pid, dev.Endpoints[0].ID); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("endpoint of the expired branch: %v", err)
+	}
+	if n, err := s.sw.ExpireBranches(ctx); err != nil || n != 0 {
+		t.Fatalf("again: %d %v", n, err)
+	}
+	s.store.FinishOperations()
+
+	// A conflicting Operation defers the deletion to the next sweep.
+	s.clock = s.clock.Add(2 * time.Hour)
+	if _, err := s.svc.RestartEndpoint(ctx, noIdem, pid, later.Endpoints[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.sw.ExpireBranches(ctx); err != nil || n != 0 {
+		t.Fatalf("while locked: %d %v", n, err)
+	}
+	s.store.FinishOperations()
+	if n, err := s.sw.ExpireBranches(ctx); err != nil || n != 1 || !gone(t, pid, later.Branch.ID) {
+		t.Fatalf("after the lock: %d %v", n, err)
+	}
+	s.store.FinishOperations()
+
+	// A deleted project keeps its expired branches until it is recovered;
+	// then the next sweep deletes them.
+	del := s.newProject(t)
+	old := branch(t, del.Project.ID, "old", time.Hour)
+	if _, err := s.svc.DeleteProject(ctx, noIdem, del.Project.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.store.FinishOperations()
+	s.clock = s.clock.Add(2 * time.Hour)
+	if n, err := s.sw.ExpireBranches(ctx); err != nil || n != 0 {
+		t.Fatalf("deleted project: %d %v", n, err)
+	}
+	if _, err := s.svc.RecoverProject(ctx, noIdem, del.Project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.sw.ExpireBranches(ctx); err != nil || n != 1 || !gone(t, del.Project.ID, old.Branch.ID) {
+		t.Fatalf("after recovery: %d %v", n, err)
+	}
+}

@@ -109,6 +109,51 @@ func TestBuildJSON(t *testing.T) {
 	}
 }
 
+// settingValues returns the spec's cluster settings by name.
+func settingValues(s *Spec) map[string]string {
+	out := map[string]string{}
+	for _, o := range s.Cluster.Settings {
+		if o.Value != nil {
+			out[o.Name] = *o.Value
+		}
+	}
+	return out
+}
+
+func TestDefaultSettings(t *testing.T) {
+	s, err := Build(validInput(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := settingValues(s)
+	for name, want := range map[string]string{
+		// Without these the compute cannot start or be reached.
+		"shared_preload_libraries":  PreloadLibraries,
+		"listen_addresses":          "*",
+		"synchronous_standby_names": "walproposer",
+		// The user's value wins over the default (100).
+		"max_connections": "112",
+		"work_mem":        "4MB",
+	} {
+		if got[name] != want {
+			t.Errorf("%s = %q, want %q", name, got[name], want)
+		}
+	}
+	if _, ok := got["recovery_prefetch"]; ok {
+		t.Error("a primary got the replica setting recovery_prefetch")
+	}
+
+	in := validInput(t)
+	in.Mode = Mode{Kind: ModeReplica}
+	s, err = Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := settingValues(s)["recovery_prefetch"]; v != "off" {
+		t.Errorf("replica recovery_prefetch = %q, want off", v)
+	}
+}
+
 func TestBuildRejects(t *testing.T) {
 	md5 := "md5abcdef"
 	for name, mutate := range map[string]func(*Input){

@@ -42,7 +42,8 @@ type Input struct {
 	// delta operations. They must not also be in Roles or Databases.
 	DeleteRoles     []string
 	DeleteDatabases []string
-	// Settings are postgresql.conf settings on top of compute_ctl's own.
+	// Settings are postgresql.conf settings on top of compute_ctl's own
+	// and the defaults in defaults.go, which they override.
 	Settings map[string]string
 	// PgBouncer settings, written to pgbouncer.ini by compute_ctl.
 	PgBouncer map[string]string
@@ -65,7 +66,9 @@ type Shard struct {
 
 // reservedSettings are written by compute_ctl from the spec's typed fields
 // (compute_tools/src/config.rs) or must stay under its control; a user
-// setting with one of these names would duplicate or override them.
+// setting with one of these names would duplicate or override them. Some
+// (listen_addresses, shared_preload_libraries) come from the defaults in
+// defaults.go, which a user setting must not replace either.
 var reservedSettings = map[string]bool{
 	"neon.tenant_id":              true,
 	"neon.timeline_id":            true,
@@ -190,13 +193,17 @@ func Build(in Input) (*Spec, error) {
 		delta = append(delta, DeltaOp{Action: DeltaDeleteRole, Name: name})
 	}
 
-	settings := make([]GenericOption, 0, len(in.Settings))
-	for _, name := range slices.Sorted(maps.Keys(in.Settings)) {
+	merged := baseSettings(in.Mode.Kind)
+	for name, v := range in.Settings {
 		if !settingName.MatchString(name) || reservedSettings[name] {
 			fail("setting %q: invalid or managed by compute_ctl", name)
 			continue
 		}
-		settings = append(settings, Setting(name, in.Settings[name]))
+		merged[name] = v
+	}
+	settings := make([]GenericOption, 0, len(merged))
+	for _, name := range slices.Sorted(maps.Keys(merged)) {
+		settings = append(settings, Setting(name, merged[name]))
 	}
 	for name, v := range in.PgBouncer {
 		if !settingName.MatchString(name) || strings.ContainsAny(v, "\x00\r\n") {

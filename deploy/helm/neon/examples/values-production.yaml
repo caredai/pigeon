@@ -1,0 +1,89 @@
+# Production-like values for one region: release "neon" in namespace
+# "neon", next to the pigeon chart (release "pigeon" in namespace
+# "pigeon", deploy/helm/pigeon/examples/values-production.yaml). Registry,
+# bucket, zone names and annotations are placeholders.
+#
+#   helm upgrade --install neon deploy/helm/neon -n neon \
+#     -f deploy/helm/neon/examples/values-production.yaml
+
+image:
+  repository: registry.example.com/pigeon/neon
+  tag: "2026-12-08"
+
+regionId: eu-central-1
+zones: [eu-central-1a, eu-central-1b, eu-central-1c]
+pinToZones: true
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+pigeon:
+  hooksURL: http://pigeon-hooks.pigeon.svc.cluster.local:8080
+  meteringURL: http://pigeon-metering.pigeon.svc.cluster.local:8081
+
+secrets:
+  existingSecret: neon-auth
+  # S3 through workload identity (IRSA): no static keys.
+  s3:
+    existingSecret: ""
+
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/neon-eu-central-1-storage
+
+remoteStorage:
+  bucket: pigeon-neon-eu-central-1
+  region: eu-central-1
+
+storageController:
+  resources:
+    requests: {cpu: "1", memory: 1Gi}
+    limits: {memory: 4Gi}
+
+pageserver:
+  replicasPerZone: 2
+  persistence:
+    size: 1Ti
+    storageClassName: local-nvme
+  resources:
+    requests: {cpu: "8", memory: 32Gi}
+    limits: {memory: 48Gi}
+  nodeSelector:
+    pigeon.example.com/pool: pageserver
+  tolerations:
+    - {key: pigeon.example.com/pool, operator: Equal, value: pageserver, effect: NoSchedule}
+
+safekeeper:
+  replicasPerZone: 1
+  persistence:
+    size: 500Gi
+    storageClassName: gp3-high-iops
+  resources:
+    requests: {cpu: "2", memory: 8Gi}
+    limits: {memory: 16Gi}
+
+proxy:
+  replicaCount: 3
+  tls:
+    secretName: neon-proxy-tls   # *.db.example.com, from cert-manager
+  service:
+    type: LoadBalancer
+    annotations:
+      service.beta.kubernetes.io/aws-load-balancer-type: external
+      service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+      service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+  resources:
+    requests: {cpu: "2", memory: 2Gi}
+    limits: {memory: 4Gi}
+
+endpointStorage:
+  enabled: true
+  replicaCount: 3
+
+autoscalerAgentConfig:
+  enabled: true

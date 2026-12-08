@@ -1,0 +1,25 @@
+{{- if .Values.autoscalerAgentConfig.enabled }}
+{{- $a := .Values.autoscalerAgentConfig }}
+{{- $cfg := deepCopy $a.defaults }}
+{{- $_ := set $cfg.scalingEvents "regionName" .Values.regionId }}
+{{- if .Values.pigeon.meteringURL }}
+{{- $http := merge (dict "url" (printf "%s/metering/v1/autoscaler" (trimSuffix "/" .Values.pigeon.meteringURL))) $a.billingPush }}
+{{- $_ := set $cfg.billing "clients" (dict "http" $http) }}
+{{- end }}
+{{- $cfg = mustMergeOverwrite $cfg $a.overrides }}
+# Replaces the ConfigMap of neon-autoscaling's autoscaler-agent manifest
+# (README.md, "NeonVM and autoscaling"). The agent posts billing events to
+# <url>/usage_events, which Pigeon serves at /metering/v1/autoscaler/usage_events.
+# It reads its config only at start: restart the DaemonSet after a change.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: autoscaler-agent-config
+  namespace: {{ $a.namespace }}
+  labels:
+    {{- include "neon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: autoscaler-agent
+data:
+  config.json: |
+    {{- toPrettyJson $cfg | nindent 4 }}
+{{- end }}

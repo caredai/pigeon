@@ -1,0 +1,19 @@
+apiVersion: v2
+name: neon
+description: Regional Neon data plane for Pigeon (storage broker, storage controller, pageservers, safekeepers, proxy, endpoint_storage)
+type: application
+version: 0.1.0
+# The caredai/neon fork the images are built from (image/v19 line).
+appVersion: v19
+# Follows the neon-autoscaling baseline, currently Kubernetes 1.31
+# (docs/architecture.md §6).
+kubeVersion: ">=1.30.0-0"
+home: https://github.com/caredai/pigeon
+sources:
+  - https://github.com/caredai/neon
+  - https://github.com/caredai/neon-autoscaling
+keywords:
+  - postgresql
+  - neon
+  - pageserver
+  - safekeeper

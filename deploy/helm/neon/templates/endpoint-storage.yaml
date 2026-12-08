@@ -1,0 +1,89 @@
+{{- if .Values.endpointStorage.enabled }}
+{{- $fullname := include "neon.fullname" . }}
+{{- $es := .Values.endpointStorage }}
+{{- $rs := .Values.remoteStorage }}
+{{- $cfg := dict "listen" "0.0.0.0:51243" "pemfile" "/auth/public.pem" "type" "AwsS3" "bucket_name" $rs.bucket "bucket_region" $rs.region "prefix_in_bucket" "/endpoint_storage/" }}
+{{- if $rs.endpoint }}{{- $_ := set $cfg "endpoint" $rs.endpoint }}{{- end }}
+# endpoint_storage: LFC state offload and prewarm for primaries. It checks
+# the EdDSA tokens Pigeon puts in compute specs against Pigeon's public key.
+# Pigeon: --endpoint-storage-addr <this Service>:51243.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-endpoint-storage
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "neon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: endpoint-storage
+spec:
+  replicas: {{ $es.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "neon.componentSelector" (dict "root" . "component" "endpoint-storage") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "neon.componentSelector" (dict "root" . "component" "endpoint-storage") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "neon.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: endpoint-storage
+          image: {{ include "neon.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - endpoint_storage
+            - --config={{ toJson $cfg }}
+          env:
+            {{- include "neon.otelEnv" $ | nindent 12 }}
+            {{- include "neon.s3Env" . | nindent 12 }}
+          ports:
+            - {name: http, containerPort: 51243, protocol: TCP}
+          readinessProbe:
+            httpGet: {path: /status, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /status, port: http}
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml $es.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - {name: auth, mountPath: /auth, readOnly: true}
+      volumes:
+        {{- include "neon.authVolume" (dict "root" . "items" (list "publicKey")) | nindent 8 }}
+      {{- with $es.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $es.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $es.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-endpoint-storage
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "neon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: endpoint-storage
+spec:
+  selector:
+    {{- include "neon.componentSelector" (dict "root" . "component" "endpoint-storage") | nindent 4 }}
+  ports:
+    - {name: http, port: 51243, targetPort: http, protocol: TCP, appProtocol: http}
+{{- end }}

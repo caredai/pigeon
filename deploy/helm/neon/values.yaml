@@ -1,0 +1,276 @@
+# Default values for the neon chart. README.md describes every section;
+# examples/values-production.yaml is a production-like starting point.
+
+# One image with every storage binary (storage_broker, storage_controller,
+# pageserver, safekeeper, proxy, endpoint_storage): the image the
+# Dockerfile of ../neon builds, or deploy/compose/neon-local/build.sh.
+image:
+  repository: neon
+  tag: local
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Region ID: the proxy's --region and the safekeepers' registration. Must
+# equal Pigeon's --region-id.
+regionId: local
+
+# Availability zones. Pageservers and safekeepers run one StatefulSet per
+# zone, so a node ID and its zone never change. Zone names become part of
+# resource names: lowercase DNS labels.
+zones: [zone-a, zone-b, zone-c]
+# Pin each zone's StatefulSet to nodes labeled
+# topology.kubernetes.io/zone=<zone>. Turn off on clusters without zone
+# labels (a single-zone development cluster).
+pinToZones: true
+
+# Where the data plane reaches Pigeon (the pigeon chart's NOTES print both).
+pigeon:
+  # The hooks Service: proxy cplane-v1 and storage_controller hooks.
+  hooksURL: http://pigeon-hooks.pigeon.svc.cluster.local:8080
+  # The metering Service (pigeon metering.enabled). Empty: no usage is
+  # reported to Pigeon.
+  meteringURL: ""
+
+# Tokens and keys come from existing Secrets, never from values. README.md,
+# "Secrets", shows how to derive them from Pigeon's signing key with
+# `pigeon token`.
+secrets:
+  existingSecret: neon-auth
+  keys:
+    publicKey: public.pem                # Pigeon's public key (pigeon token public-key)
+    pageserverToken: pageserverapi.jwt   # storcon -> pageservers
+    safekeeperToken: safekeeperdata.jwt  # storcon/pageservers -> safekeepers, safekeeper peers
+    generationsToken: generations_api.jwt  # pageserver -> storcon upcalls
+    adminToken: admin.jwt                # storcon-init -> storcon
+    storconHookToken: storcon-hook-token # storcon -> Pigeon hooks (= PIGEON_STORCON_HOOK_TOKEN)
+    proxyToken: proxy-token              # proxy -> Pigeon (= PIGEON_PROXY_TOKEN)
+    storconDatabaseUrl: storcon-database-url  # postgres://... storage_controller's database
+    valkeyUrl: valkey-url                # redis://... the Valkey Pigeon uses too
+  # S3 credentials as AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY. Empty
+  # existingSecret: none are set (workload identity, e.g. IRSA through
+  # serviceAccount.annotations).
+  s3:
+    existingSecret: neon-s3
+    accessKeyIdKey: AWS_ACCESS_KEY_ID
+    secretAccessKeyKey: AWS_SECRET_ACCESS_KEY
+
+# Region-aligned S3-compatible bucket shared by the pageservers,
+# safekeepers and endpoint_storage (each under its own prefix).
+remoteStorage:
+  bucket: neon
+  region: us-east-1
+  # Empty: AWS S3 for the region. Otherwise e.g. https://<account>.r2.cloudflarestorage.com.
+  endpoint: ""
+
+# OTLP/HTTP trace export for every component (OTEL_EXPORTER_OTLP_ENDPOINT).
+# Empty sets OTEL_SDK_DISABLED=true.
+tracing:
+  otlpEndpoint: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  # The neon image's nonroot user.
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+
+storageBroker:
+  # In-memory pub/sub: one replica, or publishers and subscribers end up on
+  # different brokers.
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+storageController:
+  # One replica (Recreate): storcon's leader election
+  # (--start-as-candidate) is not wired up in this chart.
+  timelinesOntoSafekeepers: true
+  timelineSafekeeperCount: 3
+  extraArgs: []
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 2Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Post-install/upgrade Job that registers every safekeeper with the
+# storage controller and sets it Active (what deploy/compose's storcon-init
+# does). Pageservers register themselves.
+storconInit:
+  enabled: true
+  activeDeadlineSeconds: 900
+
+pageserver:
+  replicasPerZone: 1
+  # Zones with pageservers; empty: all `zones`.
+  zones: []
+  persistence:
+    size: 100Gi
+    storageClassName: ""
+  # Extra pageserver.toml lines, appended after the chart's settings.
+  extraConfig: ""
+  # metric_collection_interval when pigeon.meteringURL is set.
+  meteringInterval: 1 min
+  resources:
+    requests: {cpu: "1", memory: 4Gi}
+    limits: {memory: 8Gi}
+  nodeSelector: {}
+  tolerations: []
+  terminationGracePeriodSeconds: 120
+  pdb:
+    maxUnavailable: 1
+
+safekeeper:
+  replicasPerZone: 1
+  zones: []
+  persistence:
+    size: 50Gi
+    storageClassName: ""
+  extraArgs: []
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {memory: 4Gi}
+  nodeSelector: {}
+  tolerations: []
+  terminationGracePeriodSeconds: 60
+  pdb:
+    # Of three safekeepers a timeline needs two for quorum.
+    maxUnavailable: 1
+
+proxy:
+  replicaCount: 2
+  # TLS certificate for *.<proxy domain> (kubernetes.io/tls Secret, e.g.
+  # from cert-manager). The proxy requires TLS once it has a certificate.
+  tls:
+    secretName: neon-proxy-tls
+  # WebSocket and SQL-over-HTTP listener (--wss).
+  wss:
+    enabled: true
+  # Cancellation keys and Pigeon's cache invalidations (--redis-plain).
+  # Without it the proxy caches access-control answers for their TTL only.
+  valkey:
+    enabled: true
+  meteringInterval: 1m
+  extraArgs: []
+  service:
+    # L4: the proxy terminates TLS itself and routes by SNI.
+    type: LoadBalancer
+    annotations: {}
+    loadBalancerSourceRanges: []
+    externalTrafficPolicy: Local
+    postgresPort: 5432
+    httpsPort: 443
+  resources:
+    requests: {cpu: 500m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  pdb:
+    minAvailable: 1
+
+# LFC state offload and prewarm (Pigeon --endpoint-storage-addr).
+endpointStorage:
+  enabled: true
+  replicaCount: 2
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 1Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# The autoscaler-agent ConfigMap (kube-system/autoscaler-agent-config). The
+# agent itself and the rest of NeonVM come from neon-autoscaling's
+# rendered manifests (README.md, "NeonVM and autoscaling"); this chart only
+# owns the agent's configuration, which carries Pigeon's billing endpoint
+# and the compute-unit definition. Off by default: Helm must first adopt
+# the upstream ConfigMap.
+autoscalerAgentConfig:
+  enabled: false
+  namespace: kube-system
+  # Merged over the upstream defaults below. The chart sets
+  # billing.clients.http.url to <pigeon.meteringURL>/metering/v1/autoscaler
+  # and scalingEvents.regionName to regionId.
+  overrides: {}
+  billingPush:
+    pushEverySeconds: 30
+    pushRequestTimeoutSeconds: 10
+    maxBatchSize: 1000
+  # Upstream defaults (neon-autoscaling autoscaler-agent/config_map.yaml at
+  # 618e9f5c). scaling.computeUnit is the step the agent scales by: 0.25
+  # vCPU and 1 GiB keep Pigeon's CU ratio (1 CU = 1 vCPU + 4 GiB,
+  # libs/computeplan) at quarter-CU granularity.
+  defaults:
+    refereshStateIntervalSeconds: 5
+    scaling:
+      computeUnit: {vCPUs: 0.25, mem: 1Gi}
+      defaultConfig:
+        loadAverageFractionTarget: 0.9
+        memoryUsageFractionTarget: 0.75
+        memoryTotalFractionTarget: 0.9
+        enableLFCMetrics: false
+        lfcUseLargestWindow: false
+        lfcToMemoryRatio: 0.75
+        lfcWindowSizeMinutes: 5
+        lfcMinWaitBeforeDownscaleMinutes: 5
+        cpuStableZoneRatio: 0
+        cpuMixedZoneRatio: 0
+    billing:
+      cpuMetricName: effective_compute_seconds
+      activeTimeMetricName: active_time_seconds
+      collectEverySeconds: 4
+      accumulateEverySeconds: 24
+      clients: {}
+    scalingEvents:
+      cuMultiplier: 0.25
+      rereportThreshold: 0.25
+      regionName: replaceme
+      clients: {}
+    monitor:
+      serverPort: 10301
+      responseTimeoutSeconds: 5
+      connectionTimeoutSeconds: 4
+      connectionRetryMinWaitSeconds: 5
+      unhealthyAfterSilenceDurationSeconds: 20
+      unhealthyStartupGracePeriodSeconds: 20
+      maxHealthCheckSequentialFailuresSeconds: 30
+      retryDeniedDownscaleSeconds: 5
+      requestedUpscaleValidSeconds: 10
+      retryFailedRequestSeconds: 3
+      maxFailedRequestRate: {intervalSeconds: 120, threshold: 2}
+    metrics:
+      system: {port: 9100, requestTimeoutSeconds: 2, secondsBetweenRequests: 5}
+      lfc: {port: 9499, requestTimeoutSeconds: 5, secondsBetweenRequests: 15}
+    scheduler:
+      schedulerName: autoscale-scheduler
+      requestTimeoutSeconds: 2
+      requestAtLeastEverySeconds: 15
+      retryFailedRequestSeconds: 3
+      retryDeniedUpscaleSeconds: 2
+      requestPort: 10299
+      maxFailedRequestRate: {intervalSeconds: 120, threshold: 5}
+    dumpState: {port: 10300, timeoutSeconds: 5}
+    neonvm:
+      requestTimeoutSeconds: 10
+      retryFailedRequestSeconds: 5
+      maxFailedRequestRate: {intervalSeconds: 120, threshold: 2}

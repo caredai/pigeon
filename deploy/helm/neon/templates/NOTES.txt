@@ -1,0 +1,27 @@
+{{- $fullname := include "neon.fullname" . -}}
+Neon data plane in namespace {{ .Release.Namespace }} (region {{ .Values.regionId }}).
+
+Settings for the pigeon chart (config):
+  storcon-url:     {{ include "neon.storconURL" . }}
+  topology:        storcon
+  storage-auth:    true
+{{- $pz := include "neon.zones" (dict "root" . "zones" .Values.pageserver.zones) | fromJsonArray }}
+  pageserver-url:  postgresql://{{ $fullname }}-pageserver-{{ first $pz }}-0.{{ $fullname }}-pageserver.{{ include "neon.svcDomain" . }}:6400  (fallback only)
+  safekeepers:
+{{- $sk := .Values.safekeeper }}
+{{- range $i, $zone := include "neon.zones" (dict "root" . "zones" $sk.zones) | fromJsonArray }}
+{{- range $ord := until (int $sk.replicasPerZone) }}
+    - {{ $fullname }}-safekeeper-{{ $zone }}-{{ $ord }}.{{ $fullname }}-safekeeper.{{ include "neon.svcDomain" $ }}:5454
+{{- end }}
+{{- end }}
+{{- if .Values.endpointStorage.enabled }}
+  endpoint-storage-addr: {{ $fullname }}-endpoint-storage.{{ include "neon.svcDomain" . }}:51243
+{{- end }}
+
+Proxy: kubectl -n {{ .Release.Namespace }} get svc {{ $fullname }}-proxy  (point *.<proxy domain> at its address)
+Pigeon hooks used: {{ .Values.pigeon.hooksURL }}
+{{- if .Values.pigeon.meteringURL }}
+Usage reported to: {{ .Values.pigeon.meteringURL }}
+{{- else }}
+Usage reporting to Pigeon is off (pigeon.meteringURL is empty).
+{{- end }}

@@ -22,7 +22,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	st, jobs := controltest.NewStore(), &controltest.Jobs{}
-	return &env{store: st, jobs: jobs, svc: control.New(st, jobs, control.Config{RegionID: "local"})}
+	return &env{store: st, jobs: jobs, svc: control.New(st, jobs, control.Config{RegionID: "local", RoleSecret: controltest.RoleSecret()})}
 }
 
 var noIdem control.Idempotency

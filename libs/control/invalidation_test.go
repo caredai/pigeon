@@ -41,7 +41,7 @@ func (r *recordingInvalidator) take() []core.Invalidation {
 func TestInvalidationsAfterCommit(t *testing.T) {
 	inv := &recordingInvalidator{}
 	st, jobs := controltest.NewStore(), &controltest.Jobs{}
-	e := &env{store: st, jobs: jobs, svc: control.New(st, jobs, control.Config{RegionID: "local", Invalidator: inv})}
+	e := &env{store: st, jobs: jobs, svc: control.New(st, jobs, control.Config{RegionID: "local", Invalidator: inv, RoleSecret: controltest.RoleSecret()})}
 	ctx := context.Background()
 	res := e.newProject(t)
 	pid := res.Project.ID

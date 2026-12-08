@@ -29,7 +29,11 @@ func TestIdempotencyReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(first, again) {
+	// The password is never stored, so the replay has none.
+	if first.Password == "" || again.Password != "" {
+		t.Errorf("passwords: first %q, replay %q", first.Password, again.Password)
+	}
+	if !reflect.DeepEqual(withoutPassword(first), again) {
 		t.Errorf("replay differs:\n%+v\n%+v", first, again)
 	}
 	if n, _, _ := e.store.Counts(); n != 1 || len(e.store.Jobs()) != 2 {
@@ -86,7 +90,7 @@ func TestIdempotencyAfterFailure(t *testing.T) {
 func TestIdempotencyExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newEnv(t).store
-		svc := control.New(st, &nopJobs{}, control.Config{IdempotencyTTL: time.Hour})
+		svc := control.New(st, &nopJobs{}, control.Config{IdempotencyTTL: time.Hour, RoleSecret: controltest.RoleSecret()})
 		ctx := context.Background()
 		idem := control.Idempotency{Principal: "platform", Key: "k"}
 		in := control.CreateProjectInput{Name: "p"}
@@ -133,7 +137,7 @@ func TestConcurrentIdempotentCreates(t *testing.T) {
 	}
 	wg.Wait()
 	for i := range n {
-		if errs[i] != nil || !reflect.DeepEqual(results[i], results[0]) {
+		if errs[i] != nil || !reflect.DeepEqual(withoutPassword(results[i]), withoutPassword(results[0])) {
 			t.Fatalf("request %d: %v", i, errs[i])
 		}
 	}
@@ -233,7 +237,7 @@ func (s *staleStore) InTx(ctx context.Context, fn func(core.Tx) error) error {
 func TestIdempotencyLostRace(t *testing.T) {
 	st := controltest.NewStore()
 	ss := &staleStore{Store: st}
-	svc := control.New(ss, &nopJobs{}, control.Config{})
+	svc := control.New(ss, &nopJobs{}, control.Config{RoleSecret: controltest.RoleSecret()})
 	ctx := context.Background()
 	idem := control.Idempotency{Principal: "platform", Key: "k"}
 	in := control.CreateProjectInput{Name: "p"}
@@ -246,7 +250,7 @@ func TestIdempotencyLostRace(t *testing.T) {
 	// response.
 	ss.stale = true
 	again, err := svc.CreateProject(ctx, idem, in)
-	if err != nil || !reflect.DeepEqual(first, again) {
+	if err != nil || again.Password != "" || !reflect.DeepEqual(withoutPassword(first), again) {
 		t.Fatalf("lost race: %v", err)
 	}
 	if n, _, _ := st.Counts(); n != 1 {
@@ -259,4 +263,10 @@ func TestIdempotencyLostRace(t *testing.T) {
 	if _, err := svc.CreateProject(ctx, idem, in); !errors.Is(err, control.ErrIdempotencyMismatch) {
 		t.Errorf("lost race, different body: %v", err)
 	}
+}
+
+// withoutPassword clears what an idempotent replay cannot return.
+func withoutPassword(r control.CreateProjectResult) control.CreateProjectResult {
+	r.Password = ""
+	return r
 }

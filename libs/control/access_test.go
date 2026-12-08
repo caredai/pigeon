@@ -6,26 +6,18 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
+
+	"github.com/caredai/pigeon/libs/control/controltest"
 
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
 )
 
-// fakeSecrets returns pw-N with a verifier that names N.
-func fakeSecrets() control.RoleSecretFunc {
-	var n atomic.Int64
-	return func() (string, string, error) {
-		i := n.Add(1)
-		return fmt.Sprintf("pw-%d", i), fmt.Sprintf("SCRAM-SHA-256$4096:c2FsdA==$%d:x", i), nil
-	}
-}
-
 func newAccessEnv(t *testing.T, inv core.CacheInvalidator) *computeEnv {
 	t.Helper()
 	e := newComputeEnv(t, nil)
-	cfg := control.Config{RegionID: "local", RoleSecret: fakeSecrets()}
+	cfg := control.Config{RegionID: "local", RoleSecret: controltest.RoleSecret()}
 	if inv != nil {
 		cfg.Invalidator = inv
 	}
@@ -37,7 +29,8 @@ func TestRoles(t *testing.T) {
 	inv := &recordingInvalidator{}
 	e := newAccessEnv(t, inv)
 	ctx := context.Background()
-	res := e.newProject(t, func(in *control.CreateProjectInput) { in.Limits.MaxRolesPerBranch = 2 })
+	// The project's owner role neondb_owner (pw-1) is the first of three.
+	res := e.newProject(t, func(in *control.CreateProjectInput) { in.Limits.MaxRolesPerBranch = 3 })
 	pid, bid := res.Project.ID, res.Branch.ID
 
 	for _, name := range []string{"", "pg_monitor", "neon_superuser", strings.Repeat("x", 64)} {
@@ -51,7 +44,7 @@ func TestRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Password != "pw-1" || r.Role.Name != "alice" || r.Role.SCRAMVerifier != "SCRAM-SHA-256$4096:c2FsdA==$1:x" || len(r.Operations) != 0 {
+	if r.Password != "pw-2" || r.Role.Name != "alice" || r.Role.SCRAMVerifier != "SCRAM-SHA-256$4096:c2FsdA==$2:x" || len(r.Operations) != 0 {
 		t.Errorf("create: %+v", r)
 	}
 	if got := inv.take(); !slices.Equal(got, []core.Invalidation{core.RoleChanged(pid, "alice")}) {
@@ -111,7 +104,7 @@ func TestRoles(t *testing.T) {
 	}
 
 	roles, err := e.svc.ListRoles(ctx, pid, bid)
-	if err != nil || len(roles) != 2 || roles[0].Name != "alice" || roles[1].SCRAMVerifier != reset.Role.SCRAMVerifier {
+	if err != nil || len(roles) != 3 || roles[0].Name != "alice" || roles[1].SCRAMVerifier != reset.Role.SCRAMVerifier || roles[2].Name != "neondb_owner" {
 		t.Errorf("list: %+v %v", roles, err)
 	}
 
@@ -135,7 +128,7 @@ func TestRoles(t *testing.T) {
 	if _, err := e.svc.DeleteRole(ctx, noIdem, pid, bid, "bob"); !errors.Is(err, core.ErrFailedPrecondition) {
 		t.Errorf("delete owner: %v", err)
 	}
-	if dbs, err := e.svc.ListDatabases(ctx, pid, bid); err != nil || len(dbs) != 1 || dbs[0].Name != "app" {
+	if dbs, err := e.svc.ListDatabases(ctx, pid, bid); err != nil || len(dbs) != 2 || dbs[0].Name != "app" || dbs[1].Name != "neondb" {
 		t.Errorf("list databases: %+v %v", dbs, err)
 	}
 	if _, err := e.svc.DeleteDatabase(ctx, noIdem, pid, bid, "app"); err != nil {
@@ -160,7 +153,7 @@ func TestRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cc.Roles) != 1 || cc.Roles[0].Name != "alice" || len(cc.Databases) != 0 ||
+	if len(cc.Roles) != 2 || cc.Roles[0].Name != "alice" || len(cc.Databases) != 1 || cc.Databases[0].Name != "neondb" ||
 		!slices.Equal(cc.DeletedRoles, []string{"bob"}) || !slices.Equal(cc.DeletedDatabases, []string{"app"}) {
 		t.Errorf("compute config: %+v", cc)
 	}
@@ -248,7 +241,7 @@ func TestBranchInheritsAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	roles, _ := e.store.BranchAccess(child.Branch.ID)
-	if !slices.Equal(roles, []string{"keep"}) {
+	if !slices.Equal(roles, []string{"neondb_owner", "keep"}) {
 		t.Errorf("child roles: %v", roles)
 	}
 	err = e.store.ReadTx(ctx, func(tx core.Tx) error {
@@ -260,5 +253,51 @@ func TestBranchInheritsAccess(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProjectOwnerRole(t *testing.T) {
+	e := newAccessEnv(t, nil)
+	ctx := context.Background()
+	res := e.newProject(t)
+	if res.Role.Name != "neondb_owner" || res.Password != "pw-1" || res.Role.SCRAMVerifier != "SCRAM-SHA-256$4096:c2FsdA==$1:x" ||
+		res.Database.Name != "neondb" || res.Database.Owner != "neondb_owner" {
+		t.Errorf("defaults: %+v %+v %q", res.Role, res.Database, res.Password)
+	}
+	// The first compute pulls them with its spec.
+	if !slices.Equal(actions(res.Operations), []core.OperationAction{core.ActionCreateTimeline, core.ActionStartCompute}) {
+		t.Errorf("operations: %v", actions(res.Operations))
+	}
+	roles, dbs := e.store.BranchAccess(res.Branch.ID)
+	if !slices.Equal(roles, []string{"neondb_owner"}) || !slices.Equal(dbs, []string{"neondb"}) {
+		t.Errorf("branch access: %v %v", roles, dbs)
+	}
+
+	// A database name implies its owner's name unless one is given.
+	in := control.CreateProjectInput{Name: "app", Limits: testLimits, DatabaseName: "shop"}
+	got, err := e.svc.CreateProject(ctx, noIdem, in)
+	if err != nil || got.Role.Name != "shop_owner" || got.Database.Owner != "shop_owner" {
+		t.Errorf("database name: %+v %v", got.Role, err)
+	}
+	in.RoleName = "admin"
+	if got, err = e.svc.CreateProject(ctx, noIdem, in); err != nil || got.Role.Name != "admin" || got.Database.Owner != "admin" {
+		t.Errorf("role name: %+v %v", got.Role, err)
+	}
+
+	for _, mod := range []func(*control.CreateProjectInput){
+		func(in *control.CreateProjectInput) { in.DatabaseName = "postgres" },
+		func(in *control.CreateProjectInput) { in.RoleName = "pg_admin" },
+		func(in *control.CreateProjectInput) { in.DatabaseName = strings.Repeat("d", 60) }, // its owner's name is too long
+	} {
+		in := control.CreateProjectInput{Name: "bad", Limits: testLimits}
+		mod(&in)
+		if _, err := e.svc.CreateProject(ctx, noIdem, in); !errors.Is(err, core.ErrInvalidArgument) {
+			t.Errorf("%+v: %v", in, err)
+		}
+	}
+
+	plain := control.New(e.store, e.jobs, control.Config{RegionID: "local"})
+	if _, err := plain.CreateProject(ctx, noIdem, control.CreateProjectInput{Name: "x", Limits: testLimits}); err == nil {
+		t.Error("CreateProject without RoleSecret succeeded")
 	}
 }

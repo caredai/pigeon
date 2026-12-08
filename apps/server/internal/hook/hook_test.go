@@ -45,7 +45,7 @@ func newEnv(t *testing.T, computes hook.Computes, topo hook.Topology) *env {
 	st, rt := controltest.NewStore(), controltest.NewRuntime()
 	e := &env{
 		store: st, rt: rt, signer: signer,
-		svc: control.New(st, &controltest.Jobs{}, control.Config{RegionID: "local"}),
+		svc: control.New(st, &controltest.Jobs{}, control.Config{RegionID: "local", RoleSecret: controltest.RoleSecret()}),
 		cpu: control.NewComputes(st, rt, control.ComputesConfig{
 			SpecURL:      "http://pigeon:8080",
 			SpecToken:    func(id string) (string, error) { return signer.SpecToken(id, time.Now(), time.Hour) },

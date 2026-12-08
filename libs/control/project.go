@@ -24,24 +24,47 @@ type CreateProjectInput struct {
 	Defaults core.ProjectDefaults
 	// BranchName names the default branch; default Config.DefaultBranchName.
 	BranchName string
+	// DatabaseName names the default database; default
+	// DefaultDatabaseName.
+	DatabaseName string
+	// RoleName names the default database's owner role; default
+	// DatabaseName + "_owner".
+	RoleName string
 }
+
+// DefaultDatabaseName names a new project's database unless the caller
+// picks one; its owner role is "<database>_owner", as in Neon
+// (neondb/neondb_owner).
+const DefaultDatabaseName = "neondb"
+
+// defaultRoleSuffix turns a database name into its owner role's name.
+const defaultRoleSuffix = "_owner"
 
 // DefaultBounds are the compute bounds of a project created without
 // defaults.
 var DefaultBounds = computeplan.Bounds{Min: 0.25, Max: 2}
 
-// CreateProjectResult is the new project with its default branch and
-// endpoint, and the Operations that materialize them.
+// CreateProjectResult is the new project with its default branch,
+// endpoint, owner role and database, and the Operations that materialize
+// them. Password is the owner role's generated password. Like
+// RoleResult.Password it is never stored, so a replayed request returns
+// none.
 type CreateProjectResult struct {
 	Project    core.Project
 	Branch     core.Branch
 	Endpoint   core.Endpoint
+	Role       core.Role
+	Password   string `json:"-"`
+	Database   core.Database
 	Operations []core.Operation
 }
 
-// CreateProject creates a project. Its Operations are create_timeline for
-// the root branch (the job also creates the tenant and pushes
-// pitr_interval) and, unless the project is created suspended,
+// CreateProject creates a project with a root default branch, a
+// read_write endpoint, and an owner role with a generated password that
+// owns the default database (architecture §4.5). The first compute pulls
+// them with its spec, so no apply_config is needed. Its Operations are
+// create_timeline for the root branch (the job also creates the tenant and
+// pushes pitr_interval) and, unless the project is created suspended,
 // start_compute for its endpoint.
 func (s *Service) CreateProject(ctx context.Context, idem Idempotency, in CreateProjectInput) (CreateProjectResult, error) {
 	if in.PgVersion == 0 {
@@ -49,6 +72,18 @@ func (s *Service) CreateProject(ctx context.Context, idem Idempotency, in Create
 	}
 	if in.BranchName == "" {
 		in.BranchName = s.cfg.DefaultBranchName
+	}
+	if in.DatabaseName == "" {
+		in.DatabaseName = DefaultDatabaseName
+	}
+	if in.RoleName == "" {
+		in.RoleName = in.DatabaseName + defaultRoleSuffix
+	}
+	if err := core.ValidateDatabaseName(in.DatabaseName); err != nil {
+		return CreateProjectResult{}, err
+	}
+	if err := core.ValidateRoleName(in.RoleName); err != nil {
+		return CreateProjectResult{}, err
 	}
 	if in.Defaults.Bounds == (computeplan.Bounds{}) {
 		in.Defaults.Bounds = defaultBounds(in.Limits)
@@ -69,6 +104,10 @@ func (s *Service) CreateProject(ctx context.Context, idem Idempotency, in Create
 		return CreateProjectResult{}, err
 	}
 	if err := in.Defaults.Validate(in.Limits, s.cfg.ComputeLimits); err != nil {
+		return CreateProjectResult{}, err
+	}
+	pw, verifier, err := s.newSecret()
+	if err != nil {
 		return CreateProjectResult{}, err
 	}
 
@@ -109,6 +148,17 @@ func (s *Service) CreateProject(ctx context.Context, idem Idempotency, in Create
 		if err := tx.CreateEndpoint(ctx, &ep); err != nil {
 			return CreateProjectResult{}, err
 		}
+		if err := tx.PutRole(ctx, b.ID, in.RoleName, verifier, at); err != nil {
+			return CreateProjectResult{}, err
+		}
+		role, err := tx.GetRole(ctx, b.ID, in.RoleName)
+		if err != nil {
+			return CreateProjectResult{}, err
+		}
+		db := core.Database{Name: in.DatabaseName, Owner: in.RoleName, CreatedAt: at}
+		if err := tx.CreateDatabase(ctx, b.ID, &db); err != nil {
+			return CreateProjectResult{}, err
+		}
 		ops := []pendingOp{newOp(at, p.ID, b.ID, "", core.ActionCreateTimeline)}
 		if !p.Limits.Suspended {
 			ops = append(ops, newOp(at, p.ID, b.ID, ep.ID, core.ActionStartCompute))
@@ -117,7 +167,11 @@ func (s *Service) CreateProject(ctx context.Context, idem Idempotency, in Create
 		if err != nil {
 			return CreateProjectResult{}, err
 		}
-		return CreateProjectResult{Project: p, Branch: b, Endpoint: ep, Operations: created}, nil
+		return CreateProjectResult{
+			Project: p, Branch: b, Endpoint: ep,
+			Role: role, Password: pw, Database: db,
+			Operations: created,
+		}, nil
 	})
 }
 

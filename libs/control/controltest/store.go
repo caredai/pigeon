@@ -16,6 +16,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/caredai/pigeon/libs/core"
@@ -915,4 +916,14 @@ func (tx *Tx) PutIdempotencyRecord(_ context.Context, r *core.IdempotencyRecord)
 	c.RequestHash, c.Response = bytes.Clone(r.RequestHash), bytes.Clone(r.Response)
 	tx.st.idem[k] = c
 	return true, nil
+}
+
+// RoleSecret returns a control.RoleSecretFunc for tests: passwords pw-1,
+// pw-2, … with a verifier that names the same number.
+func RoleSecret() func() (password, verifier string, err error) {
+	var n atomic.Int64
+	return func() (string, string, error) {
+		i := n.Add(1)
+		return fmt.Sprintf("pw-%d", i), fmt.Sprintf("SCRAM-SHA-256$4096:c2FsdA==$%d:x", i), nil
+	}
 }

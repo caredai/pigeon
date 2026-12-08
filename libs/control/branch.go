@@ -384,6 +384,10 @@ func (s *Service) deleteBranch(ctx context.Context, tx core.Tx, b core.Branch, a
 	if err := tx.SoftDeleteBranch(ctx, b.ID, at); err != nil {
 		return BranchResult{}, err
 	}
+	// Its snapshots stay; its backup schedule goes.
+	if err := tx.ReplaceBackupSchedules(ctx, b.ID, nil); err != nil {
+		return BranchResult{}, err
+	}
 	b.UpdatedAt = at
 	return BranchResult{Branch: b, Endpoints: eps, Operations: created}, nil
 }

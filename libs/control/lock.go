@@ -103,6 +103,7 @@ func (l Lock) Conflicts(o Lock) bool {
 //	import_pgdata,
 //	delete_timeline, detach_ancestor,
 //	archive_timeline, unarchive_timeline   X branch
+//	create_snapshot, delete_snapshot       S branch (the snapshot's source)
 //	start/suspend/restart_compute,
 //	apply_config                           X endpoint
 //	tenant_config                          S project
@@ -126,6 +127,10 @@ func LocksFor(op core.Operation, parentID string) []Lock {
 	case core.ActionStartCompute, core.ActionSuspendCompute, core.ActionRestartCompute, core.ActionApplyConfig:
 		if op.BranchID != "" && op.EndpointID != "" {
 			return []Lock{{BranchID: op.BranchID, EndpointID: op.EndpointID, Mode: Exclusive}}
+		}
+	case core.ActionCreateSnapshot, core.ActionDeleteSnapshot:
+		if op.BranchID != "" {
+			return []Lock{{BranchID: op.BranchID, Mode: Shared}}
 		}
 	case core.ActionTenantConfig:
 		return []Lock{{Mode: Shared}}

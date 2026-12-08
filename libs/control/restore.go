@@ -65,7 +65,16 @@ func (s *Service) RestoreBranch(ctx context.Context, idem Idempotency, in Restor
 			return out, err
 		}
 		var err error
-		if lsn, pinned, err = s.lsnAtTime(ctx, in); err != nil {
+		lsn, pinned, err = s.lsnAtTime(ctx, in.ProjectID, in.SourceBranchID, in.SourceTimestamp,
+			func(tx core.Tx, p *core.Project, src *core.Branch) error {
+				b, err := projectBranch(ctx, tx, p.ID, in.BranchID)
+				if err != nil {
+					return err
+				}
+				// restoreBranch says the same; fail before asking storage.
+				return checkRestoreSource(&b, src, in.PreserveUnderName)
+			})
+		if err != nil {
 			return BranchResult{}, err
 		}
 	}
@@ -92,43 +101,43 @@ func (s *Service) RestoreBranch(ctx context.Context, idem Idempotency, in Restor
 	})
 }
 
-// lsnAtTime resolves in.SourceTimestamp on the source branch's current
-// timeline, outside any transaction since it asks storage. It returns the
-// LSN and the timeline it belongs to. Present and future results are
-// usable: both give the last commit at or before the time. A past result
-// (older than the kept history) and a time after now are invalid
-// arguments; nodata (no commit in the history) is a failed precondition.
-func (s *Service) lsnAtTime(ctx context.Context, in RestoreBranchInput) (pgident.Lsn, pgident.TimelineID, error) {
-	ts := in.SourceTimestamp
+// lsnAtTime resolves ts on the current timeline of a project's source
+// branch, outside any transaction since it asks storage; check, if set,
+// first vets the request in the read transaction, so a request that would
+// fail anyway does not ask storage. It returns the LSN and the timeline it
+// belongs to. Present and future results are usable: both give the last
+// commit at or before the time. A past result (older than the kept
+// history) and a time after now are invalid arguments; nodata (no commit
+// in the history) is a failed precondition.
+func (s *Service) lsnAtTime(ctx context.Context, projectID, sourceID string, ts time.Time,
+	check func(tx core.Tx, p *core.Project, src *core.Branch) error,
+) (pgident.Lsn, pgident.TimelineID, error) {
 	if ts.After(now()) {
 		return 0, pgident.TimelineID{}, invalidf("source_timestamp %s is in the future", ts.Format(time.RFC3339Nano))
 	}
 	if s.cfg.History == nil {
-		return 0, pgident.TimelineID{}, fmt.Errorf("%w: restoring to a timestamp needs the storage controller", core.ErrFailedPrecondition)
+		return 0, pgident.TimelineID{}, fmt.Errorf("%w: resolving a timestamp needs the storage controller", core.ErrFailedPrecondition)
 	}
 	type source struct {
 		tenant pgident.TenantID
 		tl     core.Timeline
 	}
 	src, err := read(s, ctx, func(tx core.Tx) (source, error) {
-		p, err := tx.GetProject(ctx, in.ProjectID)
+		p, err := tx.GetProject(ctx, projectID)
 		if err != nil {
 			return source{}, err
 		}
 		if p.IsDeleted() {
 			return source{}, fmt.Errorf("%w: project %s", core.ErrNotFound, p.ID)
 		}
-		b, err := projectBranch(ctx, tx, p.ID, in.BranchID)
+		srcBranch, err := projectBranch(ctx, tx, p.ID, sourceID)
 		if err != nil {
 			return source{}, err
 		}
-		srcBranch, err := projectBranch(ctx, tx, p.ID, in.SourceBranchID)
-		if err != nil {
-			return source{}, err
-		}
-		if err := checkRestoreSource(&b, &srcBranch, in.PreserveUnderName); err != nil {
-			// restoreBranch says the same; fail before asking storage.
-			return source{}, err
+		if check != nil {
+			if err := check(tx, &p, &srcBranch); err != nil {
+				return source{}, err
+			}
 		}
 		tl, err := tx.GetTimeline(ctx, srcBranch.CurrentTimelineID)
 		return source{p.TenantID, tl}, err
@@ -137,7 +146,7 @@ func (s *Service) lsnAtTime(ctx context.Context, in RestoreBranchInput) (pgident
 		return 0, pgident.TimelineID{}, err
 	}
 	if src.tl.State != core.TimelineReady {
-		return 0, pgident.TimelineID{}, fmt.Errorf("%w: source branch %s is still being created; retry", ErrLocked, in.SourceBranchID)
+		return 0, pgident.TimelineID{}, fmt.Errorf("%w: source branch %s is still being created; retry", ErrLocked, sourceID)
 	}
 	r, err := s.cfg.History.LsnByTimestamp(ctx, src.tenant, src.tl.ID, ts)
 	if err != nil {
@@ -148,10 +157,10 @@ func (s *Service) lsnAtTime(ctx context.Context, in RestoreBranchInput) (pgident
 		return r.Lsn, src.tl.ID, nil
 	case core.LsnPast:
 		return 0, pgident.TimelineID{}, invalidf("source_timestamp %s is before the history branch %s keeps; the earliest restorable point is LSN %s",
-			ts.Format(time.RFC3339Nano), in.SourceBranchID, r.Lsn)
+			ts.Format(time.RFC3339Nano), sourceID, r.Lsn)
 	case core.LsnNoData:
 		return 0, pgident.TimelineID{}, fmt.Errorf("%w: the history of branch %s holds no commit to resolve source_timestamp against; restore by source_lsn (earliest LSN %s)",
-			core.ErrFailedPrecondition, in.SourceBranchID, r.Lsn)
+			core.ErrFailedPrecondition, sourceID, r.Lsn)
 	}
 	return 0, pgident.TimelineID{}, fmt.Errorf("control: unknown LSN kind %q", r.Kind)
 }
@@ -292,7 +301,9 @@ func checkRestoreSource(b, source *core.Branch, preserve string) error {
 // its expiry renewed from its TTL. A restore to the branch's own history
 // makes the backup branch the branch's parent, except for a root branch,
 // whose new timeline storage detaches from the old one so both stay roots;
-// a restore from another branch makes that branch the parent. A retry after any step
+// a restore from another branch makes that branch the parent, and a
+// restore from a snapshot makes the branch a root, detached from the
+// snapshot's timeline, which is archived again. A retry after any step
 // converges: a branch already on the new timeline is done. If storage
 // rejects the timeline (for example an LSN outside the history window),
 // the branch stays on its old timeline and the Operation fails.
@@ -367,12 +378,18 @@ func (s *StorageOps) handleRestoreBranch(ctx context.Context, op core.Operation)
 	// A root branch restored to its own history stays a root: its new
 	// timeline is detached from the old one, which the backup keeps as
 	// another root. storage refuses only what it cannot flatten; then the
-	// backup stays the branch's parent.
-	detach := r.SourceBranchID == b.ID && b.ParentID == "" && old.AncestorTimelineID.IsZero() && !tl.AncestorTimelineID.IsZero()
+	// backup stays the branch's parent. A branch restored from a snapshot
+	// becomes a root: its new timeline branches from the snapshot's at
+	// that timeline's own branch point, which detach_ancestor flattens
+	// (snapshotRestoreDetach); if storage refuses, the branch is a root in
+	// the metadata whose timeline still reads through the snapshot's.
+	fromSnapshot := r.SourceSnapshotID != ""
+	detach := !tl.AncestorTimelineID.IsZero() &&
+		(fromSnapshot || r.SourceBranchID == b.ID && b.ParentID == "" && old.AncestorTimelineID.IsZero())
 	if detach {
 		if err := s.storage.DetachAncestor(ctx, p.TenantID, tl.ID); errors.Is(err, core.ErrStorageRejected) {
-			s.cfg.Log.WarnContext(ctx, "restored root branch not detached; the backup stays its parent",
-				"branch_id", b.ID, "timeline_id", tl.ID.String(), "err", err)
+			s.cfg.Log.WarnContext(ctx, "restored branch not detached from its source timeline",
+				"branch_id", b.ID, "timeline_id", tl.ID.String(), "snapshot_id", r.SourceSnapshotID, "err", err)
 			detach = false
 		} else if err != nil {
 			return err
@@ -426,7 +443,8 @@ func (s *StorageOps) handleRestoreBranch(ctx context.Context, op core.Operation)
 			backup = bk.Name
 		}
 		if r.SourceBranchID != cur.ID {
-			// The new timeline branches from the source's.
+			// The new timeline branches from the source's; a branch
+			// restored from a snapshot has no parent.
 			parentID = r.SourceBranchID
 		}
 		if detach {
@@ -442,6 +460,10 @@ func (s *StorageOps) handleRestoreBranch(ctx context.Context, op core.Operation)
 		return err
 	}
 	s.cfg.Log.InfoContext(ctx, "branch restored", "project_id", p.ID, "branch_id", b.ID,
-		"timeline_id", r.NewTimelineID.String(), "replaced_timeline_id", r.OldTimelineID.String(), "backup_branch", backup)
+		"timeline_id", r.NewTimelineID.String(), "replaced_timeline_id", r.OldTimelineID.String(), "backup_branch", backup,
+		"snapshot_id", r.SourceSnapshotID)
+	if fromSnapshot && detach {
+		s.rearchiveSnapshot(ctx, p, tl.AncestorTimelineID)
+	}
 	return nil
 }

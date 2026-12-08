@@ -46,6 +46,9 @@ func (s *StorageOps) OperationHandlers() map[core.OperationAction]core.Operation
 		core.ActionTenantConfig:    core.OperationHandlerFunc(s.handleTenantConfig),
 		core.ActionDeleteTenant:    core.OperationHandlerFunc(s.handleDeleteTenant),
 		core.ActionArchiveTimeline: core.OperationHandlerFunc(s.handleArchiveTimeline),
+		core.ActionCreateSnapshot:  core.OperationHandlerFunc(s.handleCreateSnapshot),
+		core.ActionDeleteSnapshot:  core.OperationHandlerFunc(s.handleDeleteSnapshot),
+		core.ActionDetachAncestor:  core.OperationHandlerFunc(s.handleDetachAncestor),
 	}
 }
 
@@ -200,15 +203,42 @@ func (s *StorageOps) handleDeleteTimeline(ctx context.Context, op core.Operation
 	}
 	// The current timeline of a deleted branch is among the orphans unless
 	// a child timeline still exists or the project is deleted; delete it
-	// anyway, so storage reports the child.
-	var tl core.Timeline
+	// anyway, so storage reports the child. A snapshot's timeline as the
+	// child keeps it on purpose (snapshots outlive their branch): it is
+	// left, and deleting the last such snapshot deletes it
+	// (handleDeleteSnapshot) or leaves it to the orphan sweep.
+	var (
+		tl       core.Timeline
+		snapshot string
+	)
 	if err := s.store.ReadTx(ctx, func(tx core.Tx) error {
-		tl, err = tx.GetTimeline(ctx, b.CurrentTimelineID)
-		return err
+		if tl, err = tx.GetTimeline(ctx, b.CurrentTimelineID); err != nil {
+			return err
+		}
+		kids, err := tx.ListChildTimelines(ctx, tl.ID)
+		if err != nil {
+			return err
+		}
+		for _, k := range kids {
+			sn, err := tx.GetSnapshotByTimeline(ctx, k.ID)
+			switch {
+			case err == nil:
+				snapshot = sn.ID
+				return nil
+			case !errors.Is(err, core.ErrNotFound):
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
 	if tl.DeletedAt != nil {
+		return nil
+	}
+	if snapshot != "" {
+		s.cfg.Log.InfoContext(ctx, "timeline of deleted branch kept for a snapshot", "project_id", p.ID,
+			"branch_id", b.ID, "timeline_id", tl.ID.String(), "snapshot_id", snapshot)
 		return nil
 	}
 	return s.deleteTimeline(ctx, p, b.ID, tl.ID)

@@ -198,6 +198,7 @@
          - Neon 的日志行和 GUC：`initdb` 第 29 项（stderr 上的 `Continue writing WAL at`）和 `test_misc` 的 `003_check_guc`（`max_replication_*_lag`、`neon_test_evict` 不在 `postgresql.conf.sample` 中）。
          - `test_decoding` 的 `oldest_xmin`：`VACUUM pg_attribute` 之后，解码看到了错误的行版本。REL_17_STABLE_neon 同样失败（得到错误的元组而不是报错）。**已于 2026-12-08 修复**（`../neon` `6df839de5`）：`neon_rm_decode()` 在 fast-forward 模式下直接返回，因此对 `RM_NEON_ID` 堆记录，`pg_replication_slot_advance()` 从不构建 base snapshot，而槽的候选 `catalog_xmin` 要受这个快照的 xmin 约束（上游在 `aaf9e95e876` 中修复了 `heap_decode()`）。于是槽的 `catalog_xmin` 越过了仍在运行的事务还需要的行，VACUUM 把它们删掉了。修复后，加载 `neon_rmgr` 的 v19 上 `test_decoding` 全部通过（regress 21/21，isolation 16/16）。
        - `tablespace` 在 `make check` 中通过；`tablespace_1.out`（Neon 的变体）留到 N8 对 Neon compute 运行 `pg_regress` 时检查。
+     - **P5** 已于 2026-12-08 完成：附注 tag `REL_19_0_neon`（本地，未推送）标记 `REL_19_STABLE_neon` 的 `87813545662`，即所有 N 任务 core 改动之后的提交。在该提交上 `make world-bin` 以 `-Werror` 构建通过，`make check` 通过 243/243，`check-world` 只有上文所列的预期差异；`test_decoding` `oldest_xmin` 已不再失败，剩下 7 个套件中的 9 个测试。`neon` 的 `vendor/postgres-v19` 指向该提交，`vendor/revisions.json` 也已记录（`../neon` `b4ca0cb8a`）。
 2. **N1** 已于 2026-12-07 在 `neon` 的 `trim/v17-only` 分支上完成（基于 `fa504217c` 的 7 个提交，head 为 `7c57ffd25`；尚未合并或推送）。已在本地构建容器中验证（见 AGENTS.md）：
    - Rust 工作区、构建、镜像、CI 矩阵和 `test_runner` 都只支持 PG 17。
    - `make` 构建通过。`cargo nextest` 863/863 通过，排除了需要真实 GCS bucket 的 `test_real_gcs`。

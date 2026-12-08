@@ -212,6 +212,23 @@ func (s *Storage) LeaseLsn(_ context.Context, tenant pgident.TenantID, timeline 
 	return nil
 }
 
+// DetachAncestor implements core.Storage: it clears the timeline's
+// ancestor; a repeat succeeds.
+func (s *Storage) DetachAncestor(_ context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.begin("DetachAncestor"); err != nil {
+		return err
+	}
+	t, ok := s.timelines[tenant][timeline]
+	if !ok {
+		return fmt.Errorf("%w: timeline %s", core.ErrNotFound, timeline)
+	}
+	t.AncestorTimelineID, t.AncestorLsn = pgident.TimelineID{}, 0
+	s.timelines[tenant][timeline] = t
+	return nil
+}
+
 // Lease returns the LSN last leased on a timeline and whether there is one.
 func (s *Storage) Lease(timeline pgident.TimelineID) (pgident.Lsn, bool) {
 	s.mu.Lock()

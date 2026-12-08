@@ -29,6 +29,7 @@ type Querier interface {
 	DeleteTenantSafekeepers(ctx context.Context, tenantID string) error
 	DeleteTenantShards(ctx context.Context, tenantID string) error
 	DeleteTimelineSafekeepers(ctx context.Context, timelineID string) error
+	DetachTimeline(ctx context.Context, timelineID string) (int64, error)
 	GetBranch(ctx context.Context, id uuid.UUID) (Branch, error)
 	GetBranchRestore(ctx context.Context, operationID uuid.UUID) (BranchRestore, error)
 	GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branch, error)

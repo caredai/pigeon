@@ -1844,8 +1844,9 @@ type RestoreBranchRequest_builder struct {
 	ProjectId *string
 	BranchId  *string
 	// The branch itself (restore to its own history, which needs
-	// source_lsn or source_timestamp, and preserve_under_name) or its
-	// parent.
+	// source_lsn or source_timestamp, and preserve_under_name), its parent
+	// (Reset from Parent), or another branch of the project, which becomes
+	// the branch's parent.
 	SourceBranchId *string
 	// Point of the source branch as "X/X" (hex). Without it and without
 	// source_timestamp: the source's head.

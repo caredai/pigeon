@@ -504,6 +504,20 @@ func (tx *Tx) MarkTimelineDeleted(_ context.Context, id pgident.TimelineID, at t
 	return nil
 }
 
+// DetachTimeline implements core.Tx.
+func (tx *Tx) DetachTimeline(_ context.Context, id pgident.TimelineID) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	t, ok := tx.st.timelines[id.String()]
+	if !ok {
+		return fmt.Errorf("%w: timeline %s", core.ErrNotFound, id)
+	}
+	t.AncestorTimelineID, t.AncestorLsn = pgident.TimelineID{}, 0
+	tx.st.timelines[id.String()] = t
+	return nil
+}
+
 // ListProjectsToPurge implements core.Tx.
 func (tx *Tx) ListProjectsToPurge(_ context.Context, before time.Time, limit int) ([]core.Project, error) {
 	out := sortedByID(tx.st.projects,

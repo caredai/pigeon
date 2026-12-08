@@ -195,8 +195,9 @@ message RestoreBranchRequest {
     (buf.validate.field).string.uuid = true
   ];
   // The branch itself (restore to its own history, which needs
-  // source_lsn or source_timestamp, and preserve_under_name) or its
-  // parent.
+  // source_lsn or source_timestamp, and preserve_under_name), its parent
+  // (Reset from Parent), or another branch of the project, which becomes
+  // the branch's parent.
   string source_branch_id = 3 [
     (buf.validate.field).required = true,
     (buf.validate.field).string.uuid = true

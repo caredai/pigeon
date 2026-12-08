@@ -661,8 +661,9 @@ components:
           format: uuid
           description: |-
             The branch itself (restore to its own history, which needs
-             source_lsn or source_timestamp, and preserve_under_name) or its
-             parent.
+             source_lsn or source_timestamp, and preserve_under_name), its parent
+             (Reset from Parent), or another branch of the project, which becomes
+             the branch's parent.
         sourceLsn:
           type: string
           title: source_lsn
@@ -2226,8 +2227,9 @@ paths:
                   format: uuid
                   description: |-
                     The branch itself (restore to its own history, which needs
-                     source_lsn or source_timestamp, and preserve_under_name) or its
-                     parent.
+                     source_lsn or source_timestamp, and preserve_under_name), its parent
+                     (Reset from Parent), or another branch of the project, which becomes
+                     the branch's parent.
                 sourceLsn:
                   type: string
                   title: source_lsn

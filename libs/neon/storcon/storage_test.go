@@ -460,3 +460,38 @@ func TestStorageLeaseLsn(t *testing.T) {
 		t.Fatalf("503: %v", err)
 	}
 }
+
+func TestStorageDetachAncestor(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status  int
+		wantErr error
+		retry   bool
+	}{
+		"ok":          {200, nil, false},
+		"no ancestor": {409, core.ErrStorageRejected, false},
+		"too many":    {400, core.ErrStorageRejected, false},
+		"not found":   {404, core.ErrNotFound, false},
+		"500":         {500, nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, rec := server(t, tc.status, `{"reparented_timelines":[]}`)
+			err := NewStorage(c).DetachAncestor(context.Background(), tenant, timeline)
+			switch {
+			case tc.retry:
+				if err == nil || errors.Is(err, core.ErrStorageRejected) || errors.Is(err, core.ErrNotFound) {
+					t.Fatalf("want retryable, got %v", err)
+				}
+			case tc.wantErr != nil:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err %v, want %v", err, tc.wantErr)
+				}
+			case err != nil:
+				t.Fatal(err)
+			}
+			if rec.method != "PUT" || rec.path != timelinePath(tenant, timeline)+"/detach_ancestor" ||
+				rec.query != "detach_behavior=v2" || rec.auth != "Bearer tok" {
+				t.Fatalf("%+v", rec)
+			}
+		})
+	}
+}

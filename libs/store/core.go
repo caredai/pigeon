@@ -471,6 +471,12 @@ func (t *Tx) MarkTimelineDeleted(ctx context.Context, id pgident.TimelineID, at 
 	return mapErr(err, "delete timeline %s", id)
 }
 
+// DetachTimeline implements core.Tx.
+func (t *Tx) DetachTimeline(ctx context.Context, id pgident.TimelineID) error {
+	n, err := t.q.DetachTimeline(ctx, id.String())
+	return affected(n, err, "timeline %s", id)
+}
+
 func toBranch(r db.Branch) (core.Branch, error) {
 	tl, err := pgident.ParseTimelineID(r.CurrentTimelineID)
 	if err != nil {

@@ -218,17 +218,13 @@ func TestRestoreBranchOwnHistory(t *testing.T) {
 	ctx := context.Background()
 	pid, main := e.res.Project.ID, e.res.Branch
 	dev := e.branch(t, "dev", "", 0)
-	other := e.branch(t, "other", "", 0)
 	old := dev.Branch.CurrentTimelineID
 	in := control.RestoreBranchInput{ProjectID: pid, BranchID: dev.Branch.ID, SourceBranchID: dev.Branch.ID}
 
 	for name, mod := range map[string]func(*control.RestoreBranchInput){
-		"no LSN":      func(in *control.RestoreBranchInput) { in.PreserveUnderName = "x" },
-		"no preserve": func(in *control.RestoreBranchInput) { in.SourceLsn = 0x10 },
-		"no source":   func(in *control.RestoreBranchInput) { in.SourceBranchID = "" },
-		"sibling": func(in *control.RestoreBranchInput) {
-			in.SourceBranchID, in.SourceLsn, in.PreserveUnderName = other.Branch.ID, 0x10, "x"
-		},
+		"no LSN":            func(in *control.RestoreBranchInput) { in.PreserveUnderName = "x" },
+		"no preserve":       func(in *control.RestoreBranchInput) { in.SourceLsn = 0x10 },
+		"no source":         func(in *control.RestoreBranchInput) { in.SourceBranchID = "" },
 		"blank backup name": func(in *control.RestoreBranchInput) { in.SourceLsn, in.PreserveUnderName = 0x10, " " },
 	} {
 		bad := in
@@ -276,6 +272,156 @@ func TestRestoreBranchOwnHistory(t *testing.T) {
 	// The branch point was leased on every shard right before the create.
 	if lsn, ok := e.st.Lease(old); !ok || lsn != 0x800000 {
 		t.Fatalf("lease %s %v", lsn, ok)
+	}
+}
+
+func TestRestoreBranchFromAnother(t *testing.T) {
+	e := newRestoreEnv(t)
+	ctx := context.Background()
+	pid, main := e.res.Project.ID, e.res.Branch
+	dev := e.branch(t, "dev", "", 0)
+	other := e.branch(t, "other", "", 0)
+	expiring := e.branch(t, "tmp", "", time.Hour)
+	old := dev.Branch.CurrentTimelineID
+
+	for name, in := range map[string]control.RestoreBranchInput{
+		"expiring source": {ProjectID: pid, BranchID: dev.Branch.ID, SourceBranchID: expiring.Branch.ID},
+		"unknown source":  {ProjectID: pid, BranchID: dev.Branch.ID, SourceBranchID: "0193f0a0-0000-7000-8000-000000000000"},
+	} {
+		if _, err := e.svc.RestoreBranch(ctx, noIdem, in); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+
+	// From a sibling's LSN, without a backup: the sibling becomes the
+	// parent and the replaced timeline is deleted.
+	res, err := e.svc.RestoreBranch(ctx, noIdem, control.RestoreBranchInput{
+		ProjectID: pid, BranchID: dev.Branch.ID, SourceBranchID: other.Branch.ID, SourceLsn: 0x800000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []core.OperationAction{core.ActionRestoreBranch, core.ActionRestartCompute, core.ActionDeleteTimeline}
+	if got := actions(res.Operations); !slices.Equal(got, want) {
+		t.Fatalf("operations %v", got)
+	}
+	// The source is locked against replacement while the restore runs.
+	if _, err := e.svc.ResetBranch(ctx, noIdem, pid, other.Branch.ID, ""); !errors.Is(err, control.ErrLocked) {
+		t.Fatalf("reset of the source while restoring: %v", err)
+	}
+	for _, action := range []core.OperationAction{core.ActionRestoreBranch, core.ActionDeleteTimeline} {
+		if err := runStorageOp(t, e.ops, opFor(res.Operations, action)); err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+	}
+	got := e.get(t, dev.Branch.ID)
+	if got.ParentID != other.Branch.ID || got.CurrentTimelineID == old {
+		t.Fatalf("dev %+v", got)
+	}
+	tl, _ := e.store.Timeline(got.CurrentTimelineID)
+	if tl.AncestorTimelineID != other.Branch.CurrentTimelineID || tl.AncestorLsn != 0x800000 {
+		t.Fatalf("new timeline %+v", tl)
+	}
+	if _, ok := e.st.Timeline(e.res.Project.TenantID, old); ok {
+		t.Fatal("replaced timeline still in storage")
+	}
+	e.store.FinishOperations()
+
+	// The root from its child's head: the child moves to the backup,
+	// which becomes the root, and the old root becomes the child's child.
+	if _, err := e.svc.RestoreBranch(ctx, noIdem, control.RestoreBranchInput{
+		ProjectID: pid, BranchID: main.ID, SourceBranchID: other.Branch.ID,
+	}); !errors.Is(err, core.ErrInvalidArgument) {
+		t.Fatalf("root with children, no backup: %v", err)
+	}
+	res, err = e.svc.RestoreBranch(ctx, noIdem, control.RestoreBranchInput{
+		ProjectID: pid, BranchID: main.ID, SourceBranchID: other.Branch.ID, PreserveUnderName: "main_old",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runStorageOp(t, e.ops, res.Operations[0]); err != nil {
+		t.Fatal(err)
+	}
+	bs, _ := e.svc.ListBranches(ctx, pid)
+	i := slices.IndexFunc(bs, func(b core.Branch) bool { return b.Name == "main_old" })
+	if i < 0 {
+		t.Fatalf("no backup in %+v", bs)
+	}
+	backup := bs[i]
+	if backup.ParentID != "" || backup.CurrentTimelineID != main.CurrentTimelineID {
+		t.Fatalf("backup %+v", backup)
+	}
+	if got := e.get(t, other.Branch.ID); got.ParentID != backup.ID {
+		t.Fatalf("source %+v", got)
+	}
+	if got := e.get(t, main.ID); got.ParentID != other.Branch.ID || !got.Default {
+		t.Fatalf("root %+v", got)
+	}
+	e.store.FinishOperations()
+
+	// A protected branch needs a backup.
+	prot, err := e.svc.CreateBranch(ctx, noIdem, control.CreateBranchInput{ProjectID: pid, Name: "prod", ParentID: backup.ID, Protected: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.store.FinishOperations()
+	if _, err := e.svc.RestoreBranch(ctx, noIdem, control.RestoreBranchInput{
+		ProjectID: pid, BranchID: prot.Branch.ID, SourceBranchID: other.Branch.ID,
+	}); !errors.Is(err, core.ErrInvalidArgument) {
+		t.Fatalf("protected without backup: %v", err)
+	}
+}
+
+func TestRestoreRootOwnHistory(t *testing.T) {
+	for _, reject := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reject=%v", reject), func(t *testing.T) {
+			e := newRestoreEnv(t)
+			ctx := context.Background()
+			pid, main := e.res.Project.ID, e.res.Branch
+			if reject {
+				e.st.Err = func(method string) error {
+					if method == "DetachAncestor" {
+						return fmt.Errorf("%w: cannot flatten", core.ErrStorageRejected)
+					}
+					return nil
+				}
+			}
+			res, err := e.svc.RestoreBranch(ctx, noIdem, control.RestoreBranchInput{
+				ProjectID: pid, BranchID: main.ID, SourceBranchID: main.ID, SourceLsn: 0x800000, PreserveUnderName: "main_old",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := runStorageOp(t, e.ops, res.Operations[0]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			bs, _ := e.svc.ListBranches(ctx, pid)
+			backup := bs[slices.IndexFunc(bs, func(b core.Branch) bool { return b.Name == "main_old" })]
+			got := e.get(t, main.ID)
+			tl, _ := e.store.Timeline(got.CurrentTimelineID)
+			spec, _ := e.st.Timeline(e.res.Project.TenantID, got.CurrentTimelineID)
+			if backup.ParentID != "" || backup.CurrentTimelineID != main.CurrentTimelineID {
+				t.Fatalf("backup %+v", backup)
+			}
+			if reject {
+				// The backup keeps the history the branch reads.
+				if got.ParentID != backup.ID || tl.AncestorTimelineID != main.CurrentTimelineID {
+					t.Fatalf("branch %+v, timeline %+v", got, tl)
+				}
+				return
+			}
+			// Both stay roots: storage and the metadata forget the ancestor.
+			if got.ParentID != "" || !tl.AncestorTimelineID.IsZero() || tl.AncestorLsn != 0 || !spec.AncestorTimelineID.IsZero() {
+				t.Fatalf("branch %+v, timeline %+v, storage %+v", got, tl, spec)
+			}
+			// The backup has no child now, so it can be deleted.
+			if _, err := e.svc.DeleteBranch(ctx, noIdem, pid, backup.ID); err != nil {
+				t.Fatalf("delete backup: %v", err)
+			}
+		})
 	}
 }
 
@@ -383,7 +529,7 @@ func TestRestoreBranchToTimestamp(t *testing.T) {
 	ctx := context.Background()
 	pid, main := e.res.Project.ID, e.res.Branch
 	dev := e.branch(t, "dev", "", 0)
-	other := e.branch(t, "other", "", 0)
+	expiring := e.branch(t, "tmp", "", time.Hour)
 	ts := time.Now().Add(-time.Hour).Truncate(time.Microsecond)
 	in := control.RestoreBranchInput{ProjectID: pid, BranchID: dev.Branch.ID, SourceBranchID: main.ID, SourceTimestamp: ts}
 
@@ -408,7 +554,7 @@ func TestRestoreBranchToTimestamp(t *testing.T) {
 	}{
 		"future":       {func(in *control.RestoreBranchInput) { in.SourceTimestamp = time.Now().Add(time.Hour) }, core.ErrInvalidArgument},
 		"LSN and time": {func(in *control.RestoreBranchInput) { in.SourceLsn = 0x10 }, core.ErrInvalidArgument},
-		"sibling":      {func(in *control.RestoreBranchInput) { in.SourceBranchID = other.Branch.ID }, core.ErrInvalidArgument},
+		"expiring":     {func(in *control.RestoreBranchInput) { in.SourceBranchID = expiring.Branch.ID }, core.ErrInvalidArgument},
 		"past":         {func(*control.RestoreBranchInput) {}, core.ErrInvalidArgument},
 	} {
 		bad := in

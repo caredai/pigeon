@@ -199,6 +199,20 @@ func TestCoreStoreRoundTrip(t *testing.T) {
 		if err := tx.MarkTimelineReady(ctx, pgident.NewTimelineID(), 0); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("ready unknown: %v", err)
 		}
+		// Detaching clears the ancestor; the child timeline stays.
+		detachedTL := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, AncestorTimelineID: root.ID, AncestorLsn: 0x10, CreatedAt: now}
+		if err := tx.CreateTimeline(ctx, &detachedTL); err != nil {
+			return err
+		}
+		if err := tx.DetachTimeline(ctx, detachedTL.ID); err != nil {
+			return err
+		}
+		if tl, err := tx.GetTimeline(ctx, detachedTL.ID); err != nil || !tl.AncestorTimelineID.IsZero() || tl.AncestorLsn != 0 {
+			t.Errorf("detached timeline: %+v %v", tl, err)
+		}
+		if err := tx.DetachTimeline(ctx, pgident.NewTimelineID()); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("detach unknown: %v", err)
+		}
 		if err := tx.MarkTimelineDeleted(ctx, childTL.ID, now); err != nil {
 			return err
 		}

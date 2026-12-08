@@ -17,8 +17,9 @@ type RestoreBranchInput struct {
 	ProjectID string
 	BranchID  string
 	// SourceBranchID is the branch itself (restore to its own history,
-	// which needs SourceLsn and PreserveUnderName) or its parent (Reset
-	// from Parent). Other sources are not supported yet.
+	// which needs SourceLsn and PreserveUnderName), its parent (Reset from
+	// Parent) or another branch of the project, which becomes the branch's
+	// parent.
 	SourceBranchID string
 	// SourceLsn is the point of the source branch; zero means its head,
 	// which the restore_branch job resolves and records.
@@ -125,9 +126,9 @@ func (s *Service) lsnAtTime(ctx context.Context, in RestoreBranchInput) (pgident
 		if err != nil {
 			return source{}, err
 		}
-		if srcBranch.ID != b.ID && srcBranch.ID != b.ParentID {
+		if err := checkRestoreSource(&b, &srcBranch, in.PreserveUnderName); err != nil {
 			// restoreBranch says the same; fail before asking storage.
-			return source{}, invalidf("branch %s can be restored only from itself or its parent", b.ID)
+			return source{}, err
 		}
 		tl, err := tx.GetTimeline(ctx, srcBranch.CurrentTimelineID)
 		return source{p.TenantID, tl}, err
@@ -183,18 +184,8 @@ func (s *Service) ResetBranch(ctx context.Context, idem Idempotency, projectID, 
 // the request's transaction under the project lock.
 func (s *Service) restoreBranch(ctx context.Context, tx core.Tx, p *core.Project, b core.Branch, sourceID string, lsn pgident.Lsn, preserve string, at time.Time) (BranchResult, error) {
 	own := sourceID == b.ID
-	switch {
-	case b.Kind == core.BranchSchemaOnly:
-		return BranchResult{}, invalidf("schema-only branch %s cannot be restored", b.ID)
-	case own && !lsn.IsValid():
+	if own && !lsn.IsValid() {
 		return BranchResult{}, invalidf("a restore to the branch's own history needs a source LSN")
-	case !own && sourceID != b.ParentID:
-		if _, err := projectBranch(ctx, tx, p.ID, sourceID); err != nil {
-			return BranchResult{}, err
-		}
-		return BranchResult{}, invalidf("branch %s can be restored only from itself or its parent", b.ID)
-	case !own && b.Protected:
-		return BranchResult{}, invalidf("protected branch %s cannot be reset from its parent", b.ID)
 	}
 	source := b
 	if !own {
@@ -202,6 +193,9 @@ func (s *Service) restoreBranch(ctx context.Context, tx core.Tx, p *core.Project
 		if source, err = projectBranch(ctx, tx, p.ID, sourceID); err != nil {
 			return BranchResult{}, err
 		}
+	}
+	if err := checkRestoreSource(&b, &source, preserve); err != nil {
+		return BranchResult{}, err
 	}
 	hasChildren, err := tx.HasChildBranches(ctx, b.ID)
 	if err != nil {
@@ -268,12 +262,37 @@ func (s *Service) restoreBranch(ctx context.Context, tx core.Tx, p *core.Project
 	return BranchResult{Branch: b, Endpoints: eps, Operations: created}, nil
 }
 
+// checkRestoreSource checks what restoring b from source allows, before
+// anything is read from storage. A source other than b and its parent
+// becomes b's parent, so it must be able to have children: expiring
+// branches cannot. A protected branch is never reset from its parent and
+// is restored from another branch only when a backup keeps its data.
+func checkRestoreSource(b, source *core.Branch, preserve string) error {
+	switch {
+	case b.Kind == core.BranchSchemaOnly:
+		return invalidf("schema-only branch %s cannot be restored", b.ID)
+	case source.ID == b.ID:
+		return nil
+	case source.ID == b.ParentID && b.Protected:
+		return invalidf("protected branch %s cannot be reset from its parent", b.ID)
+	case source.ID == b.ParentID:
+		return nil
+	case b.Protected && preserve == "":
+		return invalidf("restoring protected branch %s from another branch needs preserve_under_name", b.ID)
+	case source.IsExpiring():
+		return invalidf("branch %s expires and cannot become the parent of branch %s", source.ID, b.ID)
+	}
+	return nil
+}
+
 // handleRestoreBranch runs a restore_branch Operation: it creates the
 // restore's timeline in storage, then, in one transaction under the
 // project lock, creates the backup branch on the old timeline (moving the
 // branch's children to it), and swaps the branch onto the new timeline with
 // its expiry renewed from its TTL. A restore to the branch's own history
-// makes the backup branch the branch's parent. A retry after any step
+// makes the backup branch the branch's parent, except for a root branch,
+// whose new timeline storage detaches from the old one so both stay roots;
+// a restore from another branch makes that branch the parent. A retry after any step
 // converges: a branch already on the new timeline is done. If storage
 // rejects the timeline (for example an LSN outside the history window),
 // the branch stays on its old timeline and the Operation fails.
@@ -282,7 +301,7 @@ func (s *StorageOps) handleRestoreBranch(ctx context.Context, op core.Operation)
 		p       core.Project
 		b       core.Branch
 		r       core.BranchRestore
-		tl      core.Timeline
+		tl, old core.Timeline
 		deleted bool
 	)
 	err := s.store.ReadTx(ctx, func(tx core.Tx) error {
@@ -296,7 +315,10 @@ func (s *StorageOps) handleRestoreBranch(ctx context.Context, op core.Operation)
 		if b, deleted, err = tx.GetBranchWithDeleted(ctx, r.BranchID); err != nil {
 			return err
 		}
-		tl, err = tx.GetTimeline(ctx, r.NewTimelineID)
+		if tl, err = tx.GetTimeline(ctx, r.NewTimelineID); err != nil {
+			return err
+		}
+		old, err = tx.GetTimeline(ctx, r.OldTimelineID)
 		return err
 	})
 	switch {
@@ -339,6 +361,20 @@ func (s *StorageOps) handleRestoreBranch(ctx context.Context, op core.Operation)
 		}
 	}
 
+	// A root branch restored to its own history stays a root: its new
+	// timeline is detached from the old one, which the backup keeps as
+	// another root. storage refuses only what it cannot flatten; then the
+	// backup stays the branch's parent.
+	detach := r.SourceBranchID == b.ID && b.ParentID == "" && old.AncestorTimelineID.IsZero() && !tl.AncestorTimelineID.IsZero()
+	if detach {
+		if err := s.storage.DetachAncestor(ctx, p.TenantID, tl.ID); errors.Is(err, core.ErrStorageRejected) {
+			s.cfg.Log.WarnContext(ctx, "restored root branch not detached; the backup stays its parent",
+				"branch_id", b.ID, "timeline_id", tl.ID.String(), "err", err)
+			detach = false
+		} else if err != nil {
+			return err
+		}
+	}
 	backup := ""
 	err = s.store.InTx(ctx, func(tx core.Tx) error {
 		if _, err := tx.LockProject(ctx, p.ID); err != nil {
@@ -381,10 +417,19 @@ func (s *StorageOps) handleRestoreBranch(ctx context.Context, op core.Operation)
 			if err := tx.MoveChildBranches(ctx, cur.ID, bk.ID, at); err != nil {
 				return err
 			}
-			if r.SourceBranchID == cur.ID {
+			if r.SourceBranchID == cur.ID && !detach {
 				parentID = bk.ID
 			}
 			backup = bk.Name
+		}
+		if r.SourceBranchID != cur.ID {
+			// The new timeline branches from the source's.
+			parentID = r.SourceBranchID
+		}
+		if detach {
+			if err := tx.DetachTimeline(ctx, tl.ID); err != nil {
+				return err
+			}
 		}
 		cur.CurrentTimelineID, cur.ParentID, cur.UpdatedAt = r.NewTimelineID, parentID, at
 		cur.RenewExpiry(at)

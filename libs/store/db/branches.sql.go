@@ -126,6 +126,18 @@ func (q *Queries) CreateTimeline(ctx context.Context, arg CreateTimelineParams) 
 	return err
 }
 
+const detachTimeline = `-- name: DetachTimeline :execrows
+UPDATE timelines SET ancestor_timeline_id = NULL, ancestor_lsn = NULL WHERE timeline_id = $1
+`
+
+func (q *Queries) DetachTimeline(ctx context.Context, timelineID string) (int64, error) {
+	result, err := q.db.Exec(ctx, detachTimeline, timelineID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getBranch = `-- name: GetBranch :one
 SELECT id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, archived, expires_at, ttl_seconds, created_at, updated_at, deleted_at FROM branches WHERE id = $1 AND deleted_at IS NULL
 `

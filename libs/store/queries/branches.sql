@@ -16,6 +16,9 @@ WHERE timeline_id = @timeline_id;
 -- name: MarkTimelineDeleted :execrows
 UPDATE timelines SET deleted_at = @deleted_at WHERE timeline_id = @timeline_id AND deleted_at IS NULL;
 
+-- name: DetachTimeline :execrows
+UPDATE timelines SET ancestor_timeline_id = NULL, ancestor_lsn = NULL WHERE timeline_id = @timeline_id;
+
 -- name: MarkProjectTimelinesDeleted :execrows
 UPDATE timelines SET deleted_at = @deleted_at WHERE project_id = @project_id AND deleted_at IS NULL;
 

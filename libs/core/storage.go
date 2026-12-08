@@ -40,6 +40,12 @@ type Storage interface {
 	// history; leasing it again extends the lease. An LSN storage no
 	// longer holds wraps ErrStorageRejected.
 	LeaseLsn(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID, lsn pgident.Lsn) error
+	// DetachAncestor makes timeline a root timeline: storage copies the
+	// history it reads from its ancestor, whose other children stay where
+	// they are. Repeating it on a detached timeline succeeds. A timeline
+	// storage cannot detach (for example one whose ancestor has an
+	// ancestor itself) wraps ErrStorageRejected.
+	DetachAncestor(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) error
 }
 
 // TenantConfig is the tenant config Pigeon manages.

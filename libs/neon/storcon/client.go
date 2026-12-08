@@ -307,12 +307,6 @@ func (c *Client) SetArchived(ctx context.Context, tenant pgident.TenantID, timel
 		map[string]string{"state": state}, nil)
 }
 
-// DetachAncestor makes a timeline independent of its ancestor. It is
-// expensive and may time out; callers retry it as a re-entrant step.
-func (c *Client) DetachAncestor(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) error {
-	return c.do(ctx, http.MethodPut, timelinePath(tenant, timeline)+"/detach_ancestor", ScopePageServerAPI, nil, nil)
-}
-
 // LeaseLsn leases lsn on every shard of a timeline (POST
 // /v1/tenant/:tenant_id/timeline/:timeline_id/lsn_lease,
 // storage_controller/src/http.rs handle_tenant_timeline_lsn_lease), so GC
@@ -323,6 +317,15 @@ func (c *Client) DetachAncestor(ctx context.Context, tenant pgident.TenantID, ti
 func (c *Client) LeaseLsn(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID, lsn pgident.Lsn) error {
 	return c.do(ctx, http.MethodPost, timelinePath(tenant, timeline)+"/lsn_lease", ScopePageServerAPI,
 		map[string]string{"lsn": lsn.String()}, nil)
+}
+
+// DetachAncestor detaches a timeline from its ancestor with behavior v2
+// (multi_level_and_no_reparent): the ancestor's other children are not
+// reparented onto it. storcon runs it on every shard
+// (storage_controller/src/service.rs tenant_timeline_detach_ancestor). It
+// is expensive and may time out; callers retry it as a re-entrant step.
+func (c *Client) DetachAncestor(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) error {
+	return c.do(ctx, http.MethodPut, timelinePath(tenant, timeline)+"/detach_ancestor?detach_behavior=v2", ScopePageServerAPI, nil, nil)
 }
 
 // LsnKind classifies the result of an LSN-by-timestamp lookup.

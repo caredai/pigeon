@@ -101,6 +101,9 @@ type Tx interface {
 	MarkTimelineReady(ctx context.Context, id pgident.TimelineID, ancestorLsn pgident.Lsn) error
 	// MarkTimelineDeleted sets deleted_at on a timeline not deleted yet.
 	MarkTimelineDeleted(ctx context.Context, id pgident.TimelineID, at time.Time) error
+	// DetachTimeline clears a timeline's ancestor after storage detached
+	// it.
+	DetachTimeline(ctx context.Context, id pgident.TimelineID) error
 
 	// CreateBranch inserts b. A taken name or a second default branch
 	// returns ErrAlreadyExists.

@@ -252,6 +252,22 @@ func (s *Storage) LeaseLsn(ctx context.Context, tenant pgident.TenantID, timelin
 	return err
 }
 
+// DetachAncestor implements core.Storage. The pageserver answers a repeat
+// on a detached timeline with success, 409 for a timeline that never had
+// an ancestor, and 400 when the ancestor's history cannot be flattened
+// (pageserver/src/tenant/timeline/detach_ancestor.rs prepare); storcon
+// passes both through (service.rs tenant_timeline_detach_ancestor), and
+// both wrap core.ErrStorageRejected. 500 and everything else stay
+// retryable: the pageserver resumes an interrupted detach on the next
+// call.
+func (s *Storage) DetachAncestor(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) error {
+	err := s.Client.DetachAncestor(ctx, tenant, timeline)
+	if statusIs(err, http.StatusConflict) {
+		return fmt.Errorf("%w: timeline %s has no ancestor: %w", core.ErrStorageRejected, timeline, err)
+	}
+	return mapErr(err)
+}
+
 var _ core.HistoryReader = (*Storage)(nil)
 
 // LsnByTimestamp implements core.HistoryReader through storcon's tenant

@@ -36,7 +36,10 @@
 # which is the builder's call, not this file's:
 #
 #   Storage binaries (storage_broker, storage_controller, pageserver,
-#   safekeeper, proxy), one image; build-tools:pinned-bookworm must exist:
+#   safekeeper, proxy), one image. If the local build container
+#   (AGENTS.md) already built them, package those (no compilation):
+#     deploy/compose/neon-local/build.sh
+#   or build everything from source; build-tools:pinned-bookworm must exist:
 #     docker build --build-arg TAG=pinned-bookworm --build-arg DEBIAN_VERSION=bookworm \
 #       --build-arg BUILD_TAG=local --build-arg GIT_VERSION=$(git -C ../neon rev-parse HEAD) \
 #       -t neon:local ../neon

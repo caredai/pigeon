@@ -90,6 +90,10 @@ func TestConfigValidate(t *testing.T) {
 		"unknown bus":            {func(c *Config) { c.Cache.Bus = "kafka" }, "cache bus"},
 		"cache without TTL":      {func(c *Config) { c.Cache.Size = 10 }, "TTL must be positive"},
 		"short sweep":            {func(c *Config) { c.ScaleToZeroInterval = 10 * time.Millisecond }, "sweep interval"},
+		"short purge":            {func(c *Config) { c.PurgeInterval = time.Millisecond }, "sweep interval"},
+		"no stuck threshold": {func(c *Config) {
+			c.StuckOperationInterval, c.StuckOperationAfter = time.Minute, 0
+		}, "stuck-operation threshold"},
 		"early reaper": {func(c *Config) {
 			c.ReaperInterval, c.ComputeStaleAfter = time.Minute, c.WakeTimeout
 		}, "stale-after"},

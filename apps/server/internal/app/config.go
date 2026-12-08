@@ -62,6 +62,16 @@ type Config struct {
 	// restarting or suspending before the reaper takes it over. It must
 	// exceed WakeTimeout.
 	ComputeStaleAfter time.Duration
+	// PurgeInterval is how often the worker schedules the deletion of the
+	// tenants of projects deleted more than core.SoftDeleteRetention ago;
+	// 0 disables the purge.
+	PurgeInterval time.Duration
+	// StuckOperationInterval is how often the worker fails Operations
+	// whose job is gone (jobs.Client.FailStuckOperations); 0 disables it.
+	StuckOperationInterval time.Duration
+	// StuckOperationAfter is how long an unfinished Operation may stay
+	// unchanged before that sweep checks its job.
+	StuckOperationAfter time.Duration
 
 	Docker  DockerConfig
 	Storage StorageConfig
@@ -159,13 +169,16 @@ func (c *Config) Validate() error {
 			(u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			errs = append(errs, fmt.Errorf("storage controller URL (--storcon-url) %q must be an http(s) URL", c.Storage.ControllerURL))
 		}
-		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval} {
+		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.StuckOperationInterval} {
 			if d != 0 && d < jobs.MinPeriodicInterval {
 				errs = append(errs, fmt.Errorf("sweep interval %s must be 0 (off) or at least %s", d, jobs.MinPeriodicInterval))
 			}
 		}
 		if c.ReaperInterval != 0 && c.ComputeStaleAfter <= c.WakeTimeout {
 			errs = append(errs, fmt.Errorf("compute stale-after %s must exceed the wake timeout %s", c.ComputeStaleAfter, c.WakeTimeout))
+		}
+		if c.StuckOperationInterval != 0 && c.StuckOperationAfter <= 0 {
+			errs = append(errs, fmt.Errorf("stuck-operation threshold %s must be positive", c.StuckOperationAfter))
 		}
 	}
 	if c.Role.servesAPI() {

@@ -173,7 +173,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger) (_ *process, er
 		p.jobs, err = jobs.New(pool, coreStore, jobs.Config{
 			Schema:     cfg.RiverSchema,
 			Handlers:   handlers,
-			Periodic:   sweepTasks(cfg, func() *control.Sweeper { return sweeper }, log),
+			Periodic:   periodicTasks(cfg, func() *control.Sweeper { return sweeper }, func() *jobs.Client { return p.jobs }, log),
 			MaxWorkers: cfg.MaxWorkers,
 			Logger:     log,
 		})
@@ -265,24 +265,30 @@ func cacheFor(cfg Config, pool *pgxpool.Pool, p *process, log *slog.Logger) (*ca
 	return ac, inv, nil
 }
 
-// sweepTasks are the worker's periodic compute sweeps (architecture §4.4).
-// sweeper returns the Sweeper, which is built after the jobs client.
-func sweepTasks(cfg Config, sweeper func() *control.Sweeper, log *slog.Logger) []jobs.PeriodicTask {
+// periodicTasks are the worker's periodic sweeps: the compute sweeps
+// (architecture §4.4), the project purge and the stuck-operation sweep
+// (§4.3). sweeper and client return the Sweeper and the jobs client, which
+// are built after the task list.
+func periodicTasks(cfg Config, sweeper func() *control.Sweeper, client func() *jobs.Client, log *slog.Logger) []jobs.PeriodicTask {
 	var tasks []jobs.PeriodicTask
-	add := func(name string, every time.Duration, run func(*control.Sweeper, context.Context) (int, error)) {
+	add := func(name string, every time.Duration, run func(context.Context) (int, error)) {
 		if every == 0 {
 			return
 		}
 		tasks = append(tasks, jobs.PeriodicTask{Name: name, Interval: every, Run: func(ctx context.Context) error {
-			n, err := run(sweeper(), ctx)
+			n, err := run(ctx)
 			if n > 0 {
-				log.Info("compute sweep", "task", name, "scheduled", n)
+				log.Info("periodic sweep", "task", name, "count", n)
 			}
 			return err
 		}})
 	}
-	add("scale_to_zero", cfg.ScaleToZeroInterval, (*control.Sweeper).SuspendIdle)
-	add("compute_reaper", cfg.ReaperInterval, (*control.Sweeper).Reap)
+	add("scale_to_zero", cfg.ScaleToZeroInterval, func(ctx context.Context) (int, error) { return sweeper().SuspendIdle(ctx) })
+	add("compute_reaper", cfg.ReaperInterval, func(ctx context.Context) (int, error) { return sweeper().Reap(ctx) })
+	add("project_purge", cfg.PurgeInterval, func(ctx context.Context) (int, error) { return sweeper().Purge(ctx) })
+	add("stuck_operations", cfg.StuckOperationInterval, func(ctx context.Context) (int, error) {
+		return client().FailStuckOperations(ctx, cfg.StuckOperationAfter)
+	})
 	return tasks
 }
 

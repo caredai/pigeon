@@ -334,3 +334,75 @@ func TestDataAPIApplyFailureAndReap(t *testing.T) {
 		t.Fatalf("after reap: %+v", insts)
 	}
 }
+
+// TestDataAPIStopsWithItsBranchAndProject checks that deleting a branch or
+// a project schedules apply_data_api, which stops the PostgREST, and that
+// recovering the project starts it again.
+func TestDataAPIStopsWithItsBranchAndProject(t *testing.T) {
+	e := newDataAPIEnv(t)
+	ctx := context.Background()
+	p := e.newProject(t)
+	pid := p.Project.ID
+	enable := func(branchID string) {
+		t.Helper()
+		res, err := e.svc.EnableDataAPI(ctx, noIdem, control.EnableDataAPIInput{
+			ProjectID: pid, BranchID: branchID, JWKSURLs: []string{"https://idp.example/jwks.json"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.apply(t, res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := e.cpu.OperationHandlers()[core.ActionApplyDataAPI]
+	runDataAPIOps := func(ops []core.Operation) int {
+		t.Helper()
+		defer e.store.FinishOperations()
+		n := 0
+		for _, op := range ops {
+			if op.Action != core.ActionApplyDataAPI {
+				continue
+			}
+			n++
+			if err := h.HandleOperation(ctx, op); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return n
+	}
+	running := func(branchID string) bool {
+		_, err := e.drt.InspectDataAPI(ctx, branchID)
+		return err == nil
+	}
+
+	child, err := e.svc.CreateBranch(ctx, noIdem, control.CreateBranchInput{ProjectID: pid, ParentID: p.Branch.ID, Name: "dev", Endpoint: &control.ComputeSettings{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.store.FinishOperations()
+	enable(child.Branch.ID)
+	del, err := e.svc.DeleteBranch(ctx, noIdem, pid, child.Branch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := runDataAPIOps(del.Operations); n != 1 || running(child.Branch.ID) {
+		t.Fatalf("branch delete: %d apply_data_api, running %v", n, running(child.Branch.ID))
+	}
+
+	enable(p.Branch.ID)
+	pd, err := e.svc.DeleteProject(ctx, noIdem, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := runDataAPIOps(pd.Operations); n != 1 || running(p.Branch.ID) {
+		t.Fatalf("project delete: %d apply_data_api, running %v", n, running(p.Branch.ID))
+	}
+	pr, err := e.svc.RecoverProject(ctx, noIdem, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := runDataAPIOps(pr.Operations); n != 1 || !running(p.Branch.ID) {
+		t.Fatalf("project recover: %d apply_data_api, running %v", n, running(p.Branch.ID))
+	}
+}

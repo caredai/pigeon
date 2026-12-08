@@ -361,7 +361,12 @@ func (s *Service) DeleteProject(ctx context.Context, idem Idempotency, projectID
 		if err != nil {
 			return ProjectResult{}, err
 		}
-		created, err := s.schedule(ctx, tx, p.ID, newOp(at, p.ID, "", "", core.ActionSuspendProject))
+		// apply_data_api stops the PostgREST of a deleted project.
+		ops, err := dataAPIOps(ctx, tx, p.ID, at)
+		if err != nil {
+			return ProjectResult{}, err
+		}
+		created, err := s.schedule(ctx, tx, p.ID, append([]pendingOp{newOp(at, p.ID, "", "", core.ActionSuspendProject)}, ops...)...)
 		if err != nil {
 			return ProjectResult{}, err
 		}
@@ -382,8 +387,8 @@ func (s *Service) DeleteProject(ctx context.Context, idem Idempotency, projectID
 // and before the purge deleted the tenant). Deletion only marked the
 // project row, so clearing that mark brings back its branches, endpoints,
 // roles, databases and allowlist exactly as they were. It schedules no
-// Operation: the computes suspend_project stopped stay idle until the next
-// wake-up or start. Recovering a live project returns it unchanged, so a
+// Operation but apply_data_api for enabled Data APIs: the computes
+// suspend_project stopped stay idle until the next wake-up or start. Recovering a live project returns it unchanged, so a
 // retry without an Idempotency-Key is harmless too.
 //
 // While suspend_project (or any other Operation) of the project is
@@ -424,7 +429,19 @@ func (s *Service) RecoverProject(ctx context.Context, idem Idempotency, projectI
 		}
 		p.DeletedAt, p.UpdatedAt = nil, at
 		recovered = true
-		return ProjectResult{Project: p, Operations: []core.Operation{}}, nil
+		// The deletion stopped the PostgREST of its Data APIs; start them
+		// again.
+		ops, err := dataAPIOps(ctx, tx, p.ID, at)
+		if err != nil {
+			return ProjectResult{}, err
+		}
+		created := []core.Operation{}
+		if len(ops) > 0 {
+			if created, err = s.schedule(ctx, tx, p.ID, ops...); err != nil {
+				return ProjectResult{}, err
+			}
+		}
+		return ProjectResult{Project: p, Operations: created}, nil
 	})
 	if err == nil && recovered {
 		// Proxies cache "endpoint disabled" for the deleted project.

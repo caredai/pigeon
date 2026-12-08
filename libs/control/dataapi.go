@@ -287,6 +287,23 @@ func (s *Service) changeDataAPI(ctx context.Context, tx core.Tx, projectID, bran
 	return s.dataAPIResult(d, ep, ops), nil
 }
 
+// dataAPIOps is an apply_data_api per enabled Data API of the project,
+// which converges each branch's PostgREST after the project was deleted
+// or recovered.
+func dataAPIOps(ctx context.Context, tx core.Tx, projectID string, at time.Time) ([]pendingOp, error) {
+	apis, err := tx.ListDataAPIs(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	var ops []pendingOp
+	for _, d := range apis {
+		if d.Enabled() {
+			ops = append(ops, newOp(at, projectID, d.BranchID, "", core.ActionApplyDataAPI))
+		}
+	}
+	return ops, nil
+}
+
 // checkNoDataAPI refuses an IP allowlist while a branch of the project has
 // an enabled Data API.
 func checkNoDataAPI(ctx context.Context, tx core.Tx, projectID string) error {

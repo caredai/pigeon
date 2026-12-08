@@ -409,6 +409,12 @@ func (s *Service) deleteBranch(ctx context.Context, tx core.Tx, b core.Branch, a
 		ops = append(ops, newOp(at, b.ProjectID, b.ID, ep.ID, core.ActionSuspendCompute))
 	}
 	ops = append(ops, newOp(at, b.ProjectID, b.ID, "", core.ActionDeleteTimeline))
+	// apply_data_api finds the Data API gone and stops its PostgREST.
+	if _, err := tx.GetDataAPI(ctx, b.ID); err == nil {
+		ops = append(ops, newOp(at, b.ProjectID, b.ID, "", core.ActionApplyDataAPI))
+	} else if !isNotFound(err) {
+		return BranchResult{}, err
+	}
 	created, err := s.schedule(ctx, tx, b.ProjectID, ops...)
 	if err != nil {
 		return BranchResult{}, err
@@ -425,7 +431,7 @@ func (s *Service) deleteBranch(ctx context.Context, tx core.Tx, b core.Branch, a
 	if err := tx.ReplaceBackupSchedules(ctx, b.ID, nil); err != nil {
 		return BranchResult{}, err
 	}
-	// So does its Data API; the reaper stops its PostgREST.
+	// So does its Data API.
 	if err := tx.DeleteDataAPI(ctx, b.ID); err != nil {
 		return BranchResult{}, err
 	}

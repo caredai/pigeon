@@ -57,10 +57,22 @@ type versionSettings struct {
 
 // perVersion is pg_settings.per_version. The manifest has no entry above
 // 17 (checked 2026-12-08, ../neon image/v19 61d37a414, same file as
-// 632cde7f1), so a newer major takes the newest entry below it: PostgreSQL
-// 19 gets 17's, whose settings (the read-stream io_combine_limit, and
-// recovery_prefetch) still exist in 19.
+// 632cde7f1), so a newer major takes the newest entry below it. The 19
+// entry is Pigeon's: 17's settings (the read-stream io_combine_limit, and
+// recovery_prefetch), which still exist in 19, plus output_plugin_libraries.
+// PostgreSQL 19 lets logical decoding load only the output plugins that
+// setting names (upstream 5d47df21e89; default "pgoutput, test_decoding"),
+// and the compute also ships wal2json, which Neon offers as a decoder
+// plugin. Without it pg_create_logical_replication_slot(..., 'wal2json')
+// fails on 19 (found by wal2json's own tests, 2026-12-08).
 var perVersion = map[int]versionSettings{
+	19: {
+		common: map[string]string{
+			"io_combine_limit":        "1",
+			"output_plugin_libraries": "pgoutput, test_decoding, wal2json",
+		},
+		replica: map[string]string{"recovery_prefetch": "off"},
+	},
 	17: {
 		common:  map[string]string{"io_combine_limit": "1"},
 		replica: map[string]string{"recovery_prefetch": "off"},

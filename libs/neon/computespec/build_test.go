@@ -157,19 +157,22 @@ func TestDefaultSettings(t *testing.T) {
 
 // The per-version defaults follow the project's major version: 17 and
 // newer get io_combine_limit, 15 and newer recovery_prefetch on replicas,
-// and 19, which the manifest does not list, takes 17's entry.
+// 18, which the manifest does not list, takes 17's entry, and 19 also
+// trusts wal2json as a logical decoding output plugin.
 func TestDefaultSettingsPerVersion(t *testing.T) {
+	const plugins = "pgoutput, test_decoding, wal2json"
 	for _, tc := range []struct {
-		version           int
-		mode              ModeKind
-		combine, prefetch string
+		version                    int
+		mode                       ModeKind
+		combine, prefetch, plugins string
 	}{
-		{19, ModePrimary, "1", ""},
-		{19, ModeReplica, "1", "off"},
-		{18, ModeStatic, "1", "off"},
-		{17, ModeReplica, "1", "off"},
-		{16, ModeReplica, "", "off"},
-		{14, ModeReplica, "", ""},
+		{19, ModePrimary, "1", "", plugins},
+		{19, ModeReplica, "1", "off", plugins},
+		{20, ModeStatic, "1", "off", plugins},
+		{18, ModeStatic, "1", "off", ""},
+		{17, ModeReplica, "1", "off", ""},
+		{16, ModeReplica, "", "off", ""},
+		{14, ModeReplica, "", "", ""},
 	} {
 		in := validInput(t)
 		in.PgVersion, in.Mode = tc.version, Mode{Kind: tc.mode, Lsn: pgident.Lsn(0x1000)}
@@ -181,6 +184,9 @@ func TestDefaultSettingsPerVersion(t *testing.T) {
 		if got["io_combine_limit"] != tc.combine || got["recovery_prefetch"] != tc.prefetch || got["listen_addresses"] != "*" {
 			t.Errorf("v%d mode %d: io_combine_limit %q recovery_prefetch %q listen_addresses %q",
 				tc.version, tc.mode, got["io_combine_limit"], got["recovery_prefetch"], got["listen_addresses"])
+		}
+		if got["output_plugin_libraries"] != tc.plugins {
+			t.Errorf("v%d: output_plugin_libraries %q, want %q", tc.version, got["output_plugin_libraries"], tc.plugins)
 		}
 	}
 }

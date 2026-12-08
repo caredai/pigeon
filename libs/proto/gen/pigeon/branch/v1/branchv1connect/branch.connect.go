@@ -47,6 +47,12 @@ const (
 	// BranchServiceDeleteBranchProcedure is the fully-qualified name of the BranchService's
 	// DeleteBranch RPC.
 	BranchServiceDeleteBranchProcedure = "/pigeon.branch.v1.BranchService/DeleteBranch"
+	// BranchServiceRestoreBranchProcedure is the fully-qualified name of the BranchService's
+	// RestoreBranch RPC.
+	BranchServiceRestoreBranchProcedure = "/pigeon.branch.v1.BranchService/RestoreBranch"
+	// BranchServiceResetBranchProcedure is the fully-qualified name of the BranchService's ResetBranch
+	// RPC.
+	BranchServiceResetBranchProcedure = "/pigeon.branch.v1.BranchService/ResetBranch"
 )
 
 // BranchServiceClient is a client for the pigeon.branch.v1.BranchService service.
@@ -60,6 +66,21 @@ type BranchServiceClient interface {
 	UpdateBranch(context.Context, *v1.UpdateBranchRequest) (*v1.UpdateBranchResponse, error)
 	// Deletes a branch without children, with its endpoints.
 	DeleteBranch(context.Context, *v1.DeleteBranchRequest) (*v1.DeleteBranchResponse, error)
+	// Replaces a branch's data with a point of its own history or of its
+	// parent, keeping its ID, name, endpoints and connection strings. It
+	// schedules restore_branch, which creates a new timeline from the source
+	// and then swaps the branch onto it, restart_compute for each endpoint of
+	// the branch, so running computes attach to the new timeline (sessions
+	// drop), and, without preserve_under_name, delete_timeline, which deletes
+	// the old timeline. The returned branch is its state before the swap; an
+	// expiring branch gets a new expire_time from its TTL at the swap.
+	// Restoring from another branch and to a timestamp are not supported
+	// yet. ABORTED while an Operation on the branch, its endpoints or the
+	// source branch is unfinished.
+	RestoreBranch(context.Context, *v1.RestoreBranchRequest) (*v1.RestoreBranchResponse, error)
+	// Reset from Parent: RestoreBranch from the parent's head. Not allowed
+	// on root, schema-only and protected branches.
+	ResetBranch(context.Context, *v1.ResetBranchRequest) (*v1.ResetBranchResponse, error)
 }
 
 // NewBranchServiceClient constructs a client for the pigeon.branch.v1.BranchService service. By
@@ -105,16 +126,30 @@ func NewBranchServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(branchServiceMethods.ByName("DeleteBranch")),
 			connect.WithClientOptions(opts...),
 		),
+		restoreBranch: connect.NewClient[v1.RestoreBranchRequest, v1.RestoreBranchResponse](
+			httpClient,
+			baseURL+BranchServiceRestoreBranchProcedure,
+			connect.WithSchema(branchServiceMethods.ByName("RestoreBranch")),
+			connect.WithClientOptions(opts...),
+		),
+		resetBranch: connect.NewClient[v1.ResetBranchRequest, v1.ResetBranchResponse](
+			httpClient,
+			baseURL+BranchServiceResetBranchProcedure,
+			connect.WithSchema(branchServiceMethods.ByName("ResetBranch")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // branchServiceClient implements BranchServiceClient.
 type branchServiceClient struct {
-	createBranch *connect.Client[v1.CreateBranchRequest, v1.CreateBranchResponse]
-	getBranch    *connect.Client[v1.GetBranchRequest, v1.GetBranchResponse]
-	listBranches *connect.Client[v1.ListBranchesRequest, v1.ListBranchesResponse]
-	updateBranch *connect.Client[v1.UpdateBranchRequest, v1.UpdateBranchResponse]
-	deleteBranch *connect.Client[v1.DeleteBranchRequest, v1.DeleteBranchResponse]
+	createBranch  *connect.Client[v1.CreateBranchRequest, v1.CreateBranchResponse]
+	getBranch     *connect.Client[v1.GetBranchRequest, v1.GetBranchResponse]
+	listBranches  *connect.Client[v1.ListBranchesRequest, v1.ListBranchesResponse]
+	updateBranch  *connect.Client[v1.UpdateBranchRequest, v1.UpdateBranchResponse]
+	deleteBranch  *connect.Client[v1.DeleteBranchRequest, v1.DeleteBranchResponse]
+	restoreBranch *connect.Client[v1.RestoreBranchRequest, v1.RestoreBranchResponse]
+	resetBranch   *connect.Client[v1.ResetBranchRequest, v1.ResetBranchResponse]
 }
 
 // CreateBranch calls pigeon.branch.v1.BranchService.CreateBranch.
@@ -162,6 +197,24 @@ func (c *branchServiceClient) DeleteBranch(ctx context.Context, req *v1.DeleteBr
 	return nil, err
 }
 
+// RestoreBranch calls pigeon.branch.v1.BranchService.RestoreBranch.
+func (c *branchServiceClient) RestoreBranch(ctx context.Context, req *v1.RestoreBranchRequest) (*v1.RestoreBranchResponse, error) {
+	response, err := c.restoreBranch.CallUnary(ctx, connect.NewRequest(req))
+	if response != nil {
+		return response.Msg, err
+	}
+	return nil, err
+}
+
+// ResetBranch calls pigeon.branch.v1.BranchService.ResetBranch.
+func (c *branchServiceClient) ResetBranch(ctx context.Context, req *v1.ResetBranchRequest) (*v1.ResetBranchResponse, error) {
+	response, err := c.resetBranch.CallUnary(ctx, connect.NewRequest(req))
+	if response != nil {
+		return response.Msg, err
+	}
+	return nil, err
+}
+
 // BranchServiceHandler is an implementation of the pigeon.branch.v1.BranchService service.
 type BranchServiceHandler interface {
 	// Creates a child branch (create_timeline) and, with endpoint settings,
@@ -173,6 +226,21 @@ type BranchServiceHandler interface {
 	UpdateBranch(context.Context, *v1.UpdateBranchRequest) (*v1.UpdateBranchResponse, error)
 	// Deletes a branch without children, with its endpoints.
 	DeleteBranch(context.Context, *v1.DeleteBranchRequest) (*v1.DeleteBranchResponse, error)
+	// Replaces a branch's data with a point of its own history or of its
+	// parent, keeping its ID, name, endpoints and connection strings. It
+	// schedules restore_branch, which creates a new timeline from the source
+	// and then swaps the branch onto it, restart_compute for each endpoint of
+	// the branch, so running computes attach to the new timeline (sessions
+	// drop), and, without preserve_under_name, delete_timeline, which deletes
+	// the old timeline. The returned branch is its state before the swap; an
+	// expiring branch gets a new expire_time from its TTL at the swap.
+	// Restoring from another branch and to a timestamp are not supported
+	// yet. ABORTED while an Operation on the branch, its endpoints or the
+	// source branch is unfinished.
+	RestoreBranch(context.Context, *v1.RestoreBranchRequest) (*v1.RestoreBranchResponse, error)
+	// Reset from Parent: RestoreBranch from the parent's head. Not allowed
+	// on root, schema-only and protected branches.
+	ResetBranch(context.Context, *v1.ResetBranchRequest) (*v1.ResetBranchResponse, error)
 }
 
 // NewBranchServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -214,6 +282,18 @@ func NewBranchServiceHandler(svc BranchServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(branchServiceMethods.ByName("DeleteBranch")),
 		connect.WithHandlerOptions(opts...),
 	)
+	branchServiceRestoreBranchHandler := connect.NewUnaryHandlerSimple(
+		BranchServiceRestoreBranchProcedure,
+		svc.RestoreBranch,
+		connect.WithSchema(branchServiceMethods.ByName("RestoreBranch")),
+		connect.WithHandlerOptions(opts...),
+	)
+	branchServiceResetBranchHandler := connect.NewUnaryHandlerSimple(
+		BranchServiceResetBranchProcedure,
+		svc.ResetBranch,
+		connect.WithSchema(branchServiceMethods.ByName("ResetBranch")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/pigeon.branch.v1.BranchService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case BranchServiceCreateBranchProcedure:
@@ -226,6 +306,10 @@ func NewBranchServiceHandler(svc BranchServiceHandler, opts ...connect.HandlerOp
 			branchServiceUpdateBranchHandler.ServeHTTP(w, r)
 		case BranchServiceDeleteBranchProcedure:
 			branchServiceDeleteBranchHandler.ServeHTTP(w, r)
+		case BranchServiceRestoreBranchProcedure:
+			branchServiceRestoreBranchHandler.ServeHTTP(w, r)
+		case BranchServiceResetBranchProcedure:
+			branchServiceResetBranchHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -253,4 +337,12 @@ func (UnimplementedBranchServiceHandler) UpdateBranch(context.Context, *v1.Updat
 
 func (UnimplementedBranchServiceHandler) DeleteBranch(context.Context, *v1.DeleteBranchRequest) (*v1.DeleteBranchResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.BranchService.DeleteBranch is not implemented"))
+}
+
+func (UnimplementedBranchServiceHandler) RestoreBranch(context.Context, *v1.RestoreBranchRequest) (*v1.RestoreBranchResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.BranchService.RestoreBranch is not implemented"))
+}
+
+func (UnimplementedBranchServiceHandler) ResetBranch(context.Context, *v1.ResetBranchRequest) (*v1.ResetBranchResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.BranchService.ResetBranch is not implemented"))
 }

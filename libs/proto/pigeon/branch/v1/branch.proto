@@ -63,6 +63,31 @@ service BranchService {
   rpc DeleteBranch(DeleteBranchRequest) returns (DeleteBranchResponse) {
     option (google.api.http) = {delete: "/v1/projects/{project_id}/branches/{branch_id}"};
   }
+  // Replaces a branch's data with a point of its own history or of its
+  // parent, keeping its ID, name, endpoints and connection strings. It
+  // schedules restore_branch, which creates a new timeline from the source
+  // and then swaps the branch onto it, restart_compute for each endpoint of
+  // the branch, so running computes attach to the new timeline (sessions
+  // drop), and, without preserve_under_name, delete_timeline, which deletes
+  // the old timeline. The returned branch is its state before the swap; an
+  // expiring branch gets a new expire_time from its TTL at the swap.
+  // Restoring from another branch and to a timestamp are not supported
+  // yet. ABORTED while an Operation on the branch, its endpoints or the
+  // source branch is unfinished.
+  rpc RestoreBranch(RestoreBranchRequest) returns (RestoreBranchResponse) {
+    option (google.api.http) = {
+      post: "/v1/projects/{project_id}/branches/{branch_id}/restore"
+      body: "*"
+    };
+  }
+  // Reset from Parent: RestoreBranch from the parent's head. Not allowed
+  // on root, schema-only and protected branches.
+  rpc ResetBranch(ResetBranchRequest) returns (ResetBranchResponse) {
+    option (google.api.http) = {
+      post: "/v1/projects/{project_id}/branches/{branch_id}/reset"
+      body: "*"
+    };
+  }
 }
 
 message CreateBranchRequest {
@@ -155,6 +180,60 @@ message DeleteBranchRequest {
 }
 
 message DeleteBranchResponse {
+  Branch branch = 1;
+  repeated pigeon.endpoint.v1.Endpoint endpoints = 2;
+  repeated pigeon.operation.v1.Operation operations = 3;
+}
+
+message RestoreBranchRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  // The branch itself (restore to its own history, which needs source_lsn
+  // and preserve_under_name) or its parent.
+  string source_branch_id = 3 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  // Point of the source branch as "X/X" (hex); default: its head.
+  string source_lsn = 4 [(buf.validate.field).string.pattern = "^[0-9A-Fa-f]{1,8}/[0-9A-Fa-f]{1,8}$"];
+  // Keeps the old data as a backup branch of this name, without a
+  // compute. Required for a restore to the branch's own history and for a
+  // branch with children, which move to the backup branch.
+  string preserve_under_name = 5 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 256
+  }];
+}
+
+message RestoreBranchResponse {
+  Branch branch = 1;
+  repeated pigeon.endpoint.v1.Endpoint endpoints = 2;
+  repeated pigeon.operation.v1.Operation operations = 3;
+}
+
+message ResetBranchRequest {
+  string project_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  string branch_id = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.uuid = true
+  ];
+  // As in RestoreBranchRequest; required for a branch with children.
+  string preserve_under_name = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 256
+  }];
+}
+
+message ResetBranchResponse {
   Branch branch = 1;
   repeated pigeon.endpoint.v1.Endpoint endpoints = 2;
   repeated pigeon.operation.v1.Operation operations = 3;

@@ -1642,6 +1642,567 @@ func (b0 DeleteBranchResponse_builder) Build() *DeleteBranchResponse {
 	return m0
 }
 
+type RestoreBranchRequest struct {
+	state                        protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_ProjectId         *string                `protobuf:"bytes,1,opt,name=project_id,json=projectId"`
+	xxx_hidden_BranchId          *string                `protobuf:"bytes,2,opt,name=branch_id,json=branchId"`
+	xxx_hidden_SourceBranchId    *string                `protobuf:"bytes,3,opt,name=source_branch_id,json=sourceBranchId"`
+	xxx_hidden_SourceLsn         *string                `protobuf:"bytes,4,opt,name=source_lsn,json=sourceLsn"`
+	xxx_hidden_PreserveUnderName *string                `protobuf:"bytes,5,opt,name=preserve_under_name,json=preserveUnderName"`
+	XXX_raceDetectHookData       protoimpl.RaceDetectHookData
+	XXX_presence                 [1]uint32
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
+}
+
+func (x *RestoreBranchRequest) Reset() {
+	*x = RestoreBranchRequest{}
+	mi := &file_pigeon_branch_v1_branch_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestoreBranchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestoreBranchRequest) ProtoMessage() {}
+
+func (x *RestoreBranchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pigeon_branch_v1_branch_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *RestoreBranchRequest) GetProjectId() string {
+	if x != nil {
+		if x.xxx_hidden_ProjectId != nil {
+			return *x.xxx_hidden_ProjectId
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *RestoreBranchRequest) GetBranchId() string {
+	if x != nil {
+		if x.xxx_hidden_BranchId != nil {
+			return *x.xxx_hidden_BranchId
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *RestoreBranchRequest) GetSourceBranchId() string {
+	if x != nil {
+		if x.xxx_hidden_SourceBranchId != nil {
+			return *x.xxx_hidden_SourceBranchId
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *RestoreBranchRequest) GetSourceLsn() string {
+	if x != nil {
+		if x.xxx_hidden_SourceLsn != nil {
+			return *x.xxx_hidden_SourceLsn
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *RestoreBranchRequest) GetPreserveUnderName() string {
+	if x != nil {
+		if x.xxx_hidden_PreserveUnderName != nil {
+			return *x.xxx_hidden_PreserveUnderName
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *RestoreBranchRequest) SetProjectId(v string) {
+	x.xxx_hidden_ProjectId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 5)
+}
+
+func (x *RestoreBranchRequest) SetBranchId(v string) {
+	x.xxx_hidden_BranchId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 5)
+}
+
+func (x *RestoreBranchRequest) SetSourceBranchId(v string) {
+	x.xxx_hidden_SourceBranchId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 5)
+}
+
+func (x *RestoreBranchRequest) SetSourceLsn(v string) {
+	x.xxx_hidden_SourceLsn = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 5)
+}
+
+func (x *RestoreBranchRequest) SetPreserveUnderName(v string) {
+	x.xxx_hidden_PreserveUnderName = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 5)
+}
+
+func (x *RestoreBranchRequest) HasProjectId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *RestoreBranchRequest) HasBranchId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *RestoreBranchRequest) HasSourceBranchId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
+func (x *RestoreBranchRequest) HasSourceLsn() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 3)
+}
+
+func (x *RestoreBranchRequest) HasPreserveUnderName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 4)
+}
+
+func (x *RestoreBranchRequest) ClearProjectId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_ProjectId = nil
+}
+
+func (x *RestoreBranchRequest) ClearBranchId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_BranchId = nil
+}
+
+func (x *RestoreBranchRequest) ClearSourceBranchId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_SourceBranchId = nil
+}
+
+func (x *RestoreBranchRequest) ClearSourceLsn() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 3)
+	x.xxx_hidden_SourceLsn = nil
+}
+
+func (x *RestoreBranchRequest) ClearPreserveUnderName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 4)
+	x.xxx_hidden_PreserveUnderName = nil
+}
+
+type RestoreBranchRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	ProjectId *string
+	BranchId  *string
+	// The branch itself (restore to its own history, which needs source_lsn
+	// and preserve_under_name) or its parent.
+	SourceBranchId *string
+	// Point of the source branch as "X/X" (hex); default: its head.
+	SourceLsn *string
+	// Keeps the old data as a backup branch of this name, without a
+	// compute. Required for a restore to the branch's own history and for a
+	// branch with children, which move to the backup branch.
+	PreserveUnderName *string
+}
+
+func (b0 RestoreBranchRequest_builder) Build() *RestoreBranchRequest {
+	m0 := &RestoreBranchRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.ProjectId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 5)
+		x.xxx_hidden_ProjectId = b.ProjectId
+	}
+	if b.BranchId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 5)
+		x.xxx_hidden_BranchId = b.BranchId
+	}
+	if b.SourceBranchId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 5)
+		x.xxx_hidden_SourceBranchId = b.SourceBranchId
+	}
+	if b.SourceLsn != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 5)
+		x.xxx_hidden_SourceLsn = b.SourceLsn
+	}
+	if b.PreserveUnderName != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 5)
+		x.xxx_hidden_PreserveUnderName = b.PreserveUnderName
+	}
+	return m0
+}
+
+type RestoreBranchResponse struct {
+	state                 protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Branch     *Branch                `protobuf:"bytes,1,opt,name=branch"`
+	xxx_hidden_Endpoints  *[]*v1.Endpoint        `protobuf:"bytes,2,rep,name=endpoints"`
+	xxx_hidden_Operations *[]*v11.Operation      `protobuf:"bytes,3,rep,name=operations"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *RestoreBranchResponse) Reset() {
+	*x = RestoreBranchResponse{}
+	mi := &file_pigeon_branch_v1_branch_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestoreBranchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestoreBranchResponse) ProtoMessage() {}
+
+func (x *RestoreBranchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_pigeon_branch_v1_branch_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *RestoreBranchResponse) GetBranch() *Branch {
+	if x != nil {
+		return x.xxx_hidden_Branch
+	}
+	return nil
+}
+
+func (x *RestoreBranchResponse) GetEndpoints() []*v1.Endpoint {
+	if x != nil {
+		if x.xxx_hidden_Endpoints != nil {
+			return *x.xxx_hidden_Endpoints
+		}
+	}
+	return nil
+}
+
+func (x *RestoreBranchResponse) GetOperations() []*v11.Operation {
+	if x != nil {
+		if x.xxx_hidden_Operations != nil {
+			return *x.xxx_hidden_Operations
+		}
+	}
+	return nil
+}
+
+func (x *RestoreBranchResponse) SetBranch(v *Branch) {
+	x.xxx_hidden_Branch = v
+}
+
+func (x *RestoreBranchResponse) SetEndpoints(v []*v1.Endpoint) {
+	x.xxx_hidden_Endpoints = &v
+}
+
+func (x *RestoreBranchResponse) SetOperations(v []*v11.Operation) {
+	x.xxx_hidden_Operations = &v
+}
+
+func (x *RestoreBranchResponse) HasBranch() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Branch != nil
+}
+
+func (x *RestoreBranchResponse) ClearBranch() {
+	x.xxx_hidden_Branch = nil
+}
+
+type RestoreBranchResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Branch     *Branch
+	Endpoints  []*v1.Endpoint
+	Operations []*v11.Operation
+}
+
+func (b0 RestoreBranchResponse_builder) Build() *RestoreBranchResponse {
+	m0 := &RestoreBranchResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Branch = b.Branch
+	x.xxx_hidden_Endpoints = &b.Endpoints
+	x.xxx_hidden_Operations = &b.Operations
+	return m0
+}
+
+type ResetBranchRequest struct {
+	state                        protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_ProjectId         *string                `protobuf:"bytes,1,opt,name=project_id,json=projectId"`
+	xxx_hidden_BranchId          *string                `protobuf:"bytes,2,opt,name=branch_id,json=branchId"`
+	xxx_hidden_PreserveUnderName *string                `protobuf:"bytes,3,opt,name=preserve_under_name,json=preserveUnderName"`
+	XXX_raceDetectHookData       protoimpl.RaceDetectHookData
+	XXX_presence                 [1]uint32
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
+}
+
+func (x *ResetBranchRequest) Reset() {
+	*x = ResetBranchRequest{}
+	mi := &file_pigeon_branch_v1_branch_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResetBranchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResetBranchRequest) ProtoMessage() {}
+
+func (x *ResetBranchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_pigeon_branch_v1_branch_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ResetBranchRequest) GetProjectId() string {
+	if x != nil {
+		if x.xxx_hidden_ProjectId != nil {
+			return *x.xxx_hidden_ProjectId
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *ResetBranchRequest) GetBranchId() string {
+	if x != nil {
+		if x.xxx_hidden_BranchId != nil {
+			return *x.xxx_hidden_BranchId
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *ResetBranchRequest) GetPreserveUnderName() string {
+	if x != nil {
+		if x.xxx_hidden_PreserveUnderName != nil {
+			return *x.xxx_hidden_PreserveUnderName
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *ResetBranchRequest) SetProjectId(v string) {
+	x.xxx_hidden_ProjectId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
+}
+
+func (x *ResetBranchRequest) SetBranchId(v string) {
+	x.xxx_hidden_BranchId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 3)
+}
+
+func (x *ResetBranchRequest) SetPreserveUnderName(v string) {
+	x.xxx_hidden_PreserveUnderName = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 3)
+}
+
+func (x *ResetBranchRequest) HasProjectId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *ResetBranchRequest) HasBranchId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *ResetBranchRequest) HasPreserveUnderName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
+func (x *ResetBranchRequest) ClearProjectId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_ProjectId = nil
+}
+
+func (x *ResetBranchRequest) ClearBranchId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_BranchId = nil
+}
+
+func (x *ResetBranchRequest) ClearPreserveUnderName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_PreserveUnderName = nil
+}
+
+type ResetBranchRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	ProjectId *string
+	BranchId  *string
+	// As in RestoreBranchRequest; required for a branch with children.
+	PreserveUnderName *string
+}
+
+func (b0 ResetBranchRequest_builder) Build() *ResetBranchRequest {
+	m0 := &ResetBranchRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.ProjectId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 3)
+		x.xxx_hidden_ProjectId = b.ProjectId
+	}
+	if b.BranchId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 3)
+		x.xxx_hidden_BranchId = b.BranchId
+	}
+	if b.PreserveUnderName != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 3)
+		x.xxx_hidden_PreserveUnderName = b.PreserveUnderName
+	}
+	return m0
+}
+
+type ResetBranchResponse struct {
+	state                 protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Branch     *Branch                `protobuf:"bytes,1,opt,name=branch"`
+	xxx_hidden_Endpoints  *[]*v1.Endpoint        `protobuf:"bytes,2,rep,name=endpoints"`
+	xxx_hidden_Operations *[]*v11.Operation      `protobuf:"bytes,3,rep,name=operations"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *ResetBranchResponse) Reset() {
+	*x = ResetBranchResponse{}
+	mi := &file_pigeon_branch_v1_branch_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResetBranchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResetBranchResponse) ProtoMessage() {}
+
+func (x *ResetBranchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_pigeon_branch_v1_branch_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ResetBranchResponse) GetBranch() *Branch {
+	if x != nil {
+		return x.xxx_hidden_Branch
+	}
+	return nil
+}
+
+func (x *ResetBranchResponse) GetEndpoints() []*v1.Endpoint {
+	if x != nil {
+		if x.xxx_hidden_Endpoints != nil {
+			return *x.xxx_hidden_Endpoints
+		}
+	}
+	return nil
+}
+
+func (x *ResetBranchResponse) GetOperations() []*v11.Operation {
+	if x != nil {
+		if x.xxx_hidden_Operations != nil {
+			return *x.xxx_hidden_Operations
+		}
+	}
+	return nil
+}
+
+func (x *ResetBranchResponse) SetBranch(v *Branch) {
+	x.xxx_hidden_Branch = v
+}
+
+func (x *ResetBranchResponse) SetEndpoints(v []*v1.Endpoint) {
+	x.xxx_hidden_Endpoints = &v
+}
+
+func (x *ResetBranchResponse) SetOperations(v []*v11.Operation) {
+	x.xxx_hidden_Operations = &v
+}
+
+func (x *ResetBranchResponse) HasBranch() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Branch != nil
+}
+
+func (x *ResetBranchResponse) ClearBranch() {
+	x.xxx_hidden_Branch = nil
+}
+
+type ResetBranchResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Branch     *Branch
+	Endpoints  []*v1.Endpoint
+	Operations []*v11.Operation
+}
+
+func (b0 ResetBranchResponse_builder) Build() *ResetBranchResponse {
+	m0 := &ResetBranchResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Branch = b.Branch
+	x.xxx_hidden_Endpoints = &b.Endpoints
+	x.xxx_hidden_Operations = &b.Operations
+	return m0
+}
+
 var File_pigeon_branch_v1_branch_proto protoreflect.FileDescriptor
 
 const file_pigeon_branch_v1_branch_proto_rawDesc = "" +
@@ -1715,22 +2276,51 @@ const file_pigeon_branch_v1_branch_proto_rawDesc = "" +
 	"\tendpoints\x18\x02 \x03(\v2\x1c.pigeon.endpoint.v1.EndpointR\tendpoints\x12>\n" +
 	"\n" +
 	"operations\x18\x03 \x03(\v2\x1e.pigeon.operation.v1.OperationR\n" +
+	"operations\"\xaa\x02\n" +
+	"\x14RestoreBranchRequest\x12*\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x12(\n" +
+	"\tbranch_id\x18\x02 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\bbranchId\x125\n" +
+	"\x10source_branch_id\x18\x03 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\x0esourceBranchId\x12I\n" +
+	"\n" +
+	"source_lsn\x18\x04 \x01(\tB*\xbaH'r%2#^[0-9A-Fa-f]{1,8}/[0-9A-Fa-f]{1,8}$R\tsourceLsn\x12:\n" +
+	"\x13preserve_under_name\x18\x05 \x01(\tB\n" +
+	"\xbaH\ar\x05\x10\x01\x18\x80\x02R\x11preserveUnderName\"\xc5\x01\n" +
+	"\x15RestoreBranchResponse\x120\n" +
+	"\x06branch\x18\x01 \x01(\v2\x18.pigeon.branch.v1.BranchR\x06branch\x12:\n" +
+	"\tendpoints\x18\x02 \x03(\v2\x1c.pigeon.endpoint.v1.EndpointR\tendpoints\x12>\n" +
+	"\n" +
+	"operations\x18\x03 \x03(\v2\x1e.pigeon.operation.v1.OperationR\n" +
+	"operations\"\xa6\x01\n" +
+	"\x12ResetBranchRequest\x12*\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x12(\n" +
+	"\tbranch_id\x18\x02 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\bbranchId\x12:\n" +
+	"\x13preserve_under_name\x18\x03 \x01(\tB\n" +
+	"\xbaH\ar\x05\x10\x01\x18\x80\x02R\x11preserveUnderName\"\xc3\x01\n" +
+	"\x13ResetBranchResponse\x120\n" +
+	"\x06branch\x18\x01 \x01(\v2\x18.pigeon.branch.v1.BranchR\x06branch\x12:\n" +
+	"\tendpoints\x18\x02 \x03(\v2\x1c.pigeon.endpoint.v1.EndpointR\tendpoints\x12>\n" +
+	"\n" +
+	"operations\x18\x03 \x03(\v2\x1e.pigeon.operation.v1.OperationR\n" +
 	"operations*V\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rKIND_STANDARD\x10\x01\x12\x14\n" +
 	"\x10KIND_SCHEMA_ONLY\x10\x02\x12\x0f\n" +
-	"\vKIND_BACKUP\x10\x032\xf2\x05\n" +
+	"\vKIND_BACKUP\x10\x032\xb6\b\n" +
 	"\rBranchService\x12\x8c\x01\n" +
 	"\fCreateBranch\x12%.pigeon.branch.v1.CreateBranchRequest\x1a&.pigeon.branch.v1.CreateBranchResponse\"-\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/projects/{project_id}/branches\x12\x8f\x01\n" +
 	"\tGetBranch\x12\".pigeon.branch.v1.GetBranchRequest\x1a#.pigeon.branch.v1.GetBranchResponse\"9\x82\xd3\xe4\x93\x020\x12./v1/projects/{project_id}/branches/{branch_id}\x90\x02\x01\x12\x8c\x01\n" +
 	"\fListBranches\x12%.pigeon.branch.v1.ListBranchesRequest\x1a&.pigeon.branch.v1.ListBranchesResponse\"-\x82\xd3\xe4\x93\x02$\x12\"/v1/projects/{project_id}/branches\x90\x02\x01\x12\x98\x01\n" +
 	"\fUpdateBranch\x12%.pigeon.branch.v1.UpdateBranchRequest\x1a&.pigeon.branch.v1.UpdateBranchResponse\"9\x82\xd3\xe4\x93\x023:\x01*2./v1/projects/{project_id}/branches/{branch_id}\x12\x95\x01\n" +
-	"\fDeleteBranch\x12%.pigeon.branch.v1.DeleteBranchRequest\x1a&.pigeon.branch.v1.DeleteBranchResponse\"6\x82\xd3\xe4\x93\x020*./v1/projects/{project_id}/branches/{branch_id}B\xc9\x01\n" +
+	"\fDeleteBranch\x12%.pigeon.branch.v1.DeleteBranchRequest\x1a&.pigeon.branch.v1.DeleteBranchResponse\"6\x82\xd3\xe4\x93\x020*./v1/projects/{project_id}/branches/{branch_id}\x12\xa3\x01\n" +
+	"\rRestoreBranch\x12&.pigeon.branch.v1.RestoreBranchRequest\x1a'.pigeon.branch.v1.RestoreBranchResponse\"A\x82\xd3\xe4\x93\x02;:\x01*\"6/v1/projects/{project_id}/branches/{branch_id}/restore\x12\x9b\x01\n" +
+	"\vResetBranch\x12$.pigeon.branch.v1.ResetBranchRequest\x1a%.pigeon.branch.v1.ResetBranchResponse\"?\x82\xd3\xe4\x93\x029:\x01*\"4/v1/projects/{project_id}/branches/{branch_id}/resetB\xc9\x01\n" +
 	"\x14com.pigeon.branch.v1B\vBranchProtoP\x01ZBgithub.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1;branchv1\xa2\x02\x03PBX\xaa\x02\x10Pigeon.Branch.V1\xca\x02\x10Pigeon\\Branch\\V1\xe2\x02\x1cPigeon\\Branch\\V1\\GPBMetadata\xea\x02\x12Pigeon::Branch::V1b\beditionsp\xe8\a"
 
 var file_pigeon_branch_v1_branch_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_pigeon_branch_v1_branch_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_pigeon_branch_v1_branch_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_pigeon_branch_v1_branch_proto_goTypes = []any{
 	(Kind)(0),                     // 0: pigeon.branch.v1.Kind
 	(*Branch)(nil),                // 1: pigeon.branch.v1.Branch
@@ -1744,46 +2334,60 @@ var file_pigeon_branch_v1_branch_proto_goTypes = []any{
 	(*UpdateBranchResponse)(nil),  // 9: pigeon.branch.v1.UpdateBranchResponse
 	(*DeleteBranchRequest)(nil),   // 10: pigeon.branch.v1.DeleteBranchRequest
 	(*DeleteBranchResponse)(nil),  // 11: pigeon.branch.v1.DeleteBranchResponse
-	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 13: google.protobuf.Duration
-	(*v1.ComputeSettings)(nil),    // 14: pigeon.endpoint.v1.ComputeSettings
-	(*v1.Endpoint)(nil),           // 15: pigeon.endpoint.v1.Endpoint
-	(*v11.Operation)(nil),         // 16: pigeon.operation.v1.Operation
+	(*RestoreBranchRequest)(nil),  // 12: pigeon.branch.v1.RestoreBranchRequest
+	(*RestoreBranchResponse)(nil), // 13: pigeon.branch.v1.RestoreBranchResponse
+	(*ResetBranchRequest)(nil),    // 14: pigeon.branch.v1.ResetBranchRequest
+	(*ResetBranchResponse)(nil),   // 15: pigeon.branch.v1.ResetBranchResponse
+	(*timestamppb.Timestamp)(nil), // 16: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 17: google.protobuf.Duration
+	(*v1.ComputeSettings)(nil),    // 18: pigeon.endpoint.v1.ComputeSettings
+	(*v1.Endpoint)(nil),           // 19: pigeon.endpoint.v1.Endpoint
+	(*v11.Operation)(nil),         // 20: pigeon.operation.v1.Operation
 }
 var file_pigeon_branch_v1_branch_proto_depIdxs = []int32{
 	0,  // 0: pigeon.branch.v1.Branch.kind:type_name -> pigeon.branch.v1.Kind
-	12, // 1: pigeon.branch.v1.Branch.expire_time:type_name -> google.protobuf.Timestamp
-	12, // 2: pigeon.branch.v1.Branch.create_time:type_name -> google.protobuf.Timestamp
-	12, // 3: pigeon.branch.v1.Branch.update_time:type_name -> google.protobuf.Timestamp
-	13, // 4: pigeon.branch.v1.CreateBranchRequest.expires_in:type_name -> google.protobuf.Duration
-	14, // 5: pigeon.branch.v1.CreateBranchRequest.endpoint:type_name -> pigeon.endpoint.v1.ComputeSettings
+	16, // 1: pigeon.branch.v1.Branch.expire_time:type_name -> google.protobuf.Timestamp
+	16, // 2: pigeon.branch.v1.Branch.create_time:type_name -> google.protobuf.Timestamp
+	16, // 3: pigeon.branch.v1.Branch.update_time:type_name -> google.protobuf.Timestamp
+	17, // 4: pigeon.branch.v1.CreateBranchRequest.expires_in:type_name -> google.protobuf.Duration
+	18, // 5: pigeon.branch.v1.CreateBranchRequest.endpoint:type_name -> pigeon.endpoint.v1.ComputeSettings
 	1,  // 6: pigeon.branch.v1.CreateBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
-	15, // 7: pigeon.branch.v1.CreateBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
-	16, // 8: pigeon.branch.v1.CreateBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
+	19, // 7: pigeon.branch.v1.CreateBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
+	20, // 8: pigeon.branch.v1.CreateBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
 	1,  // 9: pigeon.branch.v1.GetBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
-	15, // 10: pigeon.branch.v1.GetBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
+	19, // 10: pigeon.branch.v1.GetBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
 	1,  // 11: pigeon.branch.v1.ListBranchesResponse.branches:type_name -> pigeon.branch.v1.Branch
-	13, // 12: pigeon.branch.v1.UpdateBranchRequest.expires_in:type_name -> google.protobuf.Duration
+	17, // 12: pigeon.branch.v1.UpdateBranchRequest.expires_in:type_name -> google.protobuf.Duration
 	1,  // 13: pigeon.branch.v1.UpdateBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
-	15, // 14: pigeon.branch.v1.UpdateBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
+	19, // 14: pigeon.branch.v1.UpdateBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
 	1,  // 15: pigeon.branch.v1.DeleteBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
-	15, // 16: pigeon.branch.v1.DeleteBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
-	16, // 17: pigeon.branch.v1.DeleteBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
-	2,  // 18: pigeon.branch.v1.BranchService.CreateBranch:input_type -> pigeon.branch.v1.CreateBranchRequest
-	4,  // 19: pigeon.branch.v1.BranchService.GetBranch:input_type -> pigeon.branch.v1.GetBranchRequest
-	6,  // 20: pigeon.branch.v1.BranchService.ListBranches:input_type -> pigeon.branch.v1.ListBranchesRequest
-	8,  // 21: pigeon.branch.v1.BranchService.UpdateBranch:input_type -> pigeon.branch.v1.UpdateBranchRequest
-	10, // 22: pigeon.branch.v1.BranchService.DeleteBranch:input_type -> pigeon.branch.v1.DeleteBranchRequest
-	3,  // 23: pigeon.branch.v1.BranchService.CreateBranch:output_type -> pigeon.branch.v1.CreateBranchResponse
-	5,  // 24: pigeon.branch.v1.BranchService.GetBranch:output_type -> pigeon.branch.v1.GetBranchResponse
-	7,  // 25: pigeon.branch.v1.BranchService.ListBranches:output_type -> pigeon.branch.v1.ListBranchesResponse
-	9,  // 26: pigeon.branch.v1.BranchService.UpdateBranch:output_type -> pigeon.branch.v1.UpdateBranchResponse
-	11, // 27: pigeon.branch.v1.BranchService.DeleteBranch:output_type -> pigeon.branch.v1.DeleteBranchResponse
-	23, // [23:28] is the sub-list for method output_type
-	18, // [18:23] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	19, // 16: pigeon.branch.v1.DeleteBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
+	20, // 17: pigeon.branch.v1.DeleteBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
+	1,  // 18: pigeon.branch.v1.RestoreBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
+	19, // 19: pigeon.branch.v1.RestoreBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
+	20, // 20: pigeon.branch.v1.RestoreBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
+	1,  // 21: pigeon.branch.v1.ResetBranchResponse.branch:type_name -> pigeon.branch.v1.Branch
+	19, // 22: pigeon.branch.v1.ResetBranchResponse.endpoints:type_name -> pigeon.endpoint.v1.Endpoint
+	20, // 23: pigeon.branch.v1.ResetBranchResponse.operations:type_name -> pigeon.operation.v1.Operation
+	2,  // 24: pigeon.branch.v1.BranchService.CreateBranch:input_type -> pigeon.branch.v1.CreateBranchRequest
+	4,  // 25: pigeon.branch.v1.BranchService.GetBranch:input_type -> pigeon.branch.v1.GetBranchRequest
+	6,  // 26: pigeon.branch.v1.BranchService.ListBranches:input_type -> pigeon.branch.v1.ListBranchesRequest
+	8,  // 27: pigeon.branch.v1.BranchService.UpdateBranch:input_type -> pigeon.branch.v1.UpdateBranchRequest
+	10, // 28: pigeon.branch.v1.BranchService.DeleteBranch:input_type -> pigeon.branch.v1.DeleteBranchRequest
+	12, // 29: pigeon.branch.v1.BranchService.RestoreBranch:input_type -> pigeon.branch.v1.RestoreBranchRequest
+	14, // 30: pigeon.branch.v1.BranchService.ResetBranch:input_type -> pigeon.branch.v1.ResetBranchRequest
+	3,  // 31: pigeon.branch.v1.BranchService.CreateBranch:output_type -> pigeon.branch.v1.CreateBranchResponse
+	5,  // 32: pigeon.branch.v1.BranchService.GetBranch:output_type -> pigeon.branch.v1.GetBranchResponse
+	7,  // 33: pigeon.branch.v1.BranchService.ListBranches:output_type -> pigeon.branch.v1.ListBranchesResponse
+	9,  // 34: pigeon.branch.v1.BranchService.UpdateBranch:output_type -> pigeon.branch.v1.UpdateBranchResponse
+	11, // 35: pigeon.branch.v1.BranchService.DeleteBranch:output_type -> pigeon.branch.v1.DeleteBranchResponse
+	13, // 36: pigeon.branch.v1.BranchService.RestoreBranch:output_type -> pigeon.branch.v1.RestoreBranchResponse
+	15, // 37: pigeon.branch.v1.BranchService.ResetBranch:output_type -> pigeon.branch.v1.ResetBranchResponse
+	31, // [31:38] is the sub-list for method output_type
+	24, // [24:31] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_pigeon_branch_v1_branch_proto_init() }
@@ -1797,7 +2401,7 @@ func file_pigeon_branch_v1_branch_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pigeon_branch_v1_branch_proto_rawDesc), len(file_pigeon_branch_v1_branch_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   11,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

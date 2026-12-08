@@ -69,17 +69,18 @@ func (q *Queries) CreateBranch(ctx context.Context, arg CreateBranchParams) erro
 }
 
 const createBranchRestore = `-- name: CreateBranchRestore :exec
-INSERT INTO branch_restores (operation_id, project_id, branch_id, source_branch_id, old_timeline_id, new_timeline_id,
-                             backup_branch_id, backup_branch_name, created_at)
-VALUES ($1, $2, $3, $4, $5, $6,
-        $7, $8, $9)
+INSERT INTO branch_restores (operation_id, project_id, branch_id, source_branch_id, source_snapshot_id,
+                             old_timeline_id, new_timeline_id, backup_branch_id, backup_branch_name, created_at)
+VALUES ($1, $2, $3, $4, $5,
+        $6, $7, $8, $9, $10)
 `
 
 type CreateBranchRestoreParams struct {
 	OperationID      uuid.UUID
 	ProjectID        uuid.UUID
 	BranchID         uuid.UUID
-	SourceBranchID   uuid.UUID
+	SourceBranchID   *uuid.UUID
+	SourceSnapshotID *uuid.UUID
 	OldTimelineID    string
 	NewTimelineID    string
 	BackupBranchID   *uuid.UUID
@@ -93,6 +94,7 @@ func (q *Queries) CreateBranchRestore(ctx context.Context, arg CreateBranchResto
 		arg.ProjectID,
 		arg.BranchID,
 		arg.SourceBranchID,
+		arg.SourceSnapshotID,
 		arg.OldTimelineID,
 		arg.NewTimelineID,
 		arg.BackupBranchID,
@@ -103,8 +105,8 @@ func (q *Queries) CreateBranchRestore(ctx context.Context, arg CreateBranchResto
 }
 
 const createTimeline = `-- name: CreateTimeline :exec
-INSERT INTO timelines (timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, created_at)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO timelines (timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, source_snapshot_id, created_at)
+VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type CreateTimelineParams struct {
@@ -112,6 +114,7 @@ type CreateTimelineParams struct {
 	ProjectID          uuid.UUID
 	AncestorTimelineID *string
 	AncestorLsn        *int64
+	SourceSnapshotID   *uuid.UUID
 	CreatedAt          time.Time
 }
 
@@ -121,6 +124,7 @@ func (q *Queries) CreateTimeline(ctx context.Context, arg CreateTimelineParams) 
 		arg.ProjectID,
 		arg.AncestorTimelineID,
 		arg.AncestorLsn,
+		arg.SourceSnapshotID,
 		arg.CreatedAt,
 	)
 	return err
@@ -165,7 +169,7 @@ func (q *Queries) GetBranch(ctx context.Context, id uuid.UUID) (Branch, error) {
 }
 
 const getBranchRestore = `-- name: GetBranchRestore :one
-SELECT operation_id, project_id, branch_id, source_branch_id, old_timeline_id, new_timeline_id, backup_branch_id, backup_branch_name, created_at FROM branch_restores WHERE operation_id = $1
+SELECT operation_id, project_id, branch_id, source_branch_id, old_timeline_id, new_timeline_id, backup_branch_id, backup_branch_name, created_at, source_snapshot_id FROM branch_restores WHERE operation_id = $1
 `
 
 func (q *Queries) GetBranchRestore(ctx context.Context, operationID uuid.UUID) (BranchRestore, error) {
@@ -181,6 +185,7 @@ func (q *Queries) GetBranchRestore(ctx context.Context, operationID uuid.UUID) (
 		&i.BackupBranchID,
 		&i.BackupBranchName,
 		&i.CreatedAt,
+		&i.SourceSnapshotID,
 	)
 	return i, err
 }
@@ -212,7 +217,7 @@ func (q *Queries) GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branc
 }
 
 const getTimeline = `-- name: GetTimeline :one
-SELECT timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, archived, state, created_at, deleted_at FROM timelines WHERE timeline_id = $1
+SELECT timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, archived, source_snapshot_id, state, created_at, deleted_at FROM timelines WHERE timeline_id = $1
 `
 
 func (q *Queries) GetTimeline(ctx context.Context, timelineID string) (Timeline, error) {
@@ -224,6 +229,7 @@ func (q *Queries) GetTimeline(ctx context.Context, timelineID string) (Timeline,
 		&i.AncestorTimelineID,
 		&i.AncestorLsn,
 		&i.Archived,
+		&i.SourceSnapshotID,
 		&i.State,
 		&i.CreatedAt,
 		&i.DeletedAt,
@@ -243,7 +249,9 @@ func (q *Queries) HasChildBranches(ctx context.Context, id uuid.UUID) (bool, err
 }
 
 const isRestoredTimeline = `-- name: IsRestoredTimeline :one
-SELECT EXISTS (SELECT 1 FROM branch_restores WHERE new_timeline_id = $1)
+SELECT EXISTS (SELECT 1 FROM branch_restores WHERE new_timeline_id = $1
+               UNION ALL
+               SELECT 1 FROM timelines WHERE timeline_id = $1 AND source_snapshot_id IS NOT NULL)
 `
 
 func (q *Queries) IsRestoredTimeline(ctx context.Context, timelineID string) (bool, error) {
@@ -321,13 +329,15 @@ func (q *Queries) ListArchivableBranches(ctx context.Context, arg ListArchivable
 }
 
 const listBranchOrphanedTimelines = `-- name: ListBranchOrphanedTimelines :many
-SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.state, t.created_at, t.deleted_at FROM timelines t
+SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at FROM timelines t
 WHERE t.timeline_id IN (
         SELECT b.current_timeline_id FROM branches b WHERE b.id = $1 AND b.deleted_at IS NOT NULL
         UNION ALL
         SELECT r.old_timeline_id FROM branch_restores r WHERE r.branch_id = $1
         UNION ALL
-        SELECT r.new_timeline_id FROM branch_restores r WHERE r.branch_id = $1)
+        SELECT r.new_timeline_id FROM branch_restores r WHERE r.branch_id = $1
+        UNION ALL
+        SELECT s.timeline_id FROM snapshots s WHERE s.source_branch_id = $1 AND s.deleted_at IS NOT NULL)
   AND t.deleted_at IS NULL
   AND EXISTS (SELECT 1 FROM projects p WHERE p.id = t.project_id AND p.deleted_at IS NULL)
   AND NOT EXISTS (SELECT 1 FROM branches b WHERE b.current_timeline_id = t.timeline_id AND b.deleted_at IS NULL)
@@ -342,9 +352,11 @@ ORDER BY t.created_at, t.timeline_id
 // deleted, of a live project, with no live branch on them and no live
 // child timeline, and not the timeline an unfinished restore creates. Each
 // has an owner branch whose delete_timeline deletes it: a deleted branch
-// it was current on, or a branch a restore replaced it on or created it
-// for. The two queries share this predicate; keep them in step. This one
-// returns the orphans a branch's delete_timeline deletes.
+// it was current on, a branch a restore replaced it on or created it
+// for, or the source branch of a deleted snapshot whose timeline it is (a
+// live snapshot's timeline has no owner). The two queries share this
+// predicate; keep them in step. This one returns the orphans a branch's
+// delete_timeline deletes.
 func (q *Queries) ListBranchOrphanedTimelines(ctx context.Context, branchID uuid.UUID) ([]Timeline, error) {
 	rows, err := q.db.Query(ctx, listBranchOrphanedTimelines, branchID)
 	if err != nil {
@@ -360,6 +372,7 @@ func (q *Queries) ListBranchOrphanedTimelines(ctx context.Context, branchID uuid
 			&i.AncestorTimelineID,
 			&i.AncestorLsn,
 			&i.Archived,
+			&i.SourceSnapshotID,
 			&i.State,
 			&i.CreatedAt,
 			&i.DeletedAt,
@@ -401,6 +414,42 @@ func (q *Queries) ListBranches(ctx context.Context, projectID uuid.UUID) ([]Bran
 			&i.TtlSeconds,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChildTimelines = `-- name: ListChildTimelines :many
+SELECT timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, archived, source_snapshot_id, state, created_at, deleted_at FROM timelines
+WHERE ancestor_timeline_id = $1 AND deleted_at IS NULL
+ORDER BY created_at, timeline_id
+`
+
+func (q *Queries) ListChildTimelines(ctx context.Context, timelineID *string) ([]Timeline, error) {
+	rows, err := q.db.Query(ctx, listChildTimelines, timelineID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Timeline{}
+	for rows.Next() {
+		var i Timeline
+		if err := rows.Scan(
+			&i.TimelineID,
+			&i.ProjectID,
+			&i.AncestorTimelineID,
+			&i.AncestorLsn,
+			&i.Archived,
+			&i.SourceSnapshotID,
+			&i.State,
+			&i.CreatedAt,
 			&i.DeletedAt,
 		); err != nil {
 			return nil, err
@@ -468,14 +517,16 @@ func (q *Queries) ListExpiredBranches(ctx context.Context, arg ListExpiredBranch
 }
 
 const listOrphanedTimelines = `-- name: ListOrphanedTimelines :many
-SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.state, t.created_at, t.deleted_at, o.branch_id FROM timelines t
+SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at, o.branch_id FROM timelines t
 CROSS JOIN LATERAL (
     SELECT owner.branch_id FROM (
         SELECT b.id AS branch_id FROM branches b WHERE b.current_timeline_id = t.timeline_id AND b.deleted_at IS NOT NULL
         UNION ALL
         SELECT r.branch_id FROM branch_restores r WHERE r.old_timeline_id = t.timeline_id
         UNION ALL
-        SELECT r.branch_id FROM branch_restores r WHERE r.new_timeline_id = t.timeline_id) owner
+        SELECT r.branch_id FROM branch_restores r WHERE r.new_timeline_id = t.timeline_id
+        UNION ALL
+        SELECT s.source_branch_id FROM snapshots s WHERE s.timeline_id = t.timeline_id AND s.deleted_at IS NOT NULL) owner
     ORDER BY owner.branch_id
     LIMIT 1) o
 WHERE t.deleted_at IS NULL AND t.created_at < $1
@@ -516,6 +567,7 @@ func (q *Queries) ListOrphanedTimelines(ctx context.Context, arg ListOrphanedTim
 			&i.Timeline.AncestorTimelineID,
 			&i.Timeline.AncestorLsn,
 			&i.Timeline.Archived,
+			&i.Timeline.SourceSnapshotID,
 			&i.Timeline.State,
 			&i.Timeline.CreatedAt,
 			&i.Timeline.DeletedAt,

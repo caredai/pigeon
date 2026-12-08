@@ -22,14 +22,19 @@ type Querier interface {
 	CountActiveComputes(ctx context.Context, projectID uuid.UUID) (int64, error)
 	CountBranches(ctx context.Context, projectID uuid.UUID) (CountBranchesRow, error)
 	CountRoles(ctx context.Context, branchID uuid.UUID) (int64, error)
+	CountSnapshots(ctx context.Context, projectID uuid.UUID) (int64, error)
 	CreateBranch(ctx context.Context, arg CreateBranchParams) error
 	CreateBranchRestore(ctx context.Context, arg CreateBranchRestoreParams) error
 	CreateEndpoint(ctx context.Context, arg CreateEndpointParams) error
 	CreateOperation(ctx context.Context, arg CreateOperationParams) error
 	CreateProject(ctx context.Context, arg CreateProjectParams) error
 	CreateSchemaCopy(ctx context.Context, arg CreateSchemaCopyParams) error
+	// Snapshots and backup schedules (architecture §4.1). A snapshot's LSN
+	// and state come from its own timeline.
+	CreateSnapshot(ctx context.Context, arg CreateSnapshotParams) error
 	CreateTimeTravelCompute(ctx context.Context, arg CreateTimeTravelComputeParams) error
 	CreateTimeline(ctx context.Context, arg CreateTimelineParams) error
+	DeleteBackupSchedules(ctx context.Context, branchID uuid.UUID) error
 	DeleteIPAllowRules(ctx context.Context, projectID uuid.UUID) error
 	DeleteTenantSafekeepers(ctx context.Context, tenantID string) error
 	DeleteTenantShards(ctx context.Context, tenantID string) error
@@ -51,6 +56,9 @@ type Querier interface {
 	GetRole(ctx context.Context, arg GetRoleParams) (Role, error)
 	GetSchemaCopy(ctx context.Context, branchID uuid.UUID) (SchemaBranchCopy, error)
 	GetSchemaCopyByCompute(ctx context.Context, computeID string) (SchemaBranchCopy, error)
+	GetSnapshot(ctx context.Context, id uuid.UUID) (GetSnapshotRow, error)
+	GetSnapshotByOperation(ctx context.Context, operationID uuid.UUID) (GetSnapshotByOperationRow, error)
+	GetSnapshotByTimeline(ctx context.Context, timelineID string) (GetSnapshotByTimelineRow, error)
 	GetTenantShards(ctx context.Context, tenantID string) ([]TenantShard, error)
 	GetTimeTravelCompute(ctx context.Context, computeID string) (TimeTravelCompute, error)
 	GetTimeTravelComputeAt(ctx context.Context, arg GetTimeTravelComputeAtParams) (TimeTravelCompute, error)
@@ -63,6 +71,7 @@ type Querier interface {
 	// Operation without a branch (NULL @branch_id), all earlier unfinished
 	// ones of the project.
 	HasEarlierUnfinishedOperation(ctx context.Context, arg HasEarlierUnfinishedOperationParams) (bool, error)
+	InsertBackupSchedule(ctx context.Context, arg InsertBackupScheduleParams) error
 	InsertComputeEvent(ctx context.Context, arg InsertComputeEventParams) error
 	InsertIPAllowRule(ctx context.Context, arg InsertIPAllowRuleParams) error
 	InsertTenantShard(ctx context.Context, arg InsertTenantShardParams) error
@@ -77,18 +86,24 @@ type Querier interface {
 	IsRestoredTimeline(ctx context.Context, timelineID string) (bool, error)
 	// Branches the archiver may archive (core.Tx.ListArchivableBranches).
 	ListArchivableBranches(ctx context.Context, arg ListArchivableBranchesParams) ([]Branch, error)
+	ListBackupSchedules(ctx context.Context, branchID uuid.UUID) ([]BackupSchedule, error)
 	// Orphaned timelines (architecture §4.1, "Orphaned timelines"): not
 	// deleted, of a live project, with no live branch on them and no live
 	// child timeline, and not the timeline an unfinished restore creates. Each
 	// has an owner branch whose delete_timeline deletes it: a deleted branch
-	// it was current on, or a branch a restore replaced it on or created it
-	// for. The two queries share this predicate; keep them in step. This one
-	// returns the orphans a branch's delete_timeline deletes.
+	// it was current on, a branch a restore replaced it on or created it
+	// for, or the source branch of a deleted snapshot whose timeline it is (a
+	// live snapshot's timeline has no owner). The two queries share this
+	// predicate; keep them in step. This one returns the orphans a branch's
+	// delete_timeline deletes.
 	ListBranchOrphanedTimelines(ctx context.Context, branchID uuid.UUID) ([]Timeline, error)
 	ListBranches(ctx context.Context, projectID uuid.UUID) ([]Branch, error)
+	ListChildTimelines(ctx context.Context, timelineID *string) ([]Timeline, error)
 	ListDatabases(ctx context.Context, branchID uuid.UUID) ([]Database, error)
 	ListDeletedDatabases(ctx context.Context, branchID uuid.UUID) ([]string, error)
 	ListDeletedRoles(ctx context.Context, branchID uuid.UUID) ([]string, error)
+	// The backup scheduler: entries due, of live branches of live projects.
+	ListDueBackupSchedules(ctx context.Context, arg ListDueBackupSchedulesParams) ([]BackupSchedule, error)
 	// All of a project's live endpoints, or only one branch's.
 	ListEndpoints(ctx context.Context, arg ListEndpointsParams) ([]Endpoint, error)
 	ListEndpointsByState(ctx context.Context, arg ListEndpointsByStateParams) ([]Endpoint, error)
@@ -97,6 +112,8 @@ type Querier interface {
 	// default and protected branches; the filter repeats it so such a row can
 	// never block the batch.
 	ListExpiredBranches(ctx context.Context, arg ListExpiredBranchesParams) ([]Branch, error)
+	// The snapshot expiry: live snapshots of live projects whose expiry passed.
+	ListExpiredSnapshots(ctx context.Context, arg ListExpiredSnapshotsParams) ([]ListExpiredSnapshotsRow, error)
 	ListIPAllowRules(ctx context.Context, projectID uuid.UUID) ([]IpAllowRule, error)
 	// Projects the maintenance sweep looks at (core.Tx.ListMaintenanceCandidates).
 	ListMaintenanceCandidates(ctx context.Context, arg ListMaintenanceCandidatesParams) ([]uuid.UUID, error)
@@ -110,6 +127,7 @@ type Querier interface {
 	ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error)
 	ListProjectsToPurge(ctx context.Context, arg ListProjectsToPurgeParams) ([]Project, error)
 	ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, error)
+	ListSnapshots(ctx context.Context, projectID uuid.UUID) ([]ListSnapshotsRow, error)
 	ListStaleOperations(ctx context.Context, arg ListStaleOperationsParams) ([]Operation, error)
 	ListTimeTravelComputes(ctx context.Context, lim int32) ([]TimeTravelCompute, error)
 	ListUnfinishedOperations(ctx context.Context, projectID uuid.UUID) ([]Operation, error)
@@ -121,12 +139,14 @@ type Querier interface {
 	MarkTimelineReady(ctx context.Context, arg MarkTimelineReadyParams) (int64, error)
 	MarkUsageSamplesAggregated(ctx context.Context, arg MarkUsageSamplesAggregatedParams) error
 	MoveChildBranches(ctx context.Context, arg MoveChildBranchesParams) (int64, error)
+	PurgeBackupSchedules(ctx context.Context, projectID uuid.UUID) error
 	PurgeBranches(ctx context.Context, arg PurgeBranchesParams) error
 	// Databases reference roles (ON DELETE RESTRICT), so they go first.
 	PurgeDatabases(ctx context.Context, projectID uuid.UUID) error
 	PurgeEndpoints(ctx context.Context, arg PurgeEndpointsParams) error
 	PurgeIPAllowRules(ctx context.Context, projectID uuid.UUID) error
 	PurgeRoles(ctx context.Context, projectID uuid.UUID) error
+	PurgeSnapshots(ctx context.Context, arg PurgeSnapshotsParams) error
 	PurgeUsageSamples(ctx context.Context, before *time.Time) (int64, error)
 	PurgeWebhookMessages(ctx context.Context, before *time.Time) (int64, error)
 	// Inserts a key, or takes over an expired one that was not purged yet.
@@ -135,6 +155,7 @@ type Querier interface {
 	RecordWebhookDelivered(ctx context.Context, arg RecordWebhookDeliveredParams) (int64, error)
 	RecordWebhookFailed(ctx context.Context, arg RecordWebhookFailedParams) (int64, error)
 	RecoverProject(ctx context.Context, arg RecoverProjectParams) (int64, error)
+	SetBackupScheduleNext(ctx context.Context, arg SetBackupScheduleNextParams) (int64, error)
 	SetCurrentBranchArchived(ctx context.Context, arg SetCurrentBranchArchivedParams) error
 	SetMaintenanceScheduledFor(ctx context.Context, arg SetMaintenanceScheduledForParams) (int64, error)
 	SetTimelineArchived(ctx context.Context, arg SetTimelineArchivedParams) (int64, error)
@@ -143,6 +164,7 @@ type Querier interface {
 	SoftDeleteEndpoint(ctx context.Context, arg SoftDeleteEndpointParams) (int64, error)
 	SoftDeleteProject(ctx context.Context, arg SoftDeleteProjectParams) (int64, error)
 	SoftDeleteRole(ctx context.Context, arg SoftDeleteRoleParams) (int64, error)
+	SoftDeleteSnapshot(ctx context.Context, arg SoftDeleteSnapshotParams) (int64, error)
 	// The restore swap: compare-and-swap on the old timeline so two restores
 	// cannot both win.
 	SwapBranchTimeline(ctx context.Context, arg SwapBranchTimelineParams) (int64, error)
@@ -156,6 +178,7 @@ type Querier interface {
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (int64, error)
 	UpdateProjectLimits(ctx context.Context, arg UpdateProjectLimitsParams) error
 	UpdateSchemaCopy(ctx context.Context, arg UpdateSchemaCopyParams) (int64, error)
+	UpdateSnapshot(ctx context.Context, arg UpdateSnapshotParams) (int64, error)
 	// Creates a database. A tombstoned database comes back as a new one; a
 	// live one changes no row.
 	UpsertDatabase(ctx context.Context, arg UpsertDatabaseParams) (int64, error)

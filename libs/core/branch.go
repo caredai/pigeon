@@ -124,12 +124,17 @@ func RestoreNeedsPreserveName(target *Branch, sourceBranchID string, hasChildren
 // keeps OldTimelineID; without one, the branch's delete_timeline Operation
 // deletes it after the swap.
 type BranchRestore struct {
-	OperationID    string
-	ProjectID      string
-	BranchID       string
-	SourceBranchID string
-	OldTimelineID  pgident.TimelineID
-	NewTimelineID  pgident.TimelineID
+	OperationID string
+	ProjectID   string
+	BranchID    string
+	// SourceBranchID is the branch the new timeline branches from, or,
+	// for a restore from a snapshot, empty and SourceSnapshotID set: the
+	// new timeline then branches from the snapshot's timeline and is
+	// detached from it, so the branch becomes a root.
+	SourceBranchID   string
+	SourceSnapshotID string
+	OldTimelineID    pgident.TimelineID
+	NewTimelineID    pgident.TimelineID
 	// BackupBranchID is reserved when the request asks to keep the old
 	// data; the Operation creates the branch with BackupBranchName.
 	BackupBranchID   string
@@ -164,8 +169,12 @@ type Timeline struct {
 	State       TimelineState
 	// Archived is set while storage holds the timeline archived
 	// (archival_config); the pageserver then offloads it.
-	Archived  bool
-	CreatedAt time.Time
+	Archived bool
+	// SourceSnapshotID is the snapshot whose data a restore from a
+	// snapshot created the timeline with; it stays set after the timeline
+	// is detached from the snapshot's.
+	SourceSnapshotID string
+	CreatedAt        time.Time
 	// DeletedAt is set once delete_timeline (or delete_tenant) removed
 	// the timeline from storage.
 	DeletedAt *time.Time
@@ -176,8 +185,9 @@ type Timeline struct {
 // it, no timeline that is not deleted branches from it, and no unfinished
 // restore is creating it. BranchID is a branch that owns it, whose
 // delete_timeline Operation deletes it: a deleted branch it was current
-// on, or a branch a restore replaced it on or created it for (architecture
-// §4.1).
+// on, a branch a restore replaced it on or created it for, or the source
+// branch of a deleted snapshot whose timeline it is (architecture §4.1).
+// A live snapshot's timeline has no owner, so it is never an orphan.
 type OrphanedTimeline struct {
 	Timeline
 	BranchID string

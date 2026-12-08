@@ -294,6 +294,15 @@ func (q *Queries) MarkProjectPurged(ctx context.Context, arg MarkProjectPurgedPa
 	return result.RowsAffected(), nil
 }
 
+const purgeBackupSchedules = `-- name: PurgeBackupSchedules :exec
+DELETE FROM backup_schedules WHERE project_id = $1
+`
+
+func (q *Queries) PurgeBackupSchedules(ctx context.Context, projectID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, purgeBackupSchedules, projectID)
+	return err
+}
+
 const purgeBranches = `-- name: PurgeBranches :exec
 UPDATE branches SET deleted_at = $1, updated_at = $1
 WHERE project_id = $2 AND deleted_at IS NULL
@@ -351,6 +360,21 @@ WHERE branch_id IN (SELECT id FROM branches WHERE project_id = $1)
 
 func (q *Queries) PurgeRoles(ctx context.Context, projectID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, purgeRoles, projectID)
+	return err
+}
+
+const purgeSnapshots = `-- name: PurgeSnapshots :exec
+UPDATE snapshots SET deleted_at = $1, updated_at = $1
+WHERE project_id = $2 AND deleted_at IS NULL
+`
+
+type PurgeSnapshotsParams struct {
+	DeletedAt *time.Time
+	ProjectID uuid.UUID
+}
+
+func (q *Queries) PurgeSnapshots(ctx context.Context, arg PurgeSnapshotsParams) error {
+	_, err := q.db.Exec(ctx, purgeSnapshots, arg.DeletedAt, arg.ProjectID)
 	return err
 }
 

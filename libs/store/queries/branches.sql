@@ -1,9 +1,14 @@
 -- name: CreateTimeline :exec
-INSERT INTO timelines (timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, created_at)
-VALUES (@timeline_id, @project_id, @ancestor_timeline_id, @ancestor_lsn, @created_at);
+INSERT INTO timelines (timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, source_snapshot_id, created_at)
+VALUES (@timeline_id, @project_id, @ancestor_timeline_id, @ancestor_lsn, @source_snapshot_id, @created_at);
 
 -- name: GetTimeline :one
 SELECT * FROM timelines WHERE timeline_id = @timeline_id;
+
+-- name: ListChildTimelines :many
+SELECT * FROM timelines
+WHERE ancestor_timeline_id = @timeline_id AND deleted_at IS NULL
+ORDER BY created_at, timeline_id;
 
 -- ancestor_lsn is only set for a branch-mode timeline (the CHECK keeps it
 -- NULL on a root).
@@ -63,13 +68,15 @@ UPDATE branches SET parent_id = @to_id, updated_at = @updated_at
 WHERE parent_id = @from_id AND deleted_at IS NULL;
 
 -- name: CreateBranchRestore :exec
-INSERT INTO branch_restores (operation_id, project_id, branch_id, source_branch_id, old_timeline_id, new_timeline_id,
-                             backup_branch_id, backup_branch_name, created_at)
-VALUES (@operation_id, @project_id, @branch_id, @source_branch_id, @old_timeline_id, @new_timeline_id,
-        @backup_branch_id, @backup_branch_name, @created_at);
+INSERT INTO branch_restores (operation_id, project_id, branch_id, source_branch_id, source_snapshot_id,
+                             old_timeline_id, new_timeline_id, backup_branch_id, backup_branch_name, created_at)
+VALUES (@operation_id, @project_id, @branch_id, @source_branch_id, @source_snapshot_id,
+        @old_timeline_id, @new_timeline_id, @backup_branch_id, @backup_branch_name, @created_at);
 
 -- name: IsRestoredTimeline :one
-SELECT EXISTS (SELECT 1 FROM branch_restores WHERE new_timeline_id = @timeline_id);
+SELECT EXISTS (SELECT 1 FROM branch_restores WHERE new_timeline_id = @timeline_id
+               UNION ALL
+               SELECT 1 FROM timelines WHERE timeline_id = @timeline_id AND source_snapshot_id IS NOT NULL);
 
 -- name: GetBranchRestore :one
 SELECT * FROM branch_restores WHERE operation_id = @operation_id;
@@ -78,9 +85,11 @@ SELECT * FROM branch_restores WHERE operation_id = @operation_id;
 -- deleted, of a live project, with no live branch on them and no live
 -- child timeline, and not the timeline an unfinished restore creates. Each
 -- has an owner branch whose delete_timeline deletes it: a deleted branch
--- it was current on, or a branch a restore replaced it on or created it
--- for. The two queries share this predicate; keep them in step. This one
--- returns the orphans a branch's delete_timeline deletes.
+-- it was current on, a branch a restore replaced it on or created it
+-- for, or the source branch of a deleted snapshot whose timeline it is (a
+-- live snapshot's timeline has no owner). The two queries share this
+-- predicate; keep them in step. This one returns the orphans a branch's
+-- delete_timeline deletes.
 -- name: ListBranchOrphanedTimelines :many
 SELECT t.* FROM timelines t
 WHERE t.timeline_id IN (
@@ -88,7 +97,9 @@ WHERE t.timeline_id IN (
         UNION ALL
         SELECT r.old_timeline_id FROM branch_restores r WHERE r.branch_id = @branch_id
         UNION ALL
-        SELECT r.new_timeline_id FROM branch_restores r WHERE r.branch_id = @branch_id)
+        SELECT r.new_timeline_id FROM branch_restores r WHERE r.branch_id = @branch_id
+        UNION ALL
+        SELECT s.timeline_id FROM snapshots s WHERE s.source_branch_id = @branch_id AND s.deleted_at IS NOT NULL)
   AND t.deleted_at IS NULL
   AND EXISTS (SELECT 1 FROM projects p WHERE p.id = t.project_id AND p.deleted_at IS NULL)
   AND NOT EXISTS (SELECT 1 FROM branches b WHERE b.current_timeline_id = t.timeline_id AND b.deleted_at IS NULL)
@@ -108,7 +119,9 @@ CROSS JOIN LATERAL (
         UNION ALL
         SELECT r.branch_id FROM branch_restores r WHERE r.old_timeline_id = t.timeline_id
         UNION ALL
-        SELECT r.branch_id FROM branch_restores r WHERE r.new_timeline_id = t.timeline_id) owner
+        SELECT r.branch_id FROM branch_restores r WHERE r.new_timeline_id = t.timeline_id
+        UNION ALL
+        SELECT s.source_branch_id FROM snapshots s WHERE s.timeline_id = t.timeline_id AND s.deleted_at IS NOT NULL) owner
     ORDER BY owner.branch_id
     LIMIT 1) o
 WHERE t.deleted_at IS NULL AND t.created_at < @before

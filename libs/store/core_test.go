@@ -288,6 +288,15 @@ func TestCoreStorePurgeProject(t *testing.T) {
 			ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "main", Kind: core.BranchStandard,
 			CurrentTimelineID: tl.ID, Default: true, CreatedAt: now, UpdatedAt: now,
 		}
+		snapTL := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, AncestorTimelineID: tl.ID, AncestorLsn: 0x100, CreatedAt: now}
+		snapOp := core.Operation{
+			ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, BranchID: b.ID, Action: core.ActionCreateSnapshot,
+			Status: core.OperationScheduling, CreatedAt: now, UpdatedAt: now,
+		}
+		snap := core.Snapshot{
+			ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "s", SourceBranchID: b.ID,
+			TimelineID: snapTL.ID, OperationID: snapOp.ID, CreatedAt: now, UpdatedAt: now,
+		}
 		ep := core.Endpoint{
 			ID: "ep-" + name, ProjectID: p.ID, BranchID: b.ID, Type: core.EndpointReadWrite,
 			Bounds: computeplan.Bounds{Min: 0.25, Max: 2}, SuspendTimeoutSeconds: -1, State: core.ComputeIdle,
@@ -299,6 +308,15 @@ func TestCoreStorePurgeProject(t *testing.T) {
 				func() error { return tx.CreateTimeline(ctx, &tl) },
 				func() error { return tx.CreateBranch(ctx, &b) },
 				func() error { return tx.CreateEndpoint(ctx, &ep) },
+				func() error { return tx.CreateTimeline(ctx, &snapTL) },
+				func() error { return tx.CreateOperation(ctx, &snapOp) },
+				func() error { return tx.CreateSnapshot(ctx, &snap) },
+				func() error {
+					return tx.ReplaceBackupSchedules(ctx, b.ID, []core.BackupSchedule{{
+						BranchID: b.ID, ProjectID: p.ID, Frequency: core.BackupDaily, Retention: time.Hour,
+						NextAt: now, CreatedAt: now, UpdatedAt: now,
+					}})
+				},
 				func() error { return tx.PutRole(ctx, b.ID, "owner", "SCRAM-SHA-256$4096:c2FsdA==$a:b", now) },
 				func() error { return tx.PutRole(ctx, b.ID, "gone", "SCRAM-SHA-256$4096:c2FsdA==$a:b", now) },
 				func() error { return tx.DeleteRole(ctx, b.ID, "gone", now) },
@@ -401,6 +419,12 @@ func TestCoreStorePurgeProject(t *testing.T) {
 		if dbs, err := tx.ListDatabases(ctx, b.ID); err != nil || len(dbs) != 0 {
 			t.Errorf("databases: %v %v", dbs, err)
 		}
+		if snaps, err := tx.ListSnapshots(ctx, p.ID); err != nil || len(snaps) != 0 {
+			t.Errorf("snapshots: %v %v", snaps, err)
+		}
+		if ss, err := tx.ListBackupSchedules(ctx, b.ID); err != nil || len(ss) != 0 {
+			t.Errorf("backup schedule: %v %v", ss, err)
+		}
 		if rules, err := tx.ListIPAllowRules(ctx, p.ID); err != nil || len(rules) != 0 {
 			t.Errorf("allowlist: %v %v", rules, err)
 		}
@@ -411,6 +435,9 @@ func TestCoreStorePurgeProject(t *testing.T) {
 			t.Errorf("safekeepers: %v", err)
 		}
 		// The other projects keep theirs.
+		if snaps, err := tx.ListSnapshots(ctx, recent.ID); err != nil || len(snaps) != 1 {
+			t.Errorf("other snapshots: %v %v", snaps, err)
+		}
 		if rules, err := tx.ListIPAllowRules(ctx, recent.ID); err != nil || len(rules) != 1 {
 			t.Errorf("other allowlist: %v %v", rules, err)
 		}

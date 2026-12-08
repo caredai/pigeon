@@ -48,6 +48,9 @@ CREATE TABLE timelines (
     ancestor_timeline_id text        REFERENCES timelines (timeline_id),
     ancestor_lsn         bigint      CHECK (ancestor_lsn >= 0),
     archived             boolean     NOT NULL DEFAULT false,
+    -- The snapshot a restore from a snapshot created the timeline from;
+    -- kept after the timeline is detached from the snapshot's.
+    source_snapshot_id   uuid,
     -- creating: recorded, not yet created in storage; ready: created by
     -- the create_timeline Operation. deleted_at marks it gone from storage.
     state                text        NOT NULL DEFAULT 'creating' CHECK (state IN ('creating', 'ready')),
@@ -204,17 +207,76 @@ CREATE TABLE branch_restores (
     operation_id       uuid        PRIMARY KEY REFERENCES operations (id) ON DELETE CASCADE,
     project_id         uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
     branch_id          uuid        NOT NULL REFERENCES branches (id),
-    source_branch_id   uuid        NOT NULL REFERENCES branches (id),
+    source_branch_id   uuid        REFERENCES branches (id),
     old_timeline_id    text        NOT NULL REFERENCES timelines (timeline_id),
     new_timeline_id    text        NOT NULL UNIQUE REFERENCES timelines (timeline_id),
     backup_branch_id   uuid,
     backup_branch_name text        CHECK (length(backup_branch_name) BETWEEN 1 AND 256),
     created_at         timestamptz NOT NULL,
-    CHECK ((backup_branch_id IS NULL) = (backup_branch_name IS NULL))
+    -- A restore from a snapshot has no source branch.
+    source_snapshot_id uuid,
+    CHECK ((backup_branch_id IS NULL) = (backup_branch_name IS NULL)),
+    CHECK ((source_branch_id IS NULL) <> (source_snapshot_id IS NULL))
 );
 
 CREATE INDEX branch_restores_branch_idx ON branch_restores (branch_id);
 CREATE INDEX branch_restores_old_timeline_idx ON branch_restores (old_timeline_id);
+
+-- Snapshots (architecture §4.1): a point of a root branch kept on its own
+-- timeline, which branches from the source branch's timeline at the
+-- snapshot's LSN (timelines.ancestor_lsn) and is archived in storage. The
+-- snapshot outlives its source branch. Deleting it sets deleted_at; its
+-- timeline is then an orphan owned by the source branch, deleted by the
+-- delete_snapshot Operation or the orphan sweep.
+CREATE TABLE snapshots (
+    id                  uuid        PRIMARY KEY,
+    project_id          uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    name                text        NOT NULL CHECK (length(name) BETWEEN 1 AND 256),
+    source_branch_id    uuid        NOT NULL REFERENCES branches (id),
+    timeline_id         text        NOT NULL UNIQUE REFERENCES timelines (timeline_id),
+    source_timestamp    timestamptz,
+    -- The backup schedule that took it; NULL for a manual snapshot.
+    frequency           text        CHECK (frequency IN ('daily', 'weekly', 'monthly')),
+    expires_at          timestamptz,
+    operation_id        uuid        NOT NULL UNIQUE REFERENCES operations (id) ON DELETE CASCADE,
+    delete_operation_id uuid        UNIQUE REFERENCES operations (id) ON DELETE CASCADE,
+    created_at          timestamptz NOT NULL,
+    updated_at          timestamptz NOT NULL,
+    deleted_at          timestamptz
+);
+
+CREATE INDEX snapshots_project_idx ON snapshots (project_id) WHERE deleted_at IS NULL;
+-- The snapshot expiry scans live snapshots by expiry.
+CREATE INDEX snapshots_expiry_idx ON snapshots (expires_at) WHERE expires_at IS NOT NULL AND deleted_at IS NULL;
+-- Owners of deleted snapshots' timelines (the orphan sweep).
+CREATE INDEX snapshots_deleted_timeline_idx ON snapshots (timeline_id) WHERE deleted_at IS NOT NULL;
+
+ALTER TABLE timelines ADD CONSTRAINT timelines_source_snapshot_fk
+    FOREIGN KEY (source_snapshot_id) REFERENCES snapshots (id);
+ALTER TABLE branch_restores ADD CONSTRAINT branch_restores_source_snapshot_fk
+    FOREIGN KEY (source_snapshot_id) REFERENCES snapshots (id);
+
+-- Backup schedules (architecture §4.1): per root branch, at most one entry
+-- per frequency. The scheduler takes a snapshot of the branch's head at
+-- next_at, expiring retention_seconds later, and moves next_at to the
+-- next slot.
+CREATE TABLE backup_schedules (
+    branch_id         uuid        NOT NULL REFERENCES branches (id) ON DELETE CASCADE,
+    project_id        uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    frequency         text        NOT NULL CHECK (frequency IN ('daily', 'weekly', 'monthly')),
+    hour              smallint    NOT NULL CHECK (hour BETWEEN 0 AND 23),
+    weekday           smallint    NOT NULL DEFAULT 0 CHECK (weekday BETWEEN 0 AND 7),
+    day_of_month      smallint    NOT NULL DEFAULT 0 CHECK (day_of_month BETWEEN 0 AND 28),
+    retention_seconds bigint      NOT NULL CHECK (retention_seconds BETWEEN 3600 AND 31622400),
+    next_at           timestamptz NOT NULL,
+    created_at        timestamptz NOT NULL,
+    updated_at        timestamptz NOT NULL,
+    PRIMARY KEY (branch_id, frequency),
+    CHECK ((frequency = 'weekly') = (weekday > 0)),
+    CHECK ((frequency = 'monthly') = (day_of_month > 0))
+);
+
+CREATE INDEX backup_schedules_next_idx ON backup_schedules (next_at);
 
 -- Schema-only branches (architecture §4.1): the state of each one's
 -- create_schema_only_branch Operation, which dumps the source branch's

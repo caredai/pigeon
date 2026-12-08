@@ -10,6 +10,19 @@ import (
 	"github.com/google/uuid"
 )
 
+type BackupSchedule struct {
+	BranchID         uuid.UUID
+	ProjectID        uuid.UUID
+	Frequency        string
+	Hour             int16
+	Weekday          int16
+	DayOfMonth       int16
+	RetentionSeconds int64
+	NextAt           time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
 type Branch struct {
 	ID                uuid.UUID
 	ProjectID         uuid.UUID
@@ -31,12 +44,13 @@ type BranchRestore struct {
 	OperationID      uuid.UUID
 	ProjectID        uuid.UUID
 	BranchID         uuid.UUID
-	SourceBranchID   uuid.UUID
+	SourceBranchID   *uuid.UUID
 	OldTimelineID    string
 	NewTimelineID    string
 	BackupBranchID   *uuid.UUID
 	BackupBranchName *string
 	CreatedAt        time.Time
+	SourceSnapshotID *uuid.UUID
 }
 
 type ComputeEvent struct {
@@ -151,6 +165,22 @@ type SchemaBranchCopy struct {
 	CreatedAt        time.Time
 }
 
+type Snapshot struct {
+	ID                uuid.UUID
+	ProjectID         uuid.UUID
+	Name              string
+	SourceBranchID    uuid.UUID
+	TimelineID        string
+	SourceTimestamp   *time.Time
+	Frequency         *string
+	ExpiresAt         *time.Time
+	OperationID       uuid.UUID
+	DeleteOperationID *uuid.UUID
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	DeletedAt         *time.Time
+}
+
 type TenantShard struct {
 	TenantID      string
 	ShardNumber   int16
@@ -179,6 +209,7 @@ type Timeline struct {
 	AncestorTimelineID *string
 	AncestorLsn        *int64
 	Archived           bool
+	SourceSnapshotID   *uuid.UUID
 	State              string
 	CreatedAt          time.Time
 	DeletedAt          *time.Time

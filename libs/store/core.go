@@ -143,6 +143,7 @@ type limitsJSON struct {
 	MaxRootBranches          int     `json:"max_root_branches"`
 	MaxReadReplicasPerBranch int     `json:"max_read_replicas_per_branch"`
 	MaxRolesPerBranch        int     `json:"max_roles_per_branch"`
+	MaxSnapshots             int     `json:"max_snapshots"`
 	Suspended                bool    `json:"suspended"`
 }
 
@@ -178,7 +179,7 @@ func encodeLimits(l core.ProjectLimits) ([]byte, error) {
 		MaxSchemaOnlyBranchBytes: l.MaxSchemaOnlyBranchBytes, MaxBranches: l.MaxBranches,
 		MaxUnarchivedBranches: l.MaxUnarchivedBranches, MaxRootBranches: l.MaxRootBranches,
 		MaxReadReplicasPerBranch: l.MaxReadReplicasPerBranch, MaxRolesPerBranch: l.MaxRolesPerBranch,
-		Suspended: l.Suspended,
+		MaxSnapshots: l.MaxSnapshots, Suspended: l.Suspended,
 	})
 }
 
@@ -195,7 +196,7 @@ func decodeLimits(b []byte) (core.ProjectLimits, error) {
 		MaxSchemaOnlyBranchBytes: j.MaxSchemaOnlyBranchBytes, MaxBranches: j.MaxBranches,
 		MaxUnarchivedBranches: j.MaxUnarchivedBranches, MaxRootBranches: j.MaxRootBranches,
 		MaxReadReplicasPerBranch: j.MaxReadReplicasPerBranch, MaxRolesPerBranch: j.MaxRolesPerBranch,
-		Suspended: j.Suspended,
+		MaxSnapshots: j.MaxSnapshots, Suspended: j.Suspended,
 	}, nil
 }
 
@@ -474,6 +475,8 @@ func (t *Tx) PurgeProject(ctx context.Context, id string, at time.Time) error {
 		func() error { return t.q.PurgeDatabases(ctx, pid) },
 		func() error { return t.q.PurgeRoles(ctx, pid) },
 		func() error { return t.q.PurgeIPAllowRules(ctx, pid) },
+		func() error { return t.q.PurgeSnapshots(ctx, db.PurgeSnapshotsParams{ProjectID: pid, DeletedAt: &at}) },
+		func() error { return t.q.PurgeBackupSchedules(ctx, pid) },
 		func() error { return t.q.DeleteTenantShards(ctx, r.TenantID) },
 		func() error { return t.q.DeleteTenantSafekeepers(ctx, r.TenantID) },
 		func() error {
@@ -495,7 +498,11 @@ func (t *Tx) CreateTimeline(ctx context.Context, tl *core.Timeline) error {
 	if err != nil {
 		return fmt.Errorf("store: project ID: %w", err)
 	}
-	arg := db.CreateTimelineParams{TimelineID: tl.ID.String(), ProjectID: pid, CreatedAt: tl.CreatedAt}
+	snap, err := optID(tl.SourceSnapshotID)
+	if err != nil {
+		return err
+	}
+	arg := db.CreateTimelineParams{TimelineID: tl.ID.String(), ProjectID: pid, SourceSnapshotID: snap, CreatedAt: tl.CreatedAt}
 	if !tl.AncestorTimelineID.IsZero() {
 		anc, lsn := tl.AncestorTimelineID.String(), int64(tl.AncestorLsn)
 		arg.AncestorTimelineID, arg.AncestorLsn = &anc, &lsn
@@ -524,6 +531,8 @@ func toTimeline(r db.Timeline) (core.Timeline, error) {
 		Archived:  r.Archived,
 		CreatedAt: utc(r.CreatedAt),
 		DeletedAt: utcPtr(r.DeletedAt),
+
+		SourceSnapshotID: idString(r.SourceSnapshotID),
 	}
 	if r.AncestorTimelineID != nil {
 		if tl.AncestorTimelineID, err = pgident.ParseTimelineID(*r.AncestorTimelineID); err != nil {
@@ -786,22 +795,27 @@ func (t *Tx) MoveChildBranches(ctx context.Context, fromID, toID string, at time
 
 // CreateBranchRestore implements core.Tx.
 func (t *Tx) CreateBranchRestore(ctx context.Context, r *core.BranchRestore) error {
-	var ids [4]uuid.UUID
-	for i, s := range []string{r.OperationID, r.ProjectID, r.BranchID, r.SourceBranchID} {
+	var ids [3]uuid.UUID
+	for i, s := range []string{r.OperationID, r.ProjectID, r.BranchID} {
 		id, err := uuid.Parse(s)
 		if err != nil {
 			return fmt.Errorf("store: branch restore: ID %q: %w", s, err)
 		}
 		ids[i] = id
 	}
-	backup, err := optID(r.BackupBranchID)
-	if err != nil {
-		return err
+	var opt [3]*uuid.UUID
+	for i, s := range []string{r.SourceBranchID, r.SourceSnapshotID, r.BackupBranchID} {
+		id, err := optID(s)
+		if err != nil {
+			return err
+		}
+		opt[i] = id
 	}
 	return mapErr(t.q.CreateBranchRestore(ctx, db.CreateBranchRestoreParams{
-		OperationID: ids[0], ProjectID: ids[1], BranchID: ids[2], SourceBranchID: ids[3],
+		OperationID: ids[0], ProjectID: ids[1], BranchID: ids[2],
+		SourceBranchID: opt[0], SourceSnapshotID: opt[1],
 		OldTimelineID: r.OldTimelineID.String(), NewTimelineID: r.NewTimelineID.String(),
-		BackupBranchID: backup, BackupBranchName: optString(r.BackupBranchName), CreatedAt: r.CreatedAt,
+		BackupBranchID: opt[2], BackupBranchName: optString(r.BackupBranchName), CreatedAt: r.CreatedAt,
 	}), "create restore of branch %s", r.BranchID)
 }
 
@@ -817,7 +831,8 @@ func (t *Tx) GetBranchRestore(ctx context.Context, operationID string) (core.Bra
 	}
 	out := core.BranchRestore{
 		OperationID: r.OperationID.String(), ProjectID: r.ProjectID.String(), BranchID: r.BranchID.String(),
-		SourceBranchID: r.SourceBranchID.String(), BackupBranchID: idString(r.BackupBranchID),
+		SourceBranchID: idString(r.SourceBranchID), SourceSnapshotID: idString(r.SourceSnapshotID),
+		BackupBranchID:   idString(r.BackupBranchID),
 		BackupBranchName: derefString(r.BackupBranchName), CreatedAt: utc(r.CreatedAt),
 	}
 	if out.OldTimelineID, err = pgident.ParseTimelineID(r.OldTimelineID); err != nil {

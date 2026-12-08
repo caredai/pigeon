@@ -82,6 +82,8 @@ const (
 	ActionSuspendProject     OperationAction = "suspend_project"
 	ActionImportPgdata       OperationAction = "import_pgdata"
 	ActionCreateSchemaBranch OperationAction = "create_schema_only_branch"
+	ActionCreateSnapshot     OperationAction = "create_snapshot"
+	ActionDeleteSnapshot     OperationAction = "delete_snapshot"
 )
 
 // Operation is one asynchronous mutation of data-plane state. It doubles as

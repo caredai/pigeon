@@ -114,6 +114,7 @@ func TestLimitsValidate(t *testing.T) {
 		{MaxBranches: -1},
 		{MaxActiveComputes: -1},
 		{MaxRolesPerBranch: 501},
+		{MaxSnapshots: -1},
 		{MaxBranches: 5, MaxUnarchivedBranches: 6},
 		{MaxBranches: 5, MaxRootBranches: 6},
 		{StorageQuotaBytes: -1},

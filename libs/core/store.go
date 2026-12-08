@@ -173,7 +173,9 @@ type Tx interface {
 	// DeleteTimeTravelCompute deletes a Time Travel compute; deleting one
 	// that is gone succeeds.
 	DeleteTimeTravelCompute(ctx context.Context, computeID string) error
-	// IsRestoredTimeline reports whether a restore created the timeline.
+	// IsRestoredTimeline reports whether a restore created the timeline:
+	// a restore of a branch, or a restore from a snapshot (the timeline's
+	// SourceSnapshotID).
 	IsRestoredTimeline(ctx context.Context, id pgident.TimelineID) (bool, error)
 	// GetBranchRestore returns the restore of a restore_branch Operation.
 	GetBranchRestore(ctx context.Context, operationID string) (BranchRestore, error)
@@ -190,6 +192,50 @@ type Tx interface {
 	// in: the source point, the compute IDs, the verifier and the
 	// progress times.
 	UpdateSchemaCopy(ctx context.Context, c *SchemaCopy) error
+	// ListChildTimelines returns the timelines not deleted yet that
+	// branch from id, oldest first.
+	ListChildTimelines(ctx context.Context, id pgident.TimelineID) ([]Timeline, error)
+
+	// CreateSnapshot inserts s; its timeline and create_snapshot
+	// Operation must exist.
+	CreateSnapshot(ctx context.Context, s *Snapshot) error
+	// GetSnapshot returns a live snapshot.
+	GetSnapshot(ctx context.Context, id string) (Snapshot, error)
+	// GetSnapshotByOperation returns the snapshot, deleted or not, whose
+	// create_snapshot or delete_snapshot Operation is operationID.
+	GetSnapshotByOperation(ctx context.Context, operationID string) (Snapshot, error)
+	// GetSnapshotByTimeline returns the snapshot, deleted or not, whose
+	// own timeline is id.
+	GetSnapshotByTimeline(ctx context.Context, id pgident.TimelineID) (Snapshot, error)
+	// ListSnapshots returns a project's live snapshots in ID order.
+	ListSnapshots(ctx context.Context, projectID string) ([]Snapshot, error)
+	// CountSnapshots counts a project's live snapshots, which
+	// ProjectLimits.MaxSnapshots caps.
+	CountSnapshots(ctx context.Context, projectID string) (int, error)
+	// UpdateSnapshot writes Name, ExpiresAt and UpdatedAt of a live
+	// snapshot.
+	UpdateSnapshot(ctx context.Context, s *Snapshot) error
+	// SoftDeleteSnapshot sets deleted_at and the delete_snapshot
+	// Operation of a live snapshot. Its timeline then becomes an orphan
+	// owned by the source branch (OrphanedTimeline) once nothing branches
+	// from it.
+	SoftDeleteSnapshot(ctx context.Context, id, operationID string, at time.Time) error
+	// ListExpiredSnapshots returns up to limit live snapshots of live
+	// projects whose ExpiresAt is not after now, earliest expiry first.
+	ListExpiredSnapshots(ctx context.Context, now time.Time, limit int) ([]Snapshot, error)
+	// ListBackupSchedules returns a branch's backup schedule, daily,
+	// weekly, monthly.
+	ListBackupSchedules(ctx context.Context, branchID string) ([]BackupSchedule, error)
+	// ReplaceBackupSchedules replaces a branch's backup schedule with ss
+	// (none clears it). Each entry's BranchID and ProjectID must match.
+	ReplaceBackupSchedules(ctx context.Context, branchID string, ss []BackupSchedule) error
+	// ListDueBackupSchedules returns up to limit schedule entries of live
+	// branches of live projects whose NextAt is not after now, earliest
+	// first.
+	ListDueBackupSchedules(ctx context.Context, now time.Time, limit int) ([]BackupSchedule, error)
+	// SetBackupScheduleNext moves one entry's NextAt.
+	SetBackupScheduleNext(ctx context.Context, branchID string, f BackupFrequency, next, at time.Time) error
+
 	// ListBranchOrphanedTimelines returns the orphaned timelines (see
 	// OrphanedTimeline) a branch owns, oldest first.
 	ListBranchOrphanedTimelines(ctx context.Context, branchID string) ([]Timeline, error)

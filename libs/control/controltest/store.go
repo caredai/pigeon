@@ -70,6 +70,8 @@ type state struct {
 	restores   map[string]core.BranchRestore
 	ttComputes map[string]core.TimeTravelCompute
 	schemaCps  map[string]core.SchemaCopy
+	snapshots  map[string]core.Snapshot
+	schedules  map[string][]core.BackupSchedule
 	usage      []usageRow
 	usageID    int64
 	webhooks   map[string]core.WebhookMessage
@@ -92,6 +94,8 @@ func newState() *state {
 		restores:   map[string]core.BranchRestore{},
 		ttComputes: map[string]core.TimeTravelCompute{},
 		schemaCps:  map[string]core.SchemaCopy{},
+		snapshots:  map[string]core.Snapshot{},
+		schedules:  map[string][]core.BackupSchedule{},
 		webhooks:   map[string]core.WebhookMessage{},
 	}
 }
@@ -115,6 +119,8 @@ func (s *state) clone() *state {
 		sks:        maps.Clone(s.sks),
 		ttComputes: maps.Clone(s.ttComputes),
 		schemaCps:  maps.Clone(s.schemaCps),
+		snapshots:  maps.Clone(s.snapshots),
+		schedules:  maps.Clone(s.schedules),
 		usage:      slices.Clone(s.usage),
 		usageID:    s.usageID,
 		webhooks:   maps.Clone(s.webhooks),
@@ -751,7 +757,7 @@ func (tx *Tx) IsRestoredTimeline(_ context.Context, id pgident.TimelineID) (bool
 			return true, nil
 		}
 	}
-	return false, nil
+	return tx.st.timelines[id.String()].SourceSnapshotID != "", nil
 }
 
 // DetachTimeline implements core.Tx.
@@ -814,6 +820,17 @@ func (tx *Tx) PurgeProject(_ context.Context, id string, at time.Time) error {
 		}
 	}
 	delete(tx.st.ipRules, id)
+	for sid, sn := range tx.st.snapshots {
+		if sn.ProjectID == id && sn.DeletedAt == nil {
+			sn.DeletedAt, sn.UpdatedAt = &at, at
+			tx.st.snapshots[sid] = sn
+		}
+	}
+	for bid, ss := range tx.st.schedules {
+		if len(ss) > 0 && ss[0].ProjectID == id {
+			delete(tx.st.schedules, bid)
+		}
+	}
 	delete(tx.st.shards, p.TenantID)
 	for tl, sk := range tx.st.sks {
 		if sk.TenantID == p.TenantID {
@@ -990,6 +1007,9 @@ func (tx *Tx) CreateBranchRestore(_ context.Context, r *core.BranchRestore) erro
 	if _, ok := tx.st.restores[r.OperationID]; ok {
 		return exists("restore %s", r.OperationID)
 	}
+	if (r.SourceBranchID == "") == (r.SourceSnapshotID == "") { // the store's CHECK
+		return fmt.Errorf("controltest: restore %s: want exactly one of a source branch and a snapshot", r.OperationID)
+	}
 	for _, tl := range []pgident.TimelineID{r.OldTimelineID, r.NewTimelineID} {
 		if _, ok := tx.st.timelines[tl.String()]; !ok {
 			return notFound("timeline", tl.String())
@@ -1039,6 +1059,11 @@ func (tx *Tx) orphaned(tl core.Timeline) ([]string, bool) {
 			owners = append(owners, r.BranchID)
 		case r.OldTimelineID:
 			owners = append(owners, r.BranchID)
+		}
+	}
+	for _, sn := range tx.st.snapshots {
+		if sn.TimelineID == tl.ID && sn.DeletedAt != nil {
+			owners = append(owners, sn.SourceBranchID)
 		}
 	}
 	slices.Sort(owners)

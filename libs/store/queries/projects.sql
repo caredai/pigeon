@@ -83,3 +83,10 @@ LIMIT @batch;
 
 -- name: GetProjectByTenant :one
 SELECT * FROM projects WHERE tenant_id = @tenant_id;
+
+-- name: PurgeSnapshots :exec
+UPDATE snapshots SET deleted_at = @deleted_at, updated_at = @deleted_at
+WHERE project_id = @project_id AND deleted_at IS NULL;
+
+-- name: PurgeBackupSchedules :exec
+DELETE FROM backup_schedules WHERE project_id = @project_id;

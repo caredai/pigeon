@@ -119,6 +119,9 @@ type ProjectLimits struct {
 	MaxRootBranches          int
 	MaxReadReplicasPerBranch int
 	MaxRolesPerBranch        int
+	// MaxSnapshots caps the project's snapshots, manual and scheduled
+	// (architecture §4.1).
+	MaxSnapshots int
 	// Suspended makes Pigeon refuse connections and suspend every compute.
 	Suspended bool
 }
@@ -177,6 +180,7 @@ func (l ProjectLimits) Validate(pl computeplan.Limits) error {
 		{"max_root_branches", l.MaxRootBranches},
 		{"max_read_replicas_per_branch", l.MaxReadReplicasPerBranch},
 		{"max_roles_per_branch", l.MaxRolesPerBranch},
+		{"max_snapshots", l.MaxSnapshots},
 	} {
 		if c.n < 0 {
 			bad("%s is negative", c.name)

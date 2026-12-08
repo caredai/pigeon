@@ -96,6 +96,7 @@ const (
 type stack struct {
 	api       string
 	proxyPort string
+	proxyHost string
 	// storcon reaches the storage controller with the storcon topology;
 	// nil with the static one.
 	storcon   *storcon.Client
@@ -130,12 +131,13 @@ func newStack(t *testing.T) *stack {
 	s := &stack{
 		api:       strings.TrimSuffix(env("PIGEON_E2E_API_URL", "http://127.0.0.1:"+env("PIGEON_PORT", "8080")), "/"),
 		proxyPort: env("PROXY_PORT", "5432"),
+		proxyHost: env("PIGEON_E2E_PROXY_HOST", "127.0.0.1"),
 	}
 	switch topo := env("PIGEON_E2E_TOPOLOGY", topologyStorcon); topo {
 	case topologyStorcon:
 		// The storage controller runs strict: its API wants a token
 		// signed with the stack's key, which only Pigeon's side holds.
-		keyFile := env("PIGEON_E2E_SIGNING_KEY_FILE", "../../deploy/compose/secrets/signing-key.pem")
+		keyFile := env("PIGEON_E2E_SIGNING_KEY_FILE", "../../../deploy/compose/secrets/signing-key.pem")
 		pemData, err := os.ReadFile(keyFile)
 		if err != nil {
 			t.Fatalf("signing key for the storage controller: %v", err)
@@ -242,6 +244,11 @@ func (s *stack) conn(ctx context.Context, t *testing.T, uri string) (*pgx.Conn, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Dial the proxy's address instead of resolving the endpoint name:
+	// TLS still sends the name as SNI, which is how the proxy finds the
+	// endpoint, and the host's DNS (a fake-IP proxy tool, say) no longer
+	// matters.
+	cfg.LookupFunc = func(context.Context, string) ([]string, error) { return []string{s.proxyHost}, nil }
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	start := time.Now()

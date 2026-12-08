@@ -35,6 +35,9 @@
 //	PIGEON_E2E_API_URL         API base URL (http://127.0.0.1:$PIGEON_PORT, port 8080)
 //	PIGEON_API_TOKEN           API key (dev-api-token)
 //	PROXY_PORT                 proxy port on 127.0.0.1 (5432)
+//	PIGEON_E2E_PROXY_HOST      address the test dials for the proxy
+//	                           (127.0.0.1); the endpoint name still goes in
+//	                           the TLS SNI
 //	PIGEON_E2E_TOPOLOGY        storcon (default, compose.yaml) or static (with
 //	                           compose.static.yaml): static skips the
 //	                           safekeeper check
@@ -42,7 +45,7 @@
 //	                           port 1234)
 //	PIGEON_E2E_SIGNING_KEY_FILE  the stack's signing key, to sign the storage
 //	                           controller tokens (storcon topology only;
-//	                           ../../deploy/compose/secrets/signing-key.pem)
+//	                           ../../../deploy/compose/secrets/signing-key.pem)
 //	PIGEON_E2E_PG_VERSION      project pg_version (19; 17 with a baseline image
 //	                           and PIGEON_ALLOW_BASELINE=true on the stack)
 //	PIGEON_E2E_BRANCH_RUNS     branch creations to measure (20)
@@ -51,5 +54,7 @@
 //	                           60 s suspend timeout (5m)
 //
 // The connection URIs use <endpoint_id>.localtest.me, a public name for
-// 127.0.0.1; a host proxy tool with fake-IP DNS breaks it (AGENTS.md).
+// 127.0.0.1. The test does not resolve it: it dials PIGEON_E2E_PROXY_HOST
+// and sends the name only as SNI, so a host proxy tool with fake-IP DNS
+// (AGENTS.md) does not break it. Clients such as psql still resolve it.
 package e2e

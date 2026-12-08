@@ -70,6 +70,7 @@ type state struct {
 	restores   map[string]core.BranchRestore
 	ttComputes map[string]core.TimeTravelCompute
 	schemaCps  map[string]core.SchemaCopy
+	anons      map[string]core.Anonymization
 	snapshots  map[string]core.Snapshot
 	schedules  map[string][]core.BackupSchedule
 	usage      []usageRow
@@ -95,6 +96,7 @@ func newState() *state {
 		restores:   map[string]core.BranchRestore{},
 		ttComputes: map[string]core.TimeTravelCompute{},
 		schemaCps:  map[string]core.SchemaCopy{},
+		anons:      map[string]core.Anonymization{},
 		snapshots:  map[string]core.Snapshot{},
 		schedules:  map[string][]core.BackupSchedule{},
 		webhooks:   map[string]core.WebhookMessage{},
@@ -121,6 +123,7 @@ func (s *state) clone() *state {
 		sks:        maps.Clone(s.sks),
 		ttComputes: maps.Clone(s.ttComputes),
 		schemaCps:  maps.Clone(s.schemaCps),
+		anons:      maps.Clone(s.anons),
 		snapshots:  maps.Clone(s.snapshots),
 		schedules:  maps.Clone(s.schedules),
 		usage:      slices.Clone(s.usage),

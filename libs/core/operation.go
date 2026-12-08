@@ -84,6 +84,8 @@ const (
 	ActionCreateSchemaBranch OperationAction = "create_schema_only_branch"
 	ActionCreateSnapshot     OperationAction = "create_snapshot"
 	ActionDeleteSnapshot     OperationAction = "delete_snapshot"
+	ActionInitAnonymization  OperationAction = "initialize_anonymized_branch"
+	ActionAnonymizeBranch    OperationAction = "anonymize_branch"
 )
 
 // Operation is one asynchronous mutation of data-plane state. It doubles as

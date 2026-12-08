@@ -192,6 +192,18 @@ type Tx interface {
 	// in: the source point, the compute IDs, the verifier and the
 	// progress times.
 	UpdateSchemaCopy(ctx context.Context, c *SchemaCopy) error
+	// CreateAnonymization records the masking state of a new anonymized
+	// branch; its initialize_anonymized_branch Operation must exist.
+	CreateAnonymization(ctx context.Context, a *Anonymization) error
+	// GetAnonymization returns the masking state of a branch, including
+	// a deleted one.
+	GetAnonymization(ctx context.Context, branchID string) (Anonymization, error)
+	// GetAnonymizationByCompute returns the masking state whose
+	// temporary compute has computeID.
+	GetAnonymizationByCompute(ctx context.Context, computeID string) (Anonymization, error)
+	// UpdateAnonymization writes every field of a but its IDs and
+	// CreatedAt.
+	UpdateAnonymization(ctx context.Context, a *Anonymization) error
 	// ListChildTimelines returns the timelines not deleted yet that
 	// branch from id, oldest first.
 	ListChildTimelines(ctx context.Context, id pgident.TimelineID) ([]Timeline, error)

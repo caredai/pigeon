@@ -40,6 +40,25 @@ type Branch struct {
 	DeletedAt         *time.Time
 }
 
+type BranchAnonymization struct {
+	BranchID        uuid.UUID
+	ProjectID       uuid.UUID
+	SourceBranchID  uuid.UUID
+	State           string
+	StatusMessage   string
+	FailedAt        *time.Time
+	Rules           []byte
+	RulesPending    bool
+	InitOperationID uuid.UUID
+	OperationID     *uuid.UUID
+	ComputeID       *string
+	RoleVerifier    *string
+	StartedAt       *time.Time
+	AnonymizedAt    *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
 type BranchRestore struct {
 	OperationID      uuid.UUID
 	ProjectID        uuid.UUID

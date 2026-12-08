@@ -23,6 +23,7 @@ type Querier interface {
 	CountBranches(ctx context.Context, projectID uuid.UUID) (CountBranchesRow, error)
 	CountRoles(ctx context.Context, branchID uuid.UUID) (int64, error)
 	CountSnapshots(ctx context.Context, projectID uuid.UUID) (int64, error)
+	CreateAnonymization(ctx context.Context, arg CreateAnonymizationParams) error
 	CreateBranch(ctx context.Context, arg CreateBranchParams) error
 	CreateBranchRestore(ctx context.Context, arg CreateBranchRestoreParams) error
 	CreateEndpoint(ctx context.Context, arg CreateEndpointParams) error
@@ -43,6 +44,8 @@ type Querier interface {
 	DeleteTimelineSafekeepers(ctx context.Context, timelineID string) error
 	DetachTimeline(ctx context.Context, timelineID string) (int64, error)
 	EnqueueWebhookMessage(ctx context.Context, arg EnqueueWebhookMessageParams) error
+	GetAnonymization(ctx context.Context, branchID uuid.UUID) (BranchAnonymization, error)
+	GetAnonymizationByCompute(ctx context.Context, computeID string) (BranchAnonymization, error)
 	GetBranch(ctx context.Context, id uuid.UUID) (Branch, error)
 	GetBranchRestore(ctx context.Context, operationID uuid.UUID) (BranchRestore, error)
 	GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branch, error)
@@ -177,6 +180,7 @@ type Querier interface {
 	// (generation compare-and-swap). It returns the compute ID it replaced, for
 	// the compute event log; no row means the swap lost.
 	TransitionEndpoint(ctx context.Context, arg TransitionEndpointParams) (TransitionEndpointRow, error)
+	UpdateAnonymization(ctx context.Context, arg UpdateAnonymizationParams) (int64, error)
 	UpdateBranch(ctx context.Context, arg UpdateBranchParams) (int64, error)
 	UpdateEndpointSettings(ctx context.Context, arg UpdateEndpointSettingsParams) (int64, error)
 	UpdateOperationStatus(ctx context.Context, arg UpdateOperationStatusParams) (int64, error)

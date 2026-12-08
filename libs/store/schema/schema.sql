@@ -68,7 +68,7 @@ CREATE TABLE branches (
     id                  uuid        PRIMARY KEY,
     project_id          uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
     name                text        NOT NULL CHECK (length(name) BETWEEN 1 AND 256),
-    kind                text        NOT NULL CHECK (kind IN ('standard', 'schema_only', 'backup')),
+    kind                text        NOT NULL CHECK (kind IN ('standard', 'schema_only', 'backup', 'anonymized')),
     parent_id           uuid        REFERENCES branches (id),
     current_timeline_id text        NOT NULL REFERENCES timelines (timeline_id),
     is_default          boolean     NOT NULL DEFAULT false,
@@ -319,6 +319,35 @@ CREATE TABLE schema_branch_copies (
 );
 
 CREATE INDEX schema_branch_copies_source_idx ON schema_branch_copies (source_branch_id);
+
+-- Anonymized branches (architecture §4.1): the static masking state of
+-- each one. rules is the JSON array of core.MaskingRule; rules_pending
+-- says the API replaced it since the last masking run. compute_id is the
+-- temporary compute of the running initialize_anonymized_branch or
+-- anonymize_branch step and role_verifier the SCRAM verifier of the
+-- internal role on it, both cleared when the step ends.
+CREATE TABLE branch_anonymizations (
+    branch_id         uuid        PRIMARY KEY REFERENCES branches (id) ON DELETE CASCADE,
+    project_id        uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    source_branch_id  uuid        NOT NULL REFERENCES branches (id),
+    state             text        NOT NULL CHECK (state IN ('created', 'initialized', 'initialization_error', 'anonymizing', 'anonymized', 'error')),
+    status_message    text        NOT NULL DEFAULT '',
+    failed_at         timestamptz,
+    rules             jsonb       NOT NULL DEFAULT '[]',
+    rules_pending     boolean     NOT NULL DEFAULT false,
+    init_operation_id uuid        NOT NULL UNIQUE REFERENCES operations (id) ON DELETE CASCADE,
+    operation_id      uuid        REFERENCES operations (id) ON DELETE SET NULL,
+    compute_id        text        UNIQUE,
+    role_verifier     text,
+    started_at        timestamptz,
+    anonymized_at     timestamptz,
+    created_at        timestamptz NOT NULL,
+    updated_at        timestamptz NOT NULL,
+    CHECK ((failed_at IS NOT NULL) = (state IN ('initialization_error', 'error'))),
+    CHECK (jsonb_typeof(rules) = 'array')
+);
+
+CREATE INDEX branch_anonymizations_source_idx ON branch_anonymizations (source_branch_id);
 
 -- Time Travel computes (architecture §4.4): read-only computes at a fixed
 -- LSN of an endpoint's branch, started for proxy connections with neon_lsn

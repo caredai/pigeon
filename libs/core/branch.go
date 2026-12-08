@@ -22,6 +22,10 @@ const (
 	// BranchBackup holds the old data after a restore. It has no compute
 	// by default.
 	BranchBackup BranchKind = "backup"
+	// BranchAnonymized is a copy-on-write child whose data static masking
+	// overwrites (Anonymization). It cannot be reset or restored, and
+	// its computes start only once it is anonymized.
+	BranchAnonymized BranchKind = "anonymized"
 )
 
 // Branch is the stable, user-visible handle: its ID, name and connection
@@ -106,6 +110,9 @@ func (b *Branch) RenewExpiry(now time.Time) {
 func (b *Branch) CanResetFromParent() error {
 	if b.IsRoot() || b.Kind == BranchSchemaOnly {
 		return invalidf("branch %s has no parent to reset from", b.ID)
+	}
+	if b.Kind == BranchAnonymized {
+		return invalidf("anonymized branch %s cannot be reset from its parent; create a new anonymized branch", b.ID)
 	}
 	return nil
 }

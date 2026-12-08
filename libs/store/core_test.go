@@ -1049,3 +1049,105 @@ func TestCoreStoreExpiredBranches(t *testing.T) {
 		t.Errorf("deleted project: %v", got)
 	}
 }
+
+func TestCoreStoreBranchRestore(t *testing.T) {
+	s := newCoreStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	p := core.Project{
+		ID: uuid.Must(uuid.NewV7()).String(), Name: "r", RegionID: "local", TenantID: pgident.NewTenantID(),
+		PgVersion: 19, CreatedAt: now, UpdatedAt: now,
+	}
+	root := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, CreatedAt: now}
+	oldTL := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, AncestorTimelineID: root.ID, AncestorLsn: 0x100, CreatedAt: now}
+	newTL := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, AncestorTimelineID: root.ID, CreatedAt: now.Add(time.Second)}
+	main := core.Branch{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "main", Kind: core.BranchStandard,
+		CurrentTimelineID: root.ID, Default: true, CreatedAt: now, UpdatedAt: now,
+	}
+	dev := core.Branch{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "dev", Kind: core.BranchStandard,
+		ParentID: main.ID, CurrentTimelineID: oldTL.ID, CreatedAt: now, UpdatedAt: now,
+	}
+	childTL := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, AncestorTimelineID: oldTL.ID, AncestorLsn: 0x200, CreatedAt: now}
+	child := core.Branch{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "child", Kind: core.BranchStandard,
+		ParentID: dev.ID, CurrentTimelineID: childTL.ID, CreatedAt: now, UpdatedAt: now,
+	}
+	op := core.Operation{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, BranchID: dev.ID, Action: core.ActionRestoreBranch,
+		Status: core.OperationScheduling, CreatedAt: now, UpdatedAt: now,
+	}
+	r := core.BranchRestore{
+		OperationID: op.ID, ProjectID: p.ID, BranchID: dev.ID, SourceBranchID: main.ID,
+		OldTimelineID: oldTL.ID, NewTimelineID: newTL.ID, CreatedAt: now,
+	}
+	in := func(fn func(tx core.Tx) error) error { return s.InTx(ctx, fn) }
+	err := in(func(tx core.Tx) error {
+		for _, f := range []func() error{
+			func() error { return tx.CreateProject(ctx, &p) },
+			func() error { return tx.CreateTimeline(ctx, &root) },
+			func() error { return tx.CreateTimeline(ctx, &oldTL) },
+			func() error { return tx.CreateTimeline(ctx, &newTL) },
+			func() error { return tx.CreateTimeline(ctx, &childTL) },
+			func() error { return tx.CreateBranch(ctx, &main) },
+			func() error { return tx.CreateBranch(ctx, &dev) },
+			func() error { return tx.CreateBranch(ctx, &child) },
+			func() error { return tx.CreateOperation(ctx, &op) },
+			func() error { return tx.CreateBranchRestore(ctx, &r) },
+		} {
+			if err := f(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = in(func(tx core.Tx) error {
+		got, err := tx.GetBranchRestore(ctx, op.ID)
+		if err != nil || !reflect.DeepEqual(got, r) {
+			t.Errorf("restore:\n got %+v %v\nwant %+v", got, err, r)
+		}
+		if _, err := tx.GetBranchRestore(ctx, uuid.Must(uuid.NewV7()).String()); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("unknown restore: %v", err)
+		}
+		// Before the swap the old timeline is still current.
+		if tls, err := tx.ListReplacedTimelines(ctx, dev.ID); err != nil || len(tls) != 0 {
+			t.Errorf("replaced before the swap: %v %v", tls, err)
+		}
+		swapped := dev
+		swapped.CurrentTimelineID, swapped.UpdatedAt = newTL.ID, now.Add(time.Minute)
+		if err := tx.SwapBranchTimeline(ctx, &swapped, newTL.ID); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("swap from the wrong timeline: %v", err)
+		}
+		if err := tx.SwapBranchTimeline(ctx, &swapped, oldTL.ID); err != nil {
+			return err
+		}
+		if err := tx.MoveChildBranches(ctx, dev.ID, main.ID, now); err != nil {
+			return err
+		}
+		if b, err := tx.GetBranch(ctx, dev.ID); err != nil || b.CurrentTimelineID != newTL.ID || b.ParentID != main.ID {
+			t.Errorf("dev after the swap: %+v %v", b, err)
+		}
+		if b, err := tx.GetBranch(ctx, child.ID); err != nil || b.ParentID != main.ID {
+			t.Errorf("moved child: %+v %v", b, err)
+		}
+		tls, err := tx.ListReplacedTimelines(ctx, dev.ID)
+		if err != nil || len(tls) != 1 || tls[0].ID != oldTL.ID || tls[0].AncestorLsn != 0x100 || tls[0].AncestorTimelineID != root.ID {
+			t.Errorf("replaced: %+v %v", tls, err)
+		}
+		if err := tx.MarkTimelineDeleted(ctx, oldTL.ID, now); err != nil {
+			return err
+		}
+		if tls, err := tx.ListReplacedTimelines(ctx, dev.ID); err != nil || len(tls) != 0 {
+			t.Errorf("replaced after deletion: %v %v", tls, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

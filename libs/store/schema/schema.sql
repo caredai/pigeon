@@ -178,6 +178,26 @@ CREATE INDEX operations_unfinished_idx ON operations (project_id, branch_id)
 CREATE INDEX operations_stale_idx ON operations (updated_at)
     WHERE status IN ('scheduling', 'running', 'error', 'cancelling');
 
+-- A restore of a branch (restore_branch Operation): the timeline it creates
+-- and the one it replaces. The Operation swaps the branch onto
+-- new_timeline_id once storage has created it. With a backup branch, that
+-- branch keeps old_timeline_id; without one, the branch's delete_timeline
+-- Operation deletes old_timeline_id after the swap.
+CREATE TABLE branch_restores (
+    operation_id       uuid        PRIMARY KEY REFERENCES operations (id) ON DELETE CASCADE,
+    project_id         uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    branch_id          uuid        NOT NULL REFERENCES branches (id),
+    source_branch_id   uuid        NOT NULL REFERENCES branches (id),
+    old_timeline_id    text        NOT NULL REFERENCES timelines (timeline_id),
+    new_timeline_id    text        NOT NULL UNIQUE REFERENCES timelines (timeline_id),
+    backup_branch_id   uuid,
+    backup_branch_name text        CHECK (length(backup_branch_name) BETWEEN 1 AND 256),
+    created_at         timestamptz NOT NULL,
+    CHECK ((backup_branch_id IS NULL) = (backup_branch_name IS NULL))
+);
+
+CREATE INDEX branch_restores_branch_idx ON branch_restores (branch_id);
+
 -- Compute start/suspend/CU events, kept so metering can replay history.
 CREATE TABLE compute_events (
     id          uuid             PRIMARY KEY,

@@ -20,6 +20,7 @@ type Querier interface {
 	CountBranches(ctx context.Context, projectID uuid.UUID) (CountBranchesRow, error)
 	CountRoles(ctx context.Context, branchID uuid.UUID) (int64, error)
 	CreateBranch(ctx context.Context, arg CreateBranchParams) error
+	CreateBranchRestore(ctx context.Context, arg CreateBranchRestoreParams) error
 	CreateEndpoint(ctx context.Context, arg CreateEndpointParams) error
 	CreateOperation(ctx context.Context, arg CreateOperationParams) error
 	CreateProject(ctx context.Context, arg CreateProjectParams) error
@@ -27,6 +28,7 @@ type Querier interface {
 	DeleteIPAllowRules(ctx context.Context, projectID uuid.UUID) error
 	DeleteTenantShards(ctx context.Context, tenantID string) error
 	GetBranch(ctx context.Context, id uuid.UUID) (Branch, error)
+	GetBranchRestore(ctx context.Context, operationID uuid.UUID) (BranchRestore, error)
 	GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branch, error)
 	GetDatabase(ctx context.Context, arg GetDatabaseParams) (Database, error)
 	GetEndpoint(ctx context.Context, id string) (Endpoint, error)
@@ -67,6 +69,10 @@ type Querier interface {
 	// UUID for the first page.
 	ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error)
 	ListProjectsToPurge(ctx context.Context, arg ListProjectsToPurgeParams) ([]Project, error)
+	// The timelines restores of a branch replaced without a backup branch and
+	// that no branch points at any more (a failed restore never swapped), not
+	// deleted yet: the branch's delete_timeline deletes them.
+	ListReplacedTimelines(ctx context.Context, branchID uuid.UUID) ([]Timeline, error)
 	ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, error)
 	ListStaleOperations(ctx context.Context, arg ListStaleOperationsParams) ([]Operation, error)
 	ListUnfinishedOperations(ctx context.Context, projectID uuid.UUID) ([]Operation, error)
@@ -76,6 +82,7 @@ type Querier interface {
 	// ancestor_lsn is only set for a branch-mode timeline (the CHECK keeps it
 	// NULL on a root).
 	MarkTimelineReady(ctx context.Context, arg MarkTimelineReadyParams) (int64, error)
+	MoveChildBranches(ctx context.Context, arg MoveChildBranchesParams) (int64, error)
 	PurgeBranches(ctx context.Context, arg PurgeBranchesParams) error
 	// Databases reference roles (ON DELETE RESTRICT), so they go first.
 	PurgeDatabases(ctx context.Context, projectID uuid.UUID) error

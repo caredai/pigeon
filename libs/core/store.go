@@ -117,6 +117,21 @@ type Tx interface {
 	// UpdateBranch writes the mutable fields of a live branch: Name,
 	// Protected, ExpiresAt, TTL and UpdatedAt.
 	UpdateBranch(ctx context.Context, b *Branch) error
+	// SwapBranchTimeline moves a live branch from oldTimeline to
+	// b.CurrentTimelineID and writes b.ParentID, b.ExpiresAt and
+	// b.UpdatedAt, if its current timeline is still oldTimeline; otherwise
+	// it returns ErrNotFound.
+	SwapBranchTimeline(ctx context.Context, b *Branch, oldTimeline pgident.TimelineID) error
+	// MoveChildBranches makes the live children of fromID children of toID.
+	MoveChildBranches(ctx context.Context, fromID, toID string, at time.Time) error
+	// CreateBranchRestore records a restore; its Operation must exist.
+	CreateBranchRestore(ctx context.Context, r *BranchRestore) error
+	// GetBranchRestore returns the restore of a restore_branch Operation.
+	GetBranchRestore(ctx context.Context, operationID string) (BranchRestore, error)
+	// ListReplacedTimelines returns the timelines that restores of a branch
+	// replaced without a backup branch, that no branch points at and that
+	// are not deleted yet.
+	ListReplacedTimelines(ctx context.Context, branchID string) ([]Timeline, error)
 	// SoftDeleteBranch sets deleted_at on a live branch.
 	SoftDeleteBranch(ctx context.Context, id string, at time.Time) error
 	// CopyBranchAccess copies the parent's roles and databases, deleted

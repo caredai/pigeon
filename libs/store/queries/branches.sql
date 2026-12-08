@@ -48,6 +48,29 @@ UPDATE branches
 SET current_timeline_id = @new_timeline_id, parent_id = @parent_id, expires_at = @expires_at, updated_at = @updated_at
 WHERE id = @id AND current_timeline_id = @old_timeline_id AND deleted_at IS NULL;
 
+-- name: MoveChildBranches :execrows
+UPDATE branches SET parent_id = @to_id, updated_at = @updated_at
+WHERE parent_id = @from_id AND deleted_at IS NULL;
+
+-- name: CreateBranchRestore :exec
+INSERT INTO branch_restores (operation_id, project_id, branch_id, source_branch_id, old_timeline_id, new_timeline_id,
+                             backup_branch_id, backup_branch_name, created_at)
+VALUES (@operation_id, @project_id, @branch_id, @source_branch_id, @old_timeline_id, @new_timeline_id,
+        @backup_branch_id, @backup_branch_name, @created_at);
+
+-- name: GetBranchRestore :one
+SELECT * FROM branch_restores WHERE operation_id = @operation_id;
+
+-- The timelines restores of a branch replaced without a backup branch and
+-- that no branch points at any more (a failed restore never swapped), not
+-- deleted yet: the branch's delete_timeline deletes them.
+-- name: ListReplacedTimelines :many
+SELECT t.* FROM timelines t
+JOIN branch_restores r ON r.old_timeline_id = t.timeline_id
+WHERE r.branch_id = @branch_id AND r.backup_branch_id IS NULL AND t.deleted_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM branches b WHERE b.current_timeline_id = t.timeline_id)
+ORDER BY t.created_at, t.timeline_id;
+
 -- name: SoftDeleteBranch :execrows
 UPDATE branches SET deleted_at = @deleted_at, updated_at = @deleted_at WHERE id = @id AND deleted_at IS NULL;
 

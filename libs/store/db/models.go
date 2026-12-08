@@ -27,6 +27,18 @@ type Branch struct {
 	DeletedAt         *time.Time
 }
 
+type BranchRestore struct {
+	OperationID      uuid.UUID
+	ProjectID        uuid.UUID
+	BranchID         uuid.UUID
+	SourceBranchID   uuid.UUID
+	OldTimelineID    string
+	NewTimelineID    string
+	BackupBranchID   *uuid.UUID
+	BackupBranchName *string
+	CreatedAt        time.Time
+}
+
 type ComputeEvent struct {
 	ID         uuid.UUID
 	ProjectID  uuid.UUID

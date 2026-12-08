@@ -66,6 +66,7 @@ type state struct {
 	access     map[string]access
 	ipRules    map[string][]core.IPAllowRule
 	shards     map[pgident.TenantID]core.TenantShards
+	restores   map[string]core.BranchRestore
 }
 
 func newState() *state {
@@ -81,6 +82,7 @@ func newState() *state {
 		access:     map[string]access{},
 		ipRules:    map[string][]core.IPAllowRule{},
 		shards:     map[pgident.TenantID]core.TenantShards{},
+		restores:   map[string]core.BranchRestore{},
 	}
 }
 
@@ -98,6 +100,7 @@ func (s *state) clone() *state {
 		idem:       maps.Clone(s.idem),
 		access:     maps.Clone(s.access),
 		ipRules:    maps.Clone(s.ipRules),
+		restores:   maps.Clone(s.restores),
 		shards:     maps.Clone(s.shards),
 	}
 }
@@ -646,6 +649,88 @@ func (tx *Tx) UpdateBranch(_ context.Context, b *core.Branch) error {
 	cur.Name, cur.Protected, cur.ExpiresAt, cur.TTL, cur.UpdatedAt = b.Name, b.Protected, b.ExpiresAt, b.TTL, b.UpdatedAt
 	tx.st.branches[b.ID] = cur
 	return nil
+}
+
+// SwapBranchTimeline implements core.Tx.
+func (tx *Tx) SwapBranchTimeline(_ context.Context, b *core.Branch, oldTimeline pgident.TimelineID) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	cur, ok := tx.st.branches[b.ID]
+	if !ok || tx.st.branchDel[b.ID] || cur.CurrentTimelineID != oldTimeline {
+		return notFound("branch on timeline", b.ID+" "+oldTimeline.String())
+	}
+	if _, ok := tx.st.timelines[b.CurrentTimelineID.String()]; !ok {
+		return notFound("timeline", b.CurrentTimelineID.String())
+	}
+	cur.CurrentTimelineID, cur.ParentID, cur.ExpiresAt, cur.UpdatedAt = b.CurrentTimelineID, b.ParentID, b.ExpiresAt, b.UpdatedAt
+	tx.st.branches[b.ID] = cur
+	return nil
+}
+
+// MoveChildBranches implements core.Tx.
+func (tx *Tx) MoveChildBranches(_ context.Context, fromID, toID string, at time.Time) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	for id, b := range tx.st.branches {
+		if b.ParentID == fromID && !tx.st.branchDel[id] {
+			b.ParentID, b.UpdatedAt = toID, at
+			tx.st.branches[id] = b
+		}
+	}
+	return nil
+}
+
+// CreateBranchRestore implements core.Tx.
+func (tx *Tx) CreateBranchRestore(_ context.Context, r *core.BranchRestore) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	if _, ok := tx.st.operations[r.OperationID]; !ok {
+		return notFound("operation", r.OperationID)
+	}
+	if _, ok := tx.st.restores[r.OperationID]; ok {
+		return exists("restore %s", r.OperationID)
+	}
+	for _, tl := range []pgident.TimelineID{r.OldTimelineID, r.NewTimelineID} {
+		if _, ok := tx.st.timelines[tl.String()]; !ok {
+			return notFound("timeline", tl.String())
+		}
+	}
+	tx.st.restores[r.OperationID] = *r
+	return nil
+}
+
+// GetBranchRestore implements core.Tx.
+func (tx *Tx) GetBranchRestore(_ context.Context, operationID string) (core.BranchRestore, error) {
+	r, ok := tx.st.restores[operationID]
+	if !ok {
+		return core.BranchRestore{}, notFound("restore", operationID)
+	}
+	return r, nil
+}
+
+// ListReplacedTimelines implements core.Tx.
+func (tx *Tx) ListReplacedTimelines(_ context.Context, branchID string) ([]core.Timeline, error) {
+	var out []core.Timeline
+	for _, r := range tx.st.restores {
+		tl, ok := tx.st.timelines[r.OldTimelineID.String()]
+		if r.BranchID != branchID || r.BackupBranchID != "" || !ok || tl.DeletedAt != nil {
+			continue
+		}
+		current := false
+		for _, b := range tx.st.branches {
+			current = current || b.CurrentTimelineID == tl.ID
+		}
+		if !current {
+			out = append(out, tl)
+		}
+	}
+	slices.SortFunc(out, func(a, b core.Timeline) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID.String(), b.ID.String()))
+	})
+	return out, nil
 }
 
 // SoftDeleteBranch implements core.Tx.

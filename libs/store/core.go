@@ -429,6 +429,14 @@ func (t *Tx) GetTimeline(ctx context.Context, id pgident.TimelineID) (core.Timel
 	if err != nil {
 		return core.Timeline{}, mapErr(err, "timeline %s", id)
 	}
+	return toTimeline(r)
+}
+
+func toTimeline(r db.Timeline) (core.Timeline, error) {
+	id, err := pgident.ParseTimelineID(r.TimelineID)
+	if err != nil {
+		return core.Timeline{}, fmt.Errorf("store: timeline %q: %w", r.TimelineID, err)
+	}
 	tl := core.Timeline{
 		ID:        id,
 		ProjectID: r.ProjectID.String(),
@@ -615,6 +623,103 @@ func (t *Tx) UpdateBranch(ctx context.Context, b *core.Branch) error {
 		UpdatedAt: b.UpdatedAt, ID: id,
 	})
 	return affected(n, err, "update branch %s", b.ID)
+}
+
+// SwapBranchTimeline implements core.Tx.
+func (t *Tx) SwapBranchTimeline(ctx context.Context, b *core.Branch, oldTimeline pgident.TimelineID) error {
+	id, err := parseID("branch", b.ID)
+	if err != nil {
+		return err
+	}
+	parent, err := optID(b.ParentID)
+	if err != nil {
+		return err
+	}
+	n, err := t.q.SwapBranchTimeline(ctx, db.SwapBranchTimelineParams{
+		NewTimelineID: b.CurrentTimelineID.String(), ParentID: parent, ExpiresAt: b.ExpiresAt,
+		UpdatedAt: b.UpdatedAt, ID: id, OldTimelineID: oldTimeline.String(),
+	})
+	return affected(n, err, "swap branch %s from timeline %s", b.ID, oldTimeline)
+}
+
+// MoveChildBranches implements core.Tx.
+func (t *Tx) MoveChildBranches(ctx context.Context, fromID, toID string, at time.Time) error {
+	from, err := parseID("branch", fromID)
+	if err != nil {
+		return err
+	}
+	to, err := parseID("branch", toID)
+	if err != nil {
+		return err
+	}
+	_, err = t.q.MoveChildBranches(ctx, db.MoveChildBranchesParams{ToID: &to, UpdatedAt: at, FromID: &from})
+	return mapErr(err, "move children of branch %s", fromID)
+}
+
+// CreateBranchRestore implements core.Tx.
+func (t *Tx) CreateBranchRestore(ctx context.Context, r *core.BranchRestore) error {
+	var ids [4]uuid.UUID
+	for i, s := range []string{r.OperationID, r.ProjectID, r.BranchID, r.SourceBranchID} {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			return fmt.Errorf("store: branch restore: ID %q: %w", s, err)
+		}
+		ids[i] = id
+	}
+	backup, err := optID(r.BackupBranchID)
+	if err != nil {
+		return err
+	}
+	return mapErr(t.q.CreateBranchRestore(ctx, db.CreateBranchRestoreParams{
+		OperationID: ids[0], ProjectID: ids[1], BranchID: ids[2], SourceBranchID: ids[3],
+		OldTimelineID: r.OldTimelineID.String(), NewTimelineID: r.NewTimelineID.String(),
+		BackupBranchID: backup, BackupBranchName: optString(r.BackupBranchName), CreatedAt: r.CreatedAt,
+	}), "create restore of branch %s", r.BranchID)
+}
+
+// GetBranchRestore implements core.Tx.
+func (t *Tx) GetBranchRestore(ctx context.Context, operationID string) (core.BranchRestore, error) {
+	id, err := parseID("operation", operationID)
+	if err != nil {
+		return core.BranchRestore{}, err
+	}
+	r, err := t.q.GetBranchRestore(ctx, id)
+	if err != nil {
+		return core.BranchRestore{}, mapErr(err, "restore of operation %s", operationID)
+	}
+	out := core.BranchRestore{
+		OperationID: r.OperationID.String(), ProjectID: r.ProjectID.String(), BranchID: r.BranchID.String(),
+		SourceBranchID: r.SourceBranchID.String(), BackupBranchID: idString(r.BackupBranchID),
+		BackupBranchName: derefString(r.BackupBranchName), CreatedAt: utc(r.CreatedAt),
+	}
+	if out.OldTimelineID, err = pgident.ParseTimelineID(r.OldTimelineID); err != nil {
+		return core.BranchRestore{}, fmt.Errorf("store: restore %s: %w", operationID, err)
+	}
+	if out.NewTimelineID, err = pgident.ParseTimelineID(r.NewTimelineID); err != nil {
+		return core.BranchRestore{}, fmt.Errorf("store: restore %s: %w", operationID, err)
+	}
+	return out, nil
+}
+
+// ListReplacedTimelines implements core.Tx.
+func (t *Tx) ListReplacedTimelines(ctx context.Context, branchID string) ([]core.Timeline, error) {
+	id, err := parseID("branch", branchID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.q.ListReplacedTimelines(ctx, id)
+	if err != nil {
+		return nil, mapErr(err, "replaced timelines of branch %s", branchID)
+	}
+	out := make([]core.Timeline, 0, len(rows))
+	for _, r := range rows {
+		tl, err := toTimeline(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, tl)
+	}
+	return out, nil
 }
 
 // SoftDeleteBranch implements core.Tx.

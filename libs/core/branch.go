@@ -117,6 +117,26 @@ func RestoreNeedsPreserveName(target *Branch, sourceBranchID string, hasChildren
 	return sourceBranchID == target.ID || hasChildren
 }
 
+// BranchRestore is one restore of a branch, recorded with its
+// restore_branch Operation: the timeline it creates and the one it
+// replaces. The Operation swaps the branch onto NewTimelineID once storage
+// has created it. With a backup branch (BackupBranchID set), that branch
+// keeps OldTimelineID; without one, the branch's delete_timeline Operation
+// deletes it after the swap.
+type BranchRestore struct {
+	OperationID    string
+	ProjectID      string
+	BranchID       string
+	SourceBranchID string
+	OldTimelineID  pgident.TimelineID
+	NewTimelineID  pgident.TimelineID
+	// BackupBranchID is reserved when the request asks to keep the old
+	// data; the Operation creates the branch with BackupBranchName.
+	BackupBranchID   string
+	BackupBranchName string
+	CreatedAt        time.Time
+}
+
 // MaxBranchNameLen is the longest branch name, in characters.
 const MaxBranchNameLen = 256
 

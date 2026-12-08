@@ -68,6 +68,40 @@ func (q *Queries) CreateBranch(ctx context.Context, arg CreateBranchParams) erro
 	return err
 }
 
+const createBranchRestore = `-- name: CreateBranchRestore :exec
+INSERT INTO branch_restores (operation_id, project_id, branch_id, source_branch_id, old_timeline_id, new_timeline_id,
+                             backup_branch_id, backup_branch_name, created_at)
+VALUES ($1, $2, $3, $4, $5, $6,
+        $7, $8, $9)
+`
+
+type CreateBranchRestoreParams struct {
+	OperationID      uuid.UUID
+	ProjectID        uuid.UUID
+	BranchID         uuid.UUID
+	SourceBranchID   uuid.UUID
+	OldTimelineID    string
+	NewTimelineID    string
+	BackupBranchID   *uuid.UUID
+	BackupBranchName *string
+	CreatedAt        time.Time
+}
+
+func (q *Queries) CreateBranchRestore(ctx context.Context, arg CreateBranchRestoreParams) error {
+	_, err := q.db.Exec(ctx, createBranchRestore,
+		arg.OperationID,
+		arg.ProjectID,
+		arg.BranchID,
+		arg.SourceBranchID,
+		arg.OldTimelineID,
+		arg.NewTimelineID,
+		arg.BackupBranchID,
+		arg.BackupBranchName,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const createTimeline = `-- name: CreateTimeline :exec
 INSERT INTO timelines (timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, created_at)
 VALUES ($1, $2, $3, $4, $5)
@@ -114,6 +148,27 @@ func (q *Queries) GetBranch(ctx context.Context, id uuid.UUID) (Branch, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const getBranchRestore = `-- name: GetBranchRestore :one
+SELECT operation_id, project_id, branch_id, source_branch_id, old_timeline_id, new_timeline_id, backup_branch_id, backup_branch_name, created_at FROM branch_restores WHERE operation_id = $1
+`
+
+func (q *Queries) GetBranchRestore(ctx context.Context, operationID uuid.UUID) (BranchRestore, error) {
+	row := q.db.QueryRow(ctx, getBranchRestore, operationID)
+	var i BranchRestore
+	err := row.Scan(
+		&i.OperationID,
+		&i.ProjectID,
+		&i.BranchID,
+		&i.SourceBranchID,
+		&i.OldTimelineID,
+		&i.NewTimelineID,
+		&i.BackupBranchID,
+		&i.BackupBranchName,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -268,6 +323,46 @@ func (q *Queries) ListExpiredBranches(ctx context.Context, arg ListExpiredBranch
 	return items, nil
 }
 
+const listReplacedTimelines = `-- name: ListReplacedTimelines :many
+SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.state, t.created_at, t.deleted_at FROM timelines t
+JOIN branch_restores r ON r.old_timeline_id = t.timeline_id
+WHERE r.branch_id = $1 AND r.backup_branch_id IS NULL AND t.deleted_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM branches b WHERE b.current_timeline_id = t.timeline_id)
+ORDER BY t.created_at, t.timeline_id
+`
+
+// The timelines restores of a branch replaced without a backup branch and
+// that no branch points at any more (a failed restore never swapped), not
+// deleted yet: the branch's delete_timeline deletes them.
+func (q *Queries) ListReplacedTimelines(ctx context.Context, branchID uuid.UUID) ([]Timeline, error) {
+	rows, err := q.db.Query(ctx, listReplacedTimelines, branchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Timeline{}
+	for rows.Next() {
+		var i Timeline
+		if err := rows.Scan(
+			&i.TimelineID,
+			&i.ProjectID,
+			&i.AncestorTimelineID,
+			&i.AncestorLsn,
+			&i.Archived,
+			&i.State,
+			&i.CreatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markProjectTimelinesDeleted = `-- name: MarkProjectTimelinesDeleted :execrows
 UPDATE timelines SET deleted_at = $1 WHERE project_id = $2 AND deleted_at IS NULL
 `
@@ -318,6 +413,25 @@ type MarkTimelineReadyParams struct {
 // NULL on a root).
 func (q *Queries) MarkTimelineReady(ctx context.Context, arg MarkTimelineReadyParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markTimelineReady, arg.AncestorLsn, arg.TimelineID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const moveChildBranches = `-- name: MoveChildBranches :execrows
+UPDATE branches SET parent_id = $1, updated_at = $2
+WHERE parent_id = $3 AND deleted_at IS NULL
+`
+
+type MoveChildBranchesParams struct {
+	ToID      *uuid.UUID
+	UpdatedAt time.Time
+	FromID    *uuid.UUID
+}
+
+func (q *Queries) MoveChildBranches(ctx context.Context, arg MoveChildBranchesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, moveChildBranches, arg.ToID, arg.UpdatedAt, arg.FromID)
 	if err != nil {
 		return 0, err
 	}

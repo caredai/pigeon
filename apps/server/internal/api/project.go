@@ -125,3 +125,14 @@ func (s projectServer) DeleteProject(ctx context.Context, req *projectv1.DeleteP
 	out.SetOperations(operationsToProto(res.Operations))
 	return out, nil
 }
+
+func (s projectServer) RecoverProject(ctx context.Context, req *projectv1.RecoverProjectRequest) (*projectv1.RecoverProjectResponse, error) {
+	res, err := s.svc.RecoverProject(ctx, idempotency(ctx), req.GetProjectId())
+	if err != nil {
+		return nil, err
+	}
+	out := &projectv1.RecoverProjectResponse{}
+	out.SetProject(projectToProto(&res.Project))
+	out.SetOperations(operationsToProto(res.Operations))
+	return out, nil
+}

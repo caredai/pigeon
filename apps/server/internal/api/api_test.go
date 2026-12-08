@@ -290,6 +290,27 @@ func TestProjectLifecycle(t *testing.T) {
 	if err != nil || len(list.GetProjects()) != 1 || !list.GetProjects()[0].HasDeleteTime() {
 		t.Errorf("list deleted: %v %v", list, err)
 	}
+
+	// Recovery waits for suspend_project, then brings the project back.
+	rr := &projectv1.RecoverProjectRequest{}
+	rr.SetProjectId(p.GetId())
+	_, err = c.projects.RecoverProject(ctx, rr)
+	wantCode(t, "recover while suspending", err, connect.CodeAborted)
+	c.store.FinishOperations()
+	rec, err := c.projects.RecoverProject(ctx, rr)
+	if err != nil || rec.GetProject().HasDeleteTime() || len(rec.GetOperations()) != 0 {
+		t.Fatalf("recover: %v %v", rec, err)
+	}
+	gr.SetProjectId(p.GetId())
+	if _, err := c.projects.GetProject(ctx, gr); err != nil {
+		t.Errorf("get recovered: %v", err)
+	}
+	if _, err := c.projects.RecoverProject(ctx, rr); err != nil {
+		t.Errorf("recover live project: %v", err)
+	}
+	rr.SetProjectId("0193f0a0-0000-7000-8000-000000000000")
+	_, err = c.projects.RecoverProject(ctx, rr)
+	wantCode(t, "recover unknown project", err, connect.CodeNotFound)
 }
 
 func TestBranchesEndpointsAndOperations(t *testing.T) {
@@ -361,6 +382,18 @@ func TestBranchesEndpointsAndOperations(t *testing.T) {
 	if err != nil || len(eps.GetEndpoints()) != 2 {
 		t.Errorf("list endpoints: %v %v", eps, err)
 	}
+	re := &endpointv1.RestartEndpointRequest{}
+	re.SetProjectId(pid)
+	re.SetEndpointId(ro.GetEndpoint().GetId())
+	rst, err := c.endpoints.RestartEndpoint(ctx, re)
+	if err != nil || len(rst.GetOperations()) != 1 ||
+		rst.GetOperations()[0].GetAction() != operationv1.Action_ACTION_RESTART_COMPUTE {
+		t.Fatalf("restart endpoint: %v %v", rst, err)
+	}
+	_, err = c.endpoints.RestartEndpoint(ctx, re)
+	wantCode(t, "restart while restarting", err, connect.CodeAborted)
+	c.store.FinishOperations()
+
 	ge := &endpointv1.GetEndpointRequest{}
 	ge.SetProjectId(pid)
 	ge.SetEndpointId("ep-missing")

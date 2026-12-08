@@ -66,6 +66,17 @@ func (s endpointServer) UpdateEndpoint(ctx context.Context, req *endpointv1.Upda
 	return out, nil
 }
 
+func (s endpointServer) RestartEndpoint(ctx context.Context, req *endpointv1.RestartEndpointRequest) (*endpointv1.RestartEndpointResponse, error) {
+	res, err := s.svc.RestartEndpoint(ctx, idempotency(ctx), req.GetProjectId(), req.GetEndpointId())
+	if err != nil {
+		return nil, err
+	}
+	out := &endpointv1.RestartEndpointResponse{}
+	out.SetEndpoint(endpointToProto(&res.Endpoint))
+	out.SetOperations(operationsToProto(res.Operations))
+	return out, nil
+}
+
 func (s endpointServer) DeleteEndpoint(ctx context.Context, req *endpointv1.DeleteEndpointRequest) (*endpointv1.DeleteEndpointResponse, error) {
 	res, err := s.svc.DeleteEndpoint(ctx, idempotency(ctx), req.GetProjectId(), req.GetEndpointId())
 	if err != nil {

@@ -1,0 +1,215 @@
+package computespec
+
+import (
+	"encoding/json"
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/caredai/pigeon/libs/pgident"
+)
+
+const scram = "SCRAM-SHA-256$4096:c2FsdA==$c3RvcmVk:c2VydmVy"
+
+func validInput(t *testing.T) Input {
+	t.Helper()
+	tenant, err := pgident.ParseTenantID("3aa8fcc61f6d357410b7de754b1d9001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeline, err := pgident.ParseTimelineID("de200bd42b49cc1814412c7e592dd6e9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pw := scram
+	return Input{
+		ProjectID:   "proj-1",
+		BranchID:    "br-1",
+		EndpointID:  "ep-cool-darkness-123456",
+		OperationID: "0193a2c4-0000-7000-8000-000000000001",
+		TenantID:    tenant,
+		TimelineID:  timeline,
+		Mode:        Mode{Kind: ModePrimary},
+		Pageservers: []Shard{{PageserverID: 1, LibpqURL: "postgresql://ps-1:6400"}},
+		Safekeepers: []string{"sk-1:5454", "sk-2:5454", "sk-3:5454"},
+		Roles:       []Role{{Name: "app", EncryptedPassword: &pw}},
+		Databases:   []Database{{Name: "appdb", Owner: "app"}},
+		Settings: map[string]string{
+			"work_mem":         "4MB",
+			"max_connections":  "112",
+			"jit":              "off",
+			"search_path":      "public, app",
+			"application_name": "x'\nshared_preload_libraries = 'evil",
+		},
+		PgBouncer:             map[string]string{"default_pool_size": "64"},
+		SuspendTimeoutSeconds: 300,
+	}
+}
+
+func TestBuildJSON(t *testing.T) {
+	s, err := Build(validInput(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]any{
+		"format_version":          1.0,
+		"mode":                    "Primary",
+		"tenant_id":               "3aa8fcc61f6d357410b7de754b1d9001",
+		"timeline_id":             "de200bd42b49cc1814412c7e592dd6e9",
+		"endpoint_id":             "ep-cool-darkness-123456",
+		"suspend_timeout_seconds": 300.0,
+		"reconfigure_concurrency": 1.0,
+	} {
+		if m[k] != want {
+			t.Errorf("%s = %v, want %v", k, m[k], want)
+		}
+	}
+	shards := m["pageserver_connection_info"].(map[string]any)["shards"].(map[string]any)
+	if _, ok := shards["0000"]; !ok {
+		t.Errorf("unsharded tenant key 0000 missing: %v", shards)
+	}
+	for _, k := range []string{"swap_size_bytes", "disk_quota_bytes", "safekeepers_generation"} {
+		if _, ok := m[k]; ok {
+			t.Errorf("%s should be omitted when unset", k)
+		}
+	}
+
+	var names []string
+	types := map[string]string{}
+	for _, o := range s.Cluster.Settings {
+		names = append(names, o.Name)
+		types[o.Name] = o.Vartype
+	}
+	if !slices.IsSorted(names) {
+		t.Errorf("settings not sorted: %v", names)
+	}
+	for name, want := range map[string]string{
+		"work_mem": "integer", "max_connections": "integer", "jit": "bool",
+		"search_path": "string", "application_name": "string",
+	} {
+		if types[name] != want {
+			t.Errorf("%s vartype = %q, want %q", name, types[name], want)
+		}
+	}
+
+	var back Spec
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatalf("round trip: %v", err)
+	}
+	if back.Mode != s.Mode || *back.TenantID != *s.TenantID {
+		t.Errorf("round trip changed the spec")
+	}
+}
+
+func TestBuildRejects(t *testing.T) {
+	md5 := "md5abcdef"
+	for name, mutate := range map[string]func(*Input){
+		"primary without safekeepers": func(in *Input) { in.Safekeepers = nil },
+		"md5 password":                func(in *Input) { in.Roles[0].EncryptedPassword = &md5 },
+		"managed setting":             func(in *Input) { in.Settings["neon.timeline_id"] = "x" },
+		"include directive":           func(in *Input) { in.Settings["include"] = "/etc/passwd" },
+		"bad setting name":            func(in *Input) { in.Settings["a = 1\nb"] = "x" },
+		"unknown db owner":            func(in *Input) { in.Databases[0].Owner = "nobody" },
+		"static without lsn":          func(in *Input) { in.Mode = Mode{Kind: ModeStatic} },
+		"missing shard":               func(in *Input) { in.Pageservers[0].Count = 2 },
+		"bad pageserver url":          func(in *Input) { in.Pageservers[0].LibpqURL = "ps-1:6400" },
+		"no tenant":                   func(in *Input) { in.TenantID = pgident.TenantID{} },
+		"bad endpoint id":             func(in *Input) { in.EndpointID = "EP!" },
+		"suspend below -1":            func(in *Input) { in.SuspendTimeoutSeconds = -2 },
+		"pgbouncer newline":           func(in *Input) { in.PgBouncer["x"] = "1\ny=2" },
+		"unquoted option": func(in *Input) {
+			v := "C'; DROP TABLE t; --"
+			in.Databases[0].Options = []GenericOption{{Name: "LC_COLLATE", Value: &v, Vartype: "enum"}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := validInput(t)
+			mutate(&in)
+			if _, err := Build(in); err == nil {
+				t.Fatal("Build accepted an invalid input")
+			}
+		})
+	}
+}
+
+func TestSharded(t *testing.T) {
+	in := validInput(t)
+	in.StripeSize = 32768
+	in.Pageservers = []Shard{
+		{Number: 0, Count: 2, PageserverID: 1, LibpqURL: "postgresql://ps-1:6400"},
+		{Number: 1, Count: 2, PageserverID: 2, LibpqURL: "postgresql://ps-2:6400"},
+	}
+	s, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps := s.PageserverConnectionInfo
+	if ps.ShardCount != 2 || *ps.StripeSize != 32768 {
+		t.Errorf("shard count %d stripe %v", ps.ShardCount, ps.StripeSize)
+	}
+	for _, k := range []string{"0002", "0102"} {
+		if _, ok := ps.Shards[k]; !ok {
+			t.Errorf("shard %s missing", k)
+		}
+	}
+}
+
+func TestMode(t *testing.T) {
+	for _, tc := range []struct {
+		mode Mode
+		json string
+	}{
+		{Mode{Kind: ModePrimary}, `"Primary"`},
+		{Mode{Kind: ModeReplica}, `"Replica"`},
+		{Mode{Kind: ModeStatic, Lsn: 0x16B5A50}, `{"Static":"0/16B5A50"}`},
+	} {
+		b, err := json.Marshal(tc.mode)
+		if err != nil || string(b) != tc.json {
+			t.Errorf("marshal %v = %s, %v; want %s", tc.mode, b, err, tc.json)
+		}
+		var m Mode
+		if err := json.Unmarshal([]byte(tc.json), &m); err != nil || m != tc.mode {
+			t.Errorf("unmarshal %s = %v, %v", tc.json, m, err)
+		}
+	}
+	var m Mode
+	for _, bad := range []string{`"Secondary"`, `{"Static":"nope"}`, `{}`, `1`} {
+		if err := json.Unmarshal([]byte(bad), &m); err == nil {
+			t.Errorf("unmarshal %s: no error", bad)
+		}
+	}
+}
+
+// TestDecodeNeonFixture decodes compute_api's own test spec, so a field
+// whose JSON shape drifted from Neon's fails here.
+func TestDecodeNeonFixture(t *testing.T) {
+	b, err := os.ReadFile("testdata/neon_cluster_spec.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s Spec
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.FormatVersion != FormatVersion || s.SuspendTimeoutSeconds != 3600 || len(s.Cluster.Roles) == 0 {
+		t.Errorf("unexpected decode: %+v", s)
+	}
+}
+
+func TestConfigResponse(t *testing.T) {
+	b, err := json.Marshal(ConfigResponse{Status: StatusEmpty, ComputeCtlConfig: ComputeCtlConfig{JWKS: json.RawMessage(`{"keys":[]}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"spec":null,"status":"empty","compute_ctl_config":{"jwks":{"keys":[]},"tls":null}}`; string(b) != want {
+		t.Errorf("got %s\nwant %s", b, want)
+	}
+}

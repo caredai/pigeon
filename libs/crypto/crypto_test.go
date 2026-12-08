@@ -116,3 +116,45 @@ MC4CAQAwBQYDK2VwBCIEIHnfu8zgJ48HW8+r0vh7RmqxZvaL6hCv/I8M6S6HZmOD
 		t.Fatal("parsed junk")
 	}
 }
+
+func TestSpecToken(t *testing.T) {
+	s, err := GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	jwks := JWKS{Keys: []JWK{s.JWK()}}
+	tok, err := s.SpecToken("compute-1", now, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyComputeToken(tok, jwks, SpecAudience, "compute-1", now); err != nil {
+		t.Errorf("valid token: %v", err)
+	}
+	ctlTok, err := s.ComputeToken("compute-1", now, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTok, err := other.SpecToken("compute-1", now, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, check := range map[string]error{
+		"other compute":   VerifyComputeToken(tok, jwks, SpecAudience, "compute-2", now),
+		"expired":         VerifyComputeToken(tok, jwks, SpecAudience, "compute-1", now.Add(time.Hour)),
+		"compute_ctl aud": VerifyComputeToken(ctlTok, jwks, SpecAudience, "compute-1", now),
+		"unknown key":     VerifyComputeToken(otherTok, jwks, SpecAudience, "compute-1", now),
+		"garbage":         VerifyComputeToken("a.b.c", jwks, SpecAudience, "compute-1", now),
+	} {
+		if check == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := s.SpecToken("", now, time.Hour); err == nil {
+		t.Error("empty compute ID accepted")
+	}
+}

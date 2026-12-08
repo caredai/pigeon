@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -122,6 +123,41 @@ func (s *Signer) ComputeToken(computeID string, now time.Time, ttl time.Duration
 		return "", errors.New("crypto: empty compute ID")
 	}
 	return s.Sign(ComputeClaims{ComputeID: computeID, Audience: []string{ComputeAudience}, ExpiresAt: now.Add(ttl).Unix()})
+}
+
+// SpecAudience is the audience of the token a compute presents when it
+// pulls its spec from Pigeon (NEON_CONTROL_PLANE_TOKEN). It differs from
+// ComputeAudience so a token Pigeon sends to compute_ctl cannot be replayed
+// against Pigeon, and the other way round.
+const SpecAudience = "pigeon-compute-spec"
+
+// SpecToken signs the spec-pull token for computeID. The compute keeps it
+// for its lifetime and presents it whenever compute_ctl (re)starts, so ttl
+// should cover the longest expected compute lifetime; the endpoint's
+// current compute ID is the real check.
+func (s *Signer) SpecToken(computeID string, now time.Time, ttl time.Duration) (string, error) {
+	if computeID == "" {
+		return "", errors.New("crypto: empty compute ID")
+	}
+	return s.Sign(ComputeClaims{ComputeID: computeID, Audience: []string{SpecAudience}, ExpiresAt: now.Add(ttl).Unix()})
+}
+
+// VerifyComputeToken checks a token signed by a key in jwks, issued for
+// audience and computeID, and not expired at now.
+func VerifyComputeToken(token string, jwks JWKS, audience, computeID string, now time.Time) error {
+	var c ComputeClaims
+	if err := Verify(token, jwks, &c); err != nil {
+		return err
+	}
+	switch {
+	case !slices.Contains(c.Audience, audience):
+		return fmt.Errorf("crypto: token audience %v, want %q", c.Audience, audience)
+	case c.ComputeID == "" || c.ComputeID != computeID:
+		return fmt.Errorf("crypto: token is for compute %q, not %q", c.ComputeID, computeID)
+	case c.ExpiresAt == 0 || now.Unix() >= c.ExpiresAt:
+		return errors.New("crypto: token expired")
+	}
+	return nil
 }
 
 // JWK is an OKP Ed25519 public key (RFC 8037).

@@ -217,7 +217,7 @@
      - v19 的 walredo：重置 inmem smgr 时不再调用 `smgrinit()`（它每次调用都会注册一个 `on_proc_exit` 回调），并调用 `pgaio_init_backend()` 和 `InitLockManagerAccess()`。
      - 另外修复：`compute_ctl` 能识别 PostgreSQL 19；v19 的 `initdb` 带 `--no-data-checksums`（pg19-wal-format §6）；非 lakebase 模式下 walproposer 会通过空指针写 Databricks 损坏计数器（继承自上游，v17 同样存在）。
      - 顺带推进的 N4 工作（`455eb7927`）：`postgres_ffi::PgControl` 按 `pg_control_version` 解码 `pg_control`，pageserver 的导入路径、`pagectl` 和图层转储都改用它，所以创建 v19 timeline 时不再按 v17 的布局解码。pg19-wal-format §6 清单中的其余项（混合 VM 路由、`walingest` 中的 64 位 multixact 偏移）仍未完成。
-   - **N4** 正在 `../neon` 的 `wal/v19` 分支上进行（`42da8f53a` … `d57f76d93`，2026-12-07，未推送）。pg19-wal-format §6 清单中已完成：
+   - **N4** 已在 `../neon` 的 `wal/v19` 分支上完成（`42da8f53a` … `d57f76d93`，2026-12-07，未推送）。评审说明 [pg19-wal-format](pg19-wal-format.zh-CN.md) 已于 2026-12-07 由两位评审人签字（§9，`4a02e6d`），§6 清单已全部实现：
      - 64 位 multixact 偏移全链路。decoder 读取 v19 的 create 和 truncate 记录。`walingest` 写入新的 `NeonWalRecord` 变体（`MultixactOffsetCreateV2`、`MultixactMembersCreateV2`），offset 为 8 字节，每个 offsets 页一条记录。截断时删除 `oldestOffset` 以下的 members 段和 `oldestMulti` 以下的 offsets 段。basebackup 用 15 位十六进制数命名 members 段。
      - `XlXactParsedRecord::decode` 增加 `pg_version` 参数，因为 v19 的 `xl_xact_stats_item` 是 16 字节。按 12 字节解析时，删除统计信息的提交会让 safekeeper 的 WAL sender panic：在 interpreted 协议下，safekeeper 替 pageserver 解码 WAL，所以 decoder 的缺陷会让整个 timeline 的摄取停住。
      - 已在 v19 的 `neon_local` 上验证：`pgbench` 执行 `SELECT ... FOR SHARE`（24 个客户端），生成了跨越 offsets 和 members 段边界的 5.5 万个 multixact；`VACUUM FREEZE`（包括 template0）截掉了 0 号段，之后 pageserver 的 basebackup 只含剩余的段；每次重启 endpoint 后数据都能读回。同样的测试在 v17 上通过。

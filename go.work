@@ -10,5 +10,6 @@ use (
 	./libs/neon
 	./libs/pgident
 	./libs/proto
+	./libs/runtime/docker
 	./libs/store
 )

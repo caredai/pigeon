@@ -11,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -218,10 +220,37 @@ type TimelineInfo struct {
 	PgVersion          int                 `json:"pg_version"`
 }
 
+// CreatedTimeline is models::TimelineCreateResponseStorcon
+// (libs/pageserver_api/src/models.rs): the pageserver's TimelineInfo,
+// flattened, plus the safekeepers storage_controller placed the timeline
+// on.
+type CreatedTimeline struct {
+	TimelineInfo
+	// Safekeepers is null unless storage_controller runs with
+	// --timelines-onto-safekeepers (or the create was read-only or an
+	// import): storage_controller/src/service.rs tenant_timeline_create.
+	Safekeepers *SafekeepersInfo `json:"safekeepers"`
+}
+
+// SafekeepersInfo is models::SafekeepersInfo.
+type SafekeepersInfo struct {
+	TenantID    string               `json:"tenant_id"`
+	TimelineID  string               `json:"timeline_id"`
+	Generation  uint32               `json:"generation"`
+	Safekeepers []SafekeeperHostname `json:"safekeepers"`
+}
+
+// SafekeeperHostname is models::SafekeeperInfo: a member's node ID and a
+// hostname for debugging (not an address computes can use).
+type SafekeeperHostname struct {
+	ID       uint64 `json:"id"`
+	Hostname string `json:"hostname"`
+}
+
 // CreateTimeline creates a timeline (POST /v1/tenant/:tenant_id/timeline).
 // Repeating a create with the same parameters returns the existing
 // timeline, so the call is safe to retry.
-func (c *Client) CreateTimeline(ctx context.Context, tenant pgident.TenantID, r CreateTimelineRequest) (*TimelineInfo, error) {
+func (c *Client) CreateTimeline(ctx context.Context, tenant pgident.TenantID, r CreateTimelineRequest) (*CreatedTimeline, error) {
 	req := map[string]any{"new_timeline_id": r.NewTimelineID.String()}
 	if !r.AncestorTimelineID.IsZero() {
 		req["ancestor_timeline_id"] = r.AncestorTimelineID.String()
@@ -237,11 +266,11 @@ func (c *Client) CreateTimeline(ctx context.Context, tenant pgident.TenantID, r 
 		}
 		req["pg_version"] = r.PgVersion
 	}
-	var info TimelineInfo
-	if err := c.do(ctx, http.MethodPost, "/v1/tenant/"+tenant.String()+"/timeline", ScopePageServerAPI, req, &info); err != nil {
+	var created CreatedTimeline
+	if err := c.do(ctx, http.MethodPost, "/v1/tenant/"+tenant.String()+"/timeline", ScopePageServerAPI, req, &created); err != nil {
 		return nil, err
 	}
-	return &info, nil
+	return &created, nil
 }
 
 func timelinePath(tenant pgident.TenantID, timeline pgident.TimelineID) string {
@@ -365,6 +394,38 @@ func (c *Client) GetSafekeeper(ctx context.Context, id uint64) (*Safekeeper, err
 		return nil, err
 	}
 	return &sk, nil
+}
+
+// SafekeeperAddr returns the libpq address (host:port) computes use to
+// reach sk.
+func SafekeeperAddr(sk *Safekeeper) (string, error) {
+	if sk.Host == "" || sk.Port <= 0 || sk.Port > 65535 {
+		return "", fmt.Errorf("safekeeper %d has no libpq address", sk.ID)
+	}
+	return net.JoinHostPort(sk.Host, strconv.Itoa(int(sk.Port))), nil
+}
+
+// TimelineLocation is safekeeper_api::models::TimelineLocateResponse
+// (libs/safekeeper_api/src/models.rs): the membership storage_controller
+// has stored for a timeline. NewSkSet is set while a migration is under
+// way; the generation is a u32 (membership.rs SafekeeperGeneration).
+type TimelineLocation struct {
+	Generation uint32   `json:"generation"`
+	SkSet      []uint64 `json:"sk_set"`
+	NewSkSet   []uint64 `json:"new_sk_set"`
+}
+
+// LocateTimeline reads a timeline's safekeeper membership
+// (GET /debug/v1/tenant/:tenant_id/timeline/:timeline_id/locate, Admin
+// scope: storage_controller/src/http.rs handle_tenant_timeline_locate,
+// service/safekeeper_service.rs tenant_timeline_locate). A timeline
+// storage_controller does not manage on safekeepers answers 404.
+func (c *Client) LocateTimeline(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) (*TimelineLocation, error) {
+	var loc TimelineLocation
+	if err := c.do(ctx, http.MethodGet, "/debug"+timelinePath(tenant, timeline)+"/locate", ScopeAdmin, nil, &loc); err != nil {
+		return nil, err
+	}
+	return &loc, nil
 }
 
 // GetNode describes a pageserver (GET /control/v1/node/:node_id, Infra

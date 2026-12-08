@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -34,11 +38,24 @@ type fakeStorcon struct {
 	head       pgident.Lsn
 	deleteBusy int
 	failWith   int
+
+	// With onto set, the fake places created timelines on safekeepers as
+	// --timelines-onto-safekeepers does: the first create stores members
+	// at generation 1, and every successful create answers with a freshly
+	// picked list (pick), not the stored one.
+	onto        bool
+	pick        []uint64
+	members     map[string]*TimelineLocation
+	safekeepers map[uint64]Safekeeper
+	locates     int
 }
 
 func newFakeStorcon(t *testing.T) (*Storage, *fakeStorcon) {
 	t.Helper()
-	f := &fakeStorcon{tenants: map[string]map[string]any{}, timelines: map[string]map[string]*fakeTimeline{}, head: 0x1000000}
+	f := &fakeStorcon{
+		tenants: map[string]map[string]any{}, timelines: map[string]map[string]*fakeTimeline{}, head: 0x1000000,
+		members: map[string]*TimelineLocation{}, safekeepers: map[uint64]Safekeeper{},
+	}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	return NewStorage(&Client{BaseURL: srv.URL}), f
@@ -57,6 +74,24 @@ func (f *fakeStorcon) info(tenant, id string, tl *fakeTimeline) map[string]any {
 	}
 }
 
+// created answers a successful create: TimelineCreateResponseStorcon.
+func (f *fakeStorcon) created(tenant, id string, tl *fakeTimeline) map[string]any {
+	resp := f.info(tenant, id, tl)
+	if !f.onto {
+		resp["safekeepers"] = nil
+		return resp
+	}
+	if _, ok := f.members[id]; !ok {
+		f.members[id] = &TimelineLocation{Generation: 1, SkSet: slices.Clone(f.pick)}
+	}
+	var list []map[string]any
+	for _, sk := range f.pick {
+		list = append(list, map[string]any{"id": sk, "hostname": fmt.Sprintf("sk-%d", sk)})
+	}
+	resp["safekeepers"] = map[string]any{"tenant_id": tenant, "timeline_id": id, "generation": f.members[id].Generation, "safekeepers": list}
+	return resp
+}
+
 func (f *fakeStorcon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -69,6 +104,22 @@ func (f *fakeStorcon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	notFound := func() { writeJSON(w, 404, map[string]string{"msg": "not found"}) }
 	switch {
+	case r.Method == "GET" && len(parts) == 7 && parts[0] == "debug" && parts[6] == "locate":
+		f.locates++
+		loc, ok := f.members[parts[5]]
+		if !ok {
+			notFound()
+			return
+		}
+		writeJSON(w, 200, loc)
+	case r.Method == "GET" && len(parts) == 4 && parts[0] == "control" && parts[2] == "safekeeper":
+		id, _ := strconv.ParseUint(parts[3], 10, 64)
+		sk, ok := f.safekeepers[id]
+		if !ok {
+			notFound()
+			return
+		}
+		writeJSON(w, 200, sk)
 	case r.Method == "POST" && len(parts) == 2:
 		id := body["new_tenant_id"].(string)
 		if _, ok := f.tenants[id]; !ok {
@@ -134,11 +185,11 @@ func (f *fakeStorcon) timeline(w http.ResponseWriter, r *http.Request, parts []s
 				writeJSON(w, 409, map[string]string{"msg": "timeline already exists with different parameters"})
 				return
 			}
-			writeJSON(w, 201, f.info(parts[2], id, got))
+			writeJSON(w, 201, f.created(parts[2], id, got))
 			return
 		}
 		tls[id] = want
-		writeJSON(w, 201, f.info(parts[2], id, want))
+		writeJSON(w, 201, f.created(parts[2], id, want))
 	case r.Method == "GET" && len(parts) == 5:
 		tl, ok := tls[parts[4]]
 		if !ok {
@@ -258,6 +309,65 @@ func TestStorageTimelines(t *testing.T) {
 	f.failWith = 503
 	if _, err := s.CreateTimeline(ctx, tenant, child); !IsRetryable(err) || errors.Is(err, core.ErrStorageRejected) {
 		t.Fatalf("503: %v", err)
+	}
+}
+
+func TestStorageTimelineSafekeepers(t *testing.T) {
+	s, f := newFakeStorcon(t)
+	ctx := context.Background()
+	if err := s.CreateTenant(ctx, tenant, core.TenantConfig{HistoryRetention: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	// Without --timelines-onto-safekeepers: no safekeepers, no locate.
+	root := core.TimelineSpec{ID: parent, PgVersion: 19}
+	got, err := s.CreateTimeline(ctx, tenant, root)
+	if err != nil || got.Safekeepers != nil || f.locates != 0 {
+		t.Fatalf("%+v %v (%d locates)", got, err, f.locates)
+	}
+
+	f.onto, f.pick = true, []uint64{3, 1, 2}
+	for id := uint64(1); id <= 5; id++ {
+		f.safekeepers[id] = Safekeeper{ID: id, Host: fmt.Sprintf("sk-%d", id), Port: 5454, HTTPPort: 7676}
+	}
+	addrs := func(ids ...uint64) []core.TimelineSafekeeper {
+		var out []core.TimelineSafekeeper
+		for _, id := range ids {
+			out = append(out, core.TimelineSafekeeper{NodeID: id, Addr: fmt.Sprintf("sk-%d:5454", id)})
+		}
+		return out
+	}
+	child := core.TimelineSpec{ID: timeline, AncestorTimelineID: parent}
+	got, err = s.CreateTimeline(ctx, tenant, child)
+	if err != nil || got.Safekeepers == nil || got.Safekeepers.Generation != 1 ||
+		got.Safekeepers.TenantID != tenant || got.Safekeepers.TimelineID != timeline ||
+		!reflect.DeepEqual(got.Safekeepers.Safekeepers, addrs(1, 2, 3)) {
+		t.Fatalf("%+v %v", got.Safekeepers, err)
+	}
+
+	// A retry reports the stored membership, not the list in the answer:
+	// here a migration to {2,3,4} is under way at generation 2.
+	f.pick = []uint64{1, 4, 5}
+	f.members[timeline.String()] = &TimelineLocation{Generation: 2, SkSet: []uint64{1, 2, 3}, NewSkSet: []uint64{2, 3, 4}}
+	got, err = s.CreateTimeline(ctx, tenant, child)
+	if err != nil || got.Safekeepers.Generation != 2 || !reflect.DeepEqual(got.Safekeepers.Safekeepers, addrs(1, 2, 3, 4)) {
+		t.Fatalf("retry: %+v %v", got.Safekeepers, err)
+	}
+
+	// A branch-from-head retry after the head moved conflicts; it is
+	// repeated at the resolved branch point, so the safekeeper step runs.
+	f.head = 0x2000000
+	f.members[timeline.String()] = &TimelineLocation{Generation: 3, SkSet: []uint64{2, 3, 4}}
+	got, err = s.CreateTimeline(ctx, tenant, child)
+	if err != nil || got.AncestorLsn != 0x1000000 || got.Safekeepers.Generation != 3 ||
+		!reflect.DeepEqual(got.Safekeepers.Safekeepers, addrs(2, 3, 4)) {
+		t.Fatalf("head retry: %+v %v", got, err)
+	}
+
+	// An unknown member is a retryable failure.
+	delete(f.safekeepers, 4)
+	_, err = s.CreateTimeline(ctx, tenant, child)
+	if err == nil || errors.Is(err, core.ErrStorageRejected) || errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrInvalidArgument) {
+		t.Fatalf("unknown safekeeper: %v", err)
 	}
 }
 

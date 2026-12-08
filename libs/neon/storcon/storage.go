@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,11 +84,39 @@ func (s *Storage) DeleteTenant(ctx context.Context, tenant pgident.TenantID) err
 	return nil
 }
 
-// CreateTimeline implements core.Storage.
+// CreateTimeline implements core.Storage. It also reports the safekeepers
+// storage_controller placed the timeline on.
+//
+// storage_controller creates the timeline on the pageservers first and
+// then, only when it runs with --timelines-onto-safekeepers, on
+// safekeepers (storage_controller/src/service.rs tenant_timeline_create).
+// Its answer, models::TimelineCreateResponseStorcon
+// (libs/pageserver_api/src/models.rs), then carries
+// safekeepers: {tenant_id, timeline_id, generation, safekeepers: [{id,
+// hostname}]}; without the flag it is null and Safekeepers stays nil.
+// Pigeon does not take the list from that answer: on a repeated create,
+// tenant_timeline_create_safekeepers
+// (src/service/safekeeper_service.rs) keeps the membership it stored the
+// first time (and its generation, which a migration may have raised) but
+// returns a freshly picked list, which can differ. So when the answer
+// names safekeepers, CreateTimeline reads the stored membership with
+// LocateTimeline, takes sk_set together with new_sk_set during a migration
+// (the joint configuration, as notify-safekeepers sends it), and looks up
+// each member's libpq address.
+//
+// A branch-from-head retry that conflicts because the ancestor moved on
+// is repeated with the branch point the timeline resolved to, which
+// matches the pageserver's idempotency key
+// (pageserver/src/tenant.rs branch_timeline_impl): storage_controller
+// stops at a pageserver conflict before its safekeeper step, so only a
+// successful create guarantees that step ran.
+//
+// Verified against neon b4ca0cb8a on 2026-12-08.
 func (s *Storage) CreateTimeline(ctx context.Context, tenant pgident.TenantID, t core.TimelineSpec) (core.StorageTimeline, error) {
-	info, err := s.Client.CreateTimeline(ctx, tenant, CreateTimelineRequest{
+	req := CreateTimelineRequest{
 		NewTimelineID: t.ID, AncestorTimelineID: t.AncestorTimelineID, AncestorStartLsn: t.AncestorLsn, PgVersion: t.PgVersion,
-	})
+	}
+	created, err := s.Client.CreateTimeline(ctx, tenant, req)
 	if IsConflict(err) {
 		existing, gerr := s.Client.GetTimeline(ctx, tenant, t.ID)
 		if gerr != nil {
@@ -97,16 +126,60 @@ func (s *Storage) CreateTimeline(ctx context.Context, tenant pgident.TenantID, t
 		if why := mismatch(t, existing); why != "" {
 			return core.StorageTimeline{}, fmt.Errorf("%w: timeline %s exists with %s: %w", core.ErrStorageRejected, t.ID, why, err)
 		}
-		info, err = existing, nil
+		if req.AncestorTimelineID.IsZero() || req.AncestorStartLsn.IsValid() || existing.AncestorLsn == nil {
+			// A matching create should not conflict; ask again later.
+			return core.StorageTimeline{}, fmt.Errorf("storcon: timeline %s matches the request but its create conflicts: %w", t.ID, err)
+		}
+		req.AncestorStartLsn = *existing.AncestorLsn
+		created, err = s.Client.CreateTimeline(ctx, tenant, req)
 	}
 	if err != nil {
 		return core.StorageTimeline{}, mapErr(err)
 	}
-	st := core.StorageTimeline{ID: info.TimelineID, LastRecordLsn: info.LastRecordLsn}
-	if info.AncestorLsn != nil {
-		st.AncestorLsn = *info.AncestorLsn
+	st := core.StorageTimeline{ID: created.TimelineID, LastRecordLsn: created.LastRecordLsn}
+	if created.AncestorLsn != nil {
+		st.AncestorLsn = *created.AncestorLsn
+	}
+	if created.Safekeepers != nil && len(created.Safekeepers.Safekeepers) > 0 {
+		ts, err := s.timelineSafekeepers(ctx, tenant, t.ID)
+		if err != nil {
+			return core.StorageTimeline{}, fmt.Errorf("storcon: timeline %s: %w", t.ID, err)
+		}
+		st.Safekeepers = ts
 	}
 	return st, nil
+}
+
+// timelineSafekeepers reads the safekeeper membership storage_controller
+// stored for a timeline and resolves each member's libpq address. Every
+// failure is retryable: storage_controller has just reported the
+// timeline on safekeepers.
+func (s *Storage) timelineSafekeepers(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) (*core.TimelineSafekeepers, error) {
+	loc, err := s.Client.LocateTimeline(ctx, tenant, timeline)
+	if err != nil {
+		return nil, fmt.Errorf("locate safekeepers: %w", err)
+	}
+	ts := &core.TimelineSafekeepers{TenantID: tenant, TimelineID: timeline, Generation: loc.Generation}
+	seen := map[uint64]bool{}
+	for _, id := range append(slices.Clone(loc.SkSet), loc.NewSkSet...) {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		sk, err := s.Client.GetSafekeeper(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("look up safekeeper %d: %w", id, err)
+		}
+		addr, err := SafekeeperAddr(sk)
+		if err != nil {
+			return nil, err
+		}
+		ts.Safekeepers = append(ts.Safekeepers, core.TimelineSafekeeper{NodeID: id, Addr: addr})
+	}
+	if err := ts.Validate(); err != nil {
+		return nil, fmt.Errorf("located safekeepers: %s", err.Error()) // not core.ErrInvalidArgument: stays retryable
+	}
+	return ts, nil
 }
 
 // mismatch says how an existing timeline differs from the requested one, or

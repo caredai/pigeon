@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,7 +92,19 @@ func TestCreateTimeline(t *testing.T) {
 	if rec.path != "/v1/tenant/"+tenant.String()+"/timeline" || !reflect.DeepEqual(rec.body, want) {
 		t.Fatalf("%+v", rec)
 	}
-	if *got.AncestorTimelineID != parent || *got.AncestorLsn != 0x1696A20 || got.PgVersion != 19 {
+	if *got.AncestorTimelineID != parent || *got.AncestorLsn != 0x1696A20 || got.PgVersion != 19 || got.Safekeepers != nil {
+		t.Fatalf("%+v", got)
+	}
+
+	// TimelineCreateResponseStorcon with --timelines-onto-safekeepers.
+	c, _ = server(t, 201, strings.TrimSuffix(info, "}")+`,"safekeepers":{"tenant_id":"1a2b3344556677881122334455667788",
+		"timeline_id":"aa223344556677881122334455667788","generation":1,"safekeepers":[{"id":1,"hostname":"sk-1"},{"id":2,"hostname":"sk-2"}]}}`)
+	got, err = c.CreateTimeline(context.Background(), tenant, CreateTimelineRequest{NewTimelineID: timeline, AncestorTimelineID: parent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Safekeepers == nil || got.Safekeepers.Generation != 1 ||
+		!reflect.DeepEqual(got.Safekeepers.Safekeepers, []SafekeeperHostname{{1, "sk-1"}, {2, "sk-2"}}) || *got.AncestorLsn != 0x1696A20 {
 		t.Fatalf("%+v", got)
 	}
 
@@ -199,6 +212,45 @@ func TestGetSafekeeper(t *testing.T) {
 	}
 	if _, err := c.GetSafekeeper(context.Background(), 4); err == nil {
 		t.Fatal("unknown safekeeper")
+	}
+}
+
+func TestLocateTimeline(t *testing.T) {
+	var scope Scope
+	path := "/debug/v1/tenant/" + tenant.String() + "/timeline/" + timeline.String() + "/locate"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		// TimelineLocateResponse as storage_controller encodes it.
+		_, _ = io.WriteString(w, `{"generation":3,"sk_set":[1,2,3],"new_sk_set":[2,3,4]}`)
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{BaseURL: srv.URL, Tokens: scopeRecorder{&scope}}
+	loc, err := c.LocateTimeline(context.Background(), tenant, timeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scope != ScopeAdmin || !reflect.DeepEqual(*loc, TimelineLocation{Generation: 3, SkSet: []uint64{1, 2, 3}, NewSkSet: []uint64{2, 3, 4}}) {
+		t.Fatalf("%s %+v", scope, loc)
+	}
+	if _, err := c.LocateTimeline(context.Background(), tenant, parent); !IsNotFound(err) {
+		t.Fatalf("unmanaged timeline: %v", err)
+	}
+}
+
+func TestSafekeeperAddr(t *testing.T) {
+	if a, err := SafekeeperAddr(&Safekeeper{ID: 1, Host: "sk-1", Port: 5454}); err != nil || a != "sk-1:5454" {
+		t.Fatalf("%q %v", a, err)
+	}
+	if a, err := SafekeeperAddr(&Safekeeper{ID: 1, Host: "fd00::1", Port: 5454}); err != nil || a != "[fd00::1]:5454" {
+		t.Fatalf("%q %v", a, err)
+	}
+	for _, sk := range []Safekeeper{{ID: 1, Port: 5454}, {ID: 1, Host: "sk-1"}, {ID: 1, Host: "sk-1", Port: 70000}} {
+		if _, err := SafekeeperAddr(&sk); err == nil {
+			t.Fatalf("%+v", sk)
+		}
 	}
 }
 

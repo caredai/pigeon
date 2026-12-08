@@ -26,7 +26,9 @@ type Storage interface {
 	DeleteTenant(ctx context.Context, tenant pgident.TenantID) error
 	// CreateTimeline creates a timeline, or returns the existing one if it
 	// was created with the same parameters. A timeline with the same ID
-	// and other parameters wraps ErrStorageRejected.
+	// and other parameters wraps ErrStorageRejected. A repeat reports the
+	// safekeeper set storage holds now, which may be newer than the one
+	// the first call reported.
 	CreateTimeline(ctx context.Context, tenant pgident.TenantID, t TimelineSpec) (StorageTimeline, error)
 	// DeleteTimeline deletes a timeline; deleting one that does not exist
 	// (or whose tenant does not) succeeds. Storage refuses a timeline that
@@ -63,6 +65,11 @@ type StorageTimeline struct {
 	// AncestorLsn is the branch point; zero for a root timeline.
 	AncestorLsn   pgident.Lsn
 	LastRecordLsn pgident.Lsn
+	// Safekeepers is the safekeeper set storage placed the timeline on,
+	// or nil when storage does not place timelines on safekeepers itself
+	// (storage_controller without --timelines-onto-safekeepers); computes
+	// then fall back to the statically configured safekeepers.
+	Safekeepers *TimelineSafekeepers
 }
 
 // HistoryReader answers read-only questions about a timeline's history.

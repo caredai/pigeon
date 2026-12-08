@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"strconv"
 
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
@@ -76,12 +74,11 @@ func (h *Handler) safekeepers(ctx context.Context, req *storcon.NotifySafekeeper
 		if err != nil {
 			return ts, fmt.Errorf("look up safekeeper %d: %w", s.ID, err)
 		}
-		if sk.Host == "" || sk.Port <= 0 || sk.Port > 65535 {
-			return ts, fmt.Errorf("safekeeper %d has no libpq address", s.ID)
+		addr, err := storcon.SafekeeperAddr(sk)
+		if err != nil {
+			return ts, err
 		}
-		ts.Safekeepers = append(ts.Safekeepers, core.TimelineSafekeeper{
-			NodeID: s.ID, Addr: net.JoinHostPort(sk.Host, strconv.Itoa(int(sk.Port))),
-		})
+		ts.Safekeepers = append(ts.Safekeepers, core.TimelineSafekeeper{NodeID: s.ID, Addr: addr})
 	}
 	return ts, nil
 }

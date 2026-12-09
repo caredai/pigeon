@@ -65,6 +65,9 @@
 #                             bundles of the compute image's build, e.g.
 #                             https://pigeon-assets.cared.dev/extensions and
 #                             .../extensions/<BUILD_TAG>/amd64/v19/ext_index.json
+#   WEBHOOK_SINK_PORT         (8090) host port of the webhook-sink service
+#   PIGEON_WEBHOOK_SECRET     (a fixed development secret) shared by Pigeon
+#                             and webhook-sink
 #
 # The third-party images (postgres:17, valkey/valkey:8, rustfs/rustfs,
 # arigaio/atlas, and postgrest/postgrest:v16.7 for the Data API) must also be present locally; --pull never does not fetch
@@ -546,12 +549,35 @@ services:
       PIGEON_DATA_API_PROXY_ADDR: proxy:4432
       PIGEON_DATA_API_PROXY_SSLMODE: require
       PIGEON_DATA_API_ALLOW_INSECURE_JWKS: "true"
+      # Outbound webhooks (operation.status, usage.batch, maintenance.*) go
+      # to the webhook-sink service below. Short intervals so the
+      # end-to-end test sees usage within a minute; the Docker runtime has
+      # no autoscaler-agent, so the worker reports compute usage itself.
+      PIGEON_WEBHOOK_URL: http://webhook-sink:8090/
+      PIGEON_WEBHOOK_SECRET: ${PIGEON_WEBHOOK_SECRET:-whsec_cGlnZW9uLWRldi13ZWJob29rLXNlY3JldC0zMmJ5dGVzIQ==}
+      PIGEON_WEBHOOK_SEND_INTERVAL: 2s
+      PIGEON_USAGE_AGGREGATE_INTERVAL: 15s
+      PIGEON_COMPUTE_USAGE_INTERVAL: 15s
     secrets:
       - signing_key
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     ports:
       - "127.0.0.1:${PIGEON_PORT:-8080}:8080"
+
+  # Development receiver of Pigeon's outbound webhooks (`pigeon
+  # webhook-sink`): it checks each signature with the same secret and
+  # lists what arrived at GET http://127.0.0.1:8090/messages[?type=...].
+  # A fixed development secret: never use it elsewhere.
+  webhook-sink:
+    image: ${PIGEON_IMAGE:-pigeon:dev}
+    pull_policy: never
+    restart: unless-stopped
+    command: ["webhook-sink", "--addr=:8090"]
+    environment:
+      PIGEON_WEBHOOK_SECRET: ${PIGEON_WEBHOOK_SECRET:-whsec_cGlnZW9uLWRldi13ZWJob29rLXNlY3JldC0zMmJ5dGVzIQ==}
+    ports:
+      - "127.0.0.1:${WEBHOOK_SINK_PORT:-8090}:8090"
 
 secrets:
   signing_key:

@@ -27,6 +27,9 @@
 // TestDataAPI enables the Data API with an Ed25519
 // JWKS and checks row-level security per user through the gateway
 // (architecture §4.7); it needs postgrest/postgrest:v16.7 locally.
+// TestWebhooks checks that the stack's webhook-sink receives signed
+// operation.status webhooks of a new project and a usage.batch with its
+// compute usage.
 //
 // The test runs only with PIGEON_TEST_E2E=1, and skips when the Neon
 // storage image or the compute image is not present locally. It never
@@ -70,6 +73,9 @@
 //	PIGEON_E2E_SUSPEND_WAIT    how long to wait for the idle suspend beyond the
 //	                           60 s suspend timeout (5m)
 //	PIGEON_E2E_WAKE_CONNS      concurrent connections for the wake-up (20)
+//	PIGEON_E2E_WEBHOOK_SINK_URL  webhook-sink (http://127.0.0.1:$WEBHOOK_SINK_PORT,
+//	                           port 8090)
+//	PIGEON_E2E_USAGE_WAIT      how long to wait for the usage webhook (3m)
 //
 // The connection URIs use <endpoint_id>.localtest.me, a public name for
 // 127.0.0.1. The test does not resolve it: it dials PIGEON_E2E_PROXY_HOST

@@ -57,7 +57,7 @@ func newRoot(stdout, stderr io.Writer, env lookupEnv, serve, migrate runFunc) *c
 			fmt.Fprintln(cmd.OutOrStdout(), Version)
 		},
 	})
-	root.AddCommand(newServe(stderr, env, serve), newMigrate(stderr, env, migrate), newToken(env))
+	root.AddCommand(newServe(stderr, env, serve), newMigrate(stderr, env, migrate), newToken(env), newWebhookSink(env))
 	return root
 }
 

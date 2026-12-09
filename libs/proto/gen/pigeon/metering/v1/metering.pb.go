@@ -39,6 +39,10 @@ const (
 	Metric_METRIC_HISTORY_BYTES Metric = 4
 	// Bytes the proxy sent to clients of the endpoint (egress).
 	Metric_METRIC_DATA_TRANSFER_BYTES Metric = 5
+	// Logical size of a snapshot's timeline when it was taken: the full
+	// size of the data it holds, as Neon bills a manual snapshot. Scheduled
+	// snapshots are reported at full size too. branch_id is not set.
+	Metric_METRIC_SNAPSHOT_STORAGE_BYTES Metric = 6
 )
 
 // Enum value maps for Metric.
@@ -50,14 +54,16 @@ var (
 		3: "METRIC_CHILD_STORAGE_BYTES",
 		4: "METRIC_HISTORY_BYTES",
 		5: "METRIC_DATA_TRANSFER_BYTES",
+		6: "METRIC_SNAPSHOT_STORAGE_BYTES",
 	}
 	Metric_value = map[string]int32{
-		"METRIC_UNSPECIFIED":         0,
-		"METRIC_COMPUTE_CU_SECONDS":  1,
-		"METRIC_ROOT_STORAGE_BYTES":  2,
-		"METRIC_CHILD_STORAGE_BYTES": 3,
-		"METRIC_HISTORY_BYTES":       4,
-		"METRIC_DATA_TRANSFER_BYTES": 5,
+		"METRIC_UNSPECIFIED":            0,
+		"METRIC_COMPUTE_CU_SECONDS":     1,
+		"METRIC_ROOT_STORAGE_BYTES":     2,
+		"METRIC_CHILD_STORAGE_BYTES":    3,
+		"METRIC_HISTORY_BYTES":          4,
+		"METRIC_DATA_TRANSFER_BYTES":    5,
+		"METRIC_SNAPSHOT_STORAGE_BYTES": 6,
 	}
 )
 
@@ -298,6 +304,9 @@ func (b0 UsageBatch_builder) Build() *UsageBatch {
 // batch, so a receiver sums events and never replaces one. Gauges
 // (ROOT_STORAGE_BYTES, CHILD_STORAGE_BYTES, HISTORY_BYTES) give the size at
 // end_time, the latest the pageserver reported; start_time is unset.
+// SNAPSHOT_STORAGE_BYTES is a gauge too: one per live snapshot of the
+// project whose size is known, at the batch's create_time, in every batch
+// of the project.
 type UsageEvent struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Metric      Metric                 `protobuf:"varint,1,opt,name=metric,enum=pigeon.metering.v1.Metric"`
@@ -307,6 +316,7 @@ type UsageEvent struct {
 	xxx_hidden_StartTime   *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=start_time,json=startTime"`
 	xxx_hidden_EndTime     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=end_time,json=endTime"`
 	xxx_hidden_Value       float64                `protobuf:"fixed64,7,opt,name=value"`
+	xxx_hidden_SnapshotId  *string                `protobuf:"bytes,8,opt,name=snapshot_id,json=snapshotId"`
 	XXX_raceDetectHookData protoimpl.RaceDetectHookData
 	XXX_presence           [1]uint32
 	unknownFields          protoimpl.UnknownFields
@@ -398,24 +408,34 @@ func (x *UsageEvent) GetValue() float64 {
 	return 0
 }
 
+func (x *UsageEvent) GetSnapshotId() string {
+	if x != nil {
+		if x.xxx_hidden_SnapshotId != nil {
+			return *x.xxx_hidden_SnapshotId
+		}
+		return ""
+	}
+	return ""
+}
+
 func (x *UsageEvent) SetMetric(v Metric) {
 	x.xxx_hidden_Metric = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
 }
 
 func (x *UsageEvent) SetBranchId(v string) {
 	x.xxx_hidden_BranchId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
 }
 
 func (x *UsageEvent) SetEndpointId(v string) {
 	x.xxx_hidden_EndpointId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
 }
 
 func (x *UsageEvent) SetTimelineId(v string) {
 	x.xxx_hidden_TimelineId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 8)
 }
 
 func (x *UsageEvent) SetStartTime(v *timestamppb.Timestamp) {
@@ -428,7 +448,12 @@ func (x *UsageEvent) SetEndTime(v *timestamppb.Timestamp) {
 
 func (x *UsageEvent) SetValue(v float64) {
 	x.xxx_hidden_Value = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+}
+
+func (x *UsageEvent) SetSnapshotId(v string) {
+	x.xxx_hidden_SnapshotId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 8)
 }
 
 func (x *UsageEvent) HasMetric() bool {
@@ -480,6 +505,13 @@ func (x *UsageEvent) HasValue() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 6)
 }
 
+func (x *UsageEvent) HasSnapshotId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 7)
+}
+
 func (x *UsageEvent) ClearMetric() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Metric = Metric_METRIC_UNSPECIFIED
@@ -513,6 +545,11 @@ func (x *UsageEvent) ClearValue() {
 	x.xxx_hidden_Value = 0
 }
 
+func (x *UsageEvent) ClearSnapshotId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 7)
+	x.xxx_hidden_SnapshotId = nil
+}
+
 type UsageEvent_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -523,11 +560,14 @@ type UsageEvent_builder struct {
 	BranchId *string
 	// Set for endpoint metrics.
 	EndpointId *string
-	// Set for storage metrics: the timeline the size belongs to.
+	// Set for storage metrics: the timeline the size belongs to (for
+	// SNAPSHOT_STORAGE_BYTES, the snapshot's own timeline).
 	TimelineId *string
 	StartTime  *timestamppb.Timestamp
 	EndTime    *timestamppb.Timestamp
 	Value      *float64
+	// Set for SNAPSHOT_STORAGE_BYTES: the snapshot.
+	SnapshotId *string
 }
 
 func (b0 UsageEvent_builder) Build() *UsageEvent {
@@ -535,26 +575,30 @@ func (b0 UsageEvent_builder) Build() *UsageEvent {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Metric != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
 		x.xxx_hidden_Metric = *b.Metric
 	}
 	if b.BranchId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
 		x.xxx_hidden_BranchId = b.BranchId
 	}
 	if b.EndpointId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
 		x.xxx_hidden_EndpointId = b.EndpointId
 	}
 	if b.TimelineId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 8)
 		x.xxx_hidden_TimelineId = b.TimelineId
 	}
 	x.xxx_hidden_StartTime = b.StartTime
 	x.xxx_hidden_EndTime = b.EndTime
 	if b.Value != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
 		x.xxx_hidden_Value = *b.Value
+	}
+	if b.SnapshotId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 8)
+		x.xxx_hidden_SnapshotId = b.SnapshotId
 	}
 	return m0
 }
@@ -862,7 +906,7 @@ const file_pigeon_metering_v1_metering_proto_rawDesc = "" +
 	"project_id\x18\x02 \x01(\tR\tprojectId\x12;\n" +
 	"\vcreate_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"createTime\x126\n" +
-	"\x06events\x18\x04 \x03(\v2\x1e.pigeon.metering.v1.UsageEventR\x06events\"\xa7\x02\n" +
+	"\x06events\x18\x04 \x03(\v2\x1e.pigeon.metering.v1.UsageEventR\x06events\"\xc8\x02\n" +
 	"\n" +
 	"UsageEvent\x122\n" +
 	"\x06metric\x18\x01 \x01(\x0e2\x1a.pigeon.metering.v1.MetricR\x06metric\x12\x1b\n" +
@@ -874,7 +918,9 @@ const file_pigeon_metering_v1_metering_proto_rawDesc = "" +
 	"\n" +
 	"start_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tstartTime\x125\n" +
 	"\bend_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12\x14\n" +
-	"\x05value\x18\a \x01(\x01R\x05value\"\xd0\x01\n" +
+	"\x05value\x18\a \x01(\x01R\x05value\x12\x1f\n" +
+	"\vsnapshot_id\x18\b \x01(\tR\n" +
+	"snapshotId\"\xd0\x01\n" +
 	"\x14MaintenanceScheduled\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12?\n" +
@@ -890,14 +936,15 @@ const file_pigeon_metering_v1_metering_proto_rawDesc = "" +
 	"\x12REASON_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11REASON_NOT_NEEDED\x10\x01\x12\x19\n" +
 	"\x15REASON_WINDOW_CHANGED\x10\x02\x12\x18\n" +
-	"\x14REASON_WINDOW_MISSED\x10\x03*\xb8\x01\n" +
+	"\x14REASON_WINDOW_MISSED\x10\x03*\xdb\x01\n" +
 	"\x06Metric\x12\x16\n" +
 	"\x12METRIC_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19METRIC_COMPUTE_CU_SECONDS\x10\x01\x12\x1d\n" +
 	"\x19METRIC_ROOT_STORAGE_BYTES\x10\x02\x12\x1e\n" +
 	"\x1aMETRIC_CHILD_STORAGE_BYTES\x10\x03\x12\x18\n" +
 	"\x14METRIC_HISTORY_BYTES\x10\x04\x12\x1e\n" +
-	"\x1aMETRIC_DATA_TRANSFER_BYTES\x10\x05B\xd9\x01\n" +
+	"\x1aMETRIC_DATA_TRANSFER_BYTES\x10\x05\x12!\n" +
+	"\x1dMETRIC_SNAPSHOT_STORAGE_BYTES\x10\x06B\xd9\x01\n" +
 	"\x16com.pigeon.metering.v1B\rMeteringProtoP\x01ZFgithub.com/caredai/pigeon/libs/proto/gen/pigeon/metering/v1;meteringv1\xa2\x02\x03PMX\xaa\x02\x12Pigeon.Metering.V1\xca\x02\x12Pigeon\\Metering\\V1\xe2\x02\x1ePigeon\\Metering\\V1\\GPBMetadata\xea\x02\x14Pigeon::Metering::V1b\beditionsp\xe8\a"
 
 var file_pigeon_metering_v1_metering_proto_enumTypes = make([]protoimpl.EnumInfo, 2)

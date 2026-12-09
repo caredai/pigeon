@@ -305,6 +305,108 @@ func TestIngestAndAggregate(t *testing.T) {
 	}
 }
 
+// TestAggregateSnapshotStorage: each batch of a project carries one
+// SNAPSHOT_STORAGE_BYTES gauge per live snapshot with a known size; a
+// project without other usage in the run gets no batch.
+func TestAggregateSnapshotStorage(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	clock := time.Date(2026, 12, 8, 11, 0, 0, 0, time.UTC)
+	// Another project with a root branch, in the same store.
+	other := core.Project{ID: uuid.NewV7().String(), Name: "q", TenantID: pgident.NewTenantID(), PgVersion: 17, CreatedAt: clock, UpdatedAt: clock}
+	otherTL := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: other.ID, CreatedAt: clock}
+	otherRoot := core.Branch{ID: uuid.NewV7().String(), ProjectID: other.ID, Name: "main", CurrentTimelineID: otherTL.ID, CreatedAt: clock, UpdatedAt: clock}
+	if err := f.store.InTx(ctx, func(tx core.Tx) error {
+		if err := tx.CreateProject(ctx, &other); err != nil {
+			return err
+		}
+		if err := tx.CreateTimeline(ctx, &otherTL); err != nil {
+			return err
+		}
+		return tx.CreateBranch(ctx, &otherRoot)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func(root core.Branch, name string, size int64, deleted bool) core.Snapshot {
+		t.Helper()
+		tl := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: root.ProjectID, AncestorTimelineID: root.CurrentTimelineID, AncestorLsn: 1 << 24, CreatedAt: clock}
+		op := core.Operation{
+			ID: uuid.NewV7().String(), ProjectID: root.ProjectID, BranchID: root.ID, Action: core.ActionCreateSnapshot,
+			Status: core.OperationScheduling, CreatedAt: clock, UpdatedAt: clock,
+		}
+		sn := core.Snapshot{
+			ID: uuid.NewV7().String(), ProjectID: root.ProjectID, Name: name, SourceBranchID: root.ID,
+			TimelineID: tl.ID, OperationID: op.ID, CreatedAt: clock, UpdatedAt: clock,
+		}
+		err := f.store.InTx(ctx, func(tx core.Tx) error {
+			if err := tx.CreateTimeline(ctx, &tl); err != nil {
+				return err
+			}
+			if err := tx.CreateOperation(ctx, &op); err != nil {
+				return err
+			}
+			if err := tx.CreateSnapshot(ctx, &sn); err != nil {
+				return err
+			}
+			if size >= 0 {
+				if err := tx.SetSnapshotLogicalSize(ctx, sn.ID, size); err != nil {
+					return err
+				}
+			}
+			if deleted {
+				return tx.SoftDeleteSnapshot(ctx, sn.ID, "", clock)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sn
+	}
+	known := snapshot(f.root, "known", 7<<30, false)
+	snapshot(f.root, "unknown", -1, false)
+	snapshot(f.root, "deleted", 1<<30, true)
+	// The other project has a snapshot but no usage in the run.
+	snapshot(otherRoot, "idle", 3<<30, false)
+
+	err := f.store.InTx(ctx, func(tx core.Tx) error {
+		_, err := tx.InsertUsageSamples(ctx, []core.UsageSample{{
+			Source: core.UsageSourcePageserver, IdempotencyKey: "s1", Metric: core.MetricTimelineLogicalSize,
+			Tenant: f.project.TenantID, Timeline: f.rootTL, At: clock.Add(-time.Minute), Value: 1000,
+		}}, clock)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Second)
+	agg, err := metering.NewAggregator(metering.AggregatorConfig{Store: f.store, Now: func() time.Time { return clock }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := agg.Run(ctx); err != nil || n != 1 {
+		t.Fatalf("run: %d %v", n, err)
+	}
+	msgs := f.store.WebhookMessages()
+	if len(msgs) != 1 {
+		t.Fatalf("%d messages, want 1", len(msgs))
+	}
+	b := decode(t, msgs[0])
+	if b.GetProjectId() != f.project.ID {
+		t.Fatalf("project %s", b.GetProjectId())
+	}
+	ev := b.GetEvents()
+	if len(ev) != 2 || ev[0].GetMetric() != meteringv1.Metric_METRIC_ROOT_STORAGE_BYTES {
+		t.Fatalf("events %v", ev)
+	}
+	s := ev[1]
+	if s.GetMetric() != meteringv1.Metric_METRIC_SNAPSHOT_STORAGE_BYTES || s.GetValue() != 7<<30 ||
+		s.GetSnapshotId() != known.ID || s.GetTimelineId() != known.TimelineID.String() || s.HasBranchId() ||
+		s.HasStartTime() || !s.GetEndTime().AsTime().Equal(clock) {
+		t.Fatalf("snapshot event %v", s)
+	}
+}
+
 func TestAggregateChildWithoutLogicalSize(t *testing.T) {
 	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	tl := pgident.NewTimelineID()

@@ -133,6 +133,28 @@ func storageEvents(gauges map[gaugeKey]core.UsageSample) []*meteringv1.UsageEven
 	return events
 }
 
+// AddSnapshotStorage appends to each project's events a
+// SNAPSHOT_STORAGE_BYTES gauge at time at for each of its snapshots in
+// sizes, keeping the order of Aggregate. Projects without events get none:
+// snapshot storage rides along in the batches a project gets anyway.
+func AddSnapshotStorage(perProject map[string][]*meteringv1.UsageEvent, sizes []core.SnapshotSize, at time.Time) {
+	touched := map[string]bool{}
+	for _, sz := range sizes {
+		events, ok := perProject[sz.ProjectID]
+		if !ok {
+			continue
+		}
+		e := newEvent(usageKey{metric: meteringv1.Metric_METRIC_SNAPSHOT_STORAGE_BYTES, timeline: sz.TimelineID.String()},
+			time.Time{}, at, float64(sz.Bytes))
+		e.SetSnapshotId(sz.SnapshotID)
+		perProject[sz.ProjectID] = append(events, e)
+		touched[sz.ProjectID] = true
+	}
+	for id := range touched {
+		slices.SortFunc(perProject[id], compareEvents)
+	}
+}
+
 func gauge(metric meteringv1.Metric, s core.UsageSample, value float64) *meteringv1.UsageEvent {
 	return newEvent(usageKey{metric: metric, branchID: s.BranchID, timeline: s.Timeline.String()}, time.Time{}, s.At, value)
 }
@@ -164,6 +186,7 @@ func compareEvents(a, b *meteringv1.UsageEvent) int {
 		cmp.Compare(a.GetBranchId(), b.GetBranchId()),
 		cmp.Compare(a.GetEndpointId(), b.GetEndpointId()),
 		cmp.Compare(a.GetTimelineId(), b.GetTimelineId()),
+		cmp.Compare(a.GetSnapshotId(), b.GetSnapshotId()),
 	)
 }
 

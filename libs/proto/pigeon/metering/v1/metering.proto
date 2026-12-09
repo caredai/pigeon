@@ -29,6 +29,9 @@ message UsageBatch {
 // batch, so a receiver sums events and never replaces one. Gauges
 // (ROOT_STORAGE_BYTES, CHILD_STORAGE_BYTES, HISTORY_BYTES) give the size at
 // end_time, the latest the pageserver reported; start_time is unset.
+// SNAPSHOT_STORAGE_BYTES is a gauge too: one per live snapshot of the
+// project whose size is known, at the batch's create_time, in every batch
+// of the project.
 message UsageEvent {
   Metric metric = 1;
   // Set for branch metrics, and for endpoint metrics with the endpoint's
@@ -37,11 +40,14 @@ message UsageEvent {
   string branch_id = 2;
   // Set for endpoint metrics.
   string endpoint_id = 3;
-  // Set for storage metrics: the timeline the size belongs to.
+  // Set for storage metrics: the timeline the size belongs to (for
+  // SNAPSHOT_STORAGE_BYTES, the snapshot's own timeline).
   string timeline_id = 4;
   google.protobuf.Timestamp start_time = 5;
   google.protobuf.Timestamp end_time = 6;
   double value = 7;
+  // Set for SNAPSHOT_STORAGE_BYTES: the snapshot.
+  string snapshot_id = 8;
 }
 
 enum Metric {
@@ -60,6 +66,10 @@ enum Metric {
   METRIC_HISTORY_BYTES = 4;
   // Bytes the proxy sent to clients of the endpoint (egress).
   METRIC_DATA_TRANSFER_BYTES = 5;
+  // Logical size of a snapshot's timeline when it was taken: the full
+  // size of the data it holds, as Neon bills a manual snapshot. Scheduled
+  // snapshots are reported at full size too. branch_id is not set.
+  METRIC_SNAPSHOT_STORAGE_BYTES = 6;
 }
 
 // MaintenanceScheduled is the data of a maintenance.scheduled webhook

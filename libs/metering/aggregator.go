@@ -104,6 +104,11 @@ func (a *Aggregator) once(ctx context.Context, cutoff time.Time) (batches, claim
 		}
 		now := a.cfg.Now()
 		perProject := Aggregate(samples)
+		sizes, err := tx.ListSnapshotSizes(ctx, slices.Collect(maps.Keys(perProject)))
+		if err != nil {
+			return err
+		}
+		AddSnapshotStorage(perProject, sizes, now)
 		msgs := make([]core.WebhookMessage, 0, len(perProject))
 		for _, project := range slices.Sorted(maps.Keys(perProject)) {
 			m, err := UsageBatchMessage(project, perProject[project], now)

@@ -21,10 +21,11 @@ func TestComputeReporter(t *testing.T) {
 	clock := time.Date(2026, 12, 8, 11, 0, 30, 0, time.UTC)
 	now := func() time.Time { return clock }
 
-	// An endpoint whose current compute runs at 0.25–2 CU.
+	// An endpoint whose current compute runs at 0.25–0.5 CU; the
+	// container gets the maximum.
 	ep := core.Endpoint{
 		ID: "ep-busy-sun-456", ProjectID: f.project.ID, BranchID: f.child.ID, Type: core.EndpointReadWrite,
-		Bounds: computeplan.Bounds{Min: 0.25, Max: 2}, State: core.ComputeActive, Generation: 1, ComputeID: "c-endpoint",
+		Bounds: computeplan.Bounds{Min: 0.25, Max: 0.5}, State: core.ComputeActive, Generation: 1, ComputeID: "c-endpoint",
 		CreatedAt: clock, UpdatedAt: clock,
 	}
 	tt := core.TimeTravelCompute{
@@ -84,8 +85,8 @@ func TestComputeReporter(t *testing.T) {
 	}
 	slices.SortFunc(got, func(a, b sample) int { return strings.Compare(a.start+a.end, b.start+b.end) })
 	want := []sample{
-		{ep.ID, "10:58:00", "10:59:00", 15},
-		{ep.ID, "10:59:00", "11:00:00", 15},
+		{ep.ID, "10:58:00", "10:59:00", 30},
+		{ep.ID, "10:59:00", "11:00:00", 30},
 		{ep.ID, "10:59:30", "11:00:00", 15},
 	}
 	if n != 3 || !slices.Equal(got, want) {
@@ -101,8 +102,8 @@ func TestComputeReporter(t *testing.T) {
 		t.Fatalf("%d samples, want 5", got)
 	}
 
-	// They count as compute on the endpoint: 0.25 CU for 3 minutes plus
-	// 0.5 CU for 1.5 minutes = 90 CU-seconds.
+	// They count as compute on the endpoint: 0.5 CU for 3 minutes plus
+	// 0.5 CU for 1.5 minutes = 135 CU-seconds.
 	agg, err := metering.NewAggregator(metering.AggregatorConfig{Store: f.store, Now: now})
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +118,7 @@ func TestComputeReporter(t *testing.T) {
 	}
 	events := decode(t, msgs[0]).GetEvents()
 	if len(events) != 1 || events[0].GetMetric() != meteringv1.Metric_METRIC_COMPUTE_CU_SECONDS ||
-		events[0].GetEndpointId() != ep.ID || events[0].GetValue() != 90 {
+		events[0].GetEndpointId() != ep.ID || events[0].GetValue() != 135 {
 		t.Fatalf("events %v", events)
 	}
 }

@@ -43,9 +43,10 @@ type ComputeReporterConfig struct {
 // ComputeReporter stands in for the autoscaler-agent on a runtime that has
 // none (Docker): it reports effective_compute_seconds for every running
 // compute into the same usage samples the agent's pushes feed (architecture
-// §5.1 item 6). The runtime does not autoscale, so a compute counts at its
-// minimum CU for the whole time it runs, the size an idle autoscaled
-// compute is billed at; like the agent, it errs toward under-billing.
+// §5.1 item 6). The runtime does not autoscale: a container gets the
+// endpoint's maximum CU (docker.Config.EnforceLimits caps it there), so a
+// compute counts at that size for the whole time it runs, as the agent
+// bills what a VM is allocated.
 //
 // Each run reports, per running compute, the last Lookback closed windows
 // it was running in, clipped to the compute's start. A window is keyed by
@@ -54,7 +55,7 @@ type ComputeReporterConfig struct {
 // stops is not reported.
 //
 // A compute counts when it is the current compute of a live endpoint (at
-// the endpoint's minimum CU) or a Time Travel compute (at its fixed size,
+// the endpoint's maximum CU) or a Time Travel compute (at its fixed size,
 // on its runtime key, which the store resolves to its endpoint). Other
 // computes, such as the temporary ones of anonymization and schema-only
 // branches, resolve to no endpoint and are not counted, as with the agent.
@@ -148,7 +149,7 @@ func computeSize(ctx context.Context, tx core.Tx, c core.ComputeInstance) (compu
 		if e.ID != c.EndpointID {
 			return 0, nil
 		}
-		return e.Bounds.Min, nil
+		return e.Bounds.Max, nil
 	case !errors.Is(err, core.ErrNotFound):
 		return 0, err
 	}

@@ -45,6 +45,7 @@ func TestWebhooks(t *testing.T) {
 	created, err := s.projects.CreateProject(ctx, projectv1.CreateProjectRequest_builder{
 		Name:      proto.String(fmt.Sprintf("e2e-webhooks-%d", time.Now().Unix())),
 		PgVersion: proto.Int32(int32(integer(t, "PIGEON_E2E_PG_VERSION", 19))),
+		Limits:    projectv1.ProjectLimits_builder{MaxCu: proto.Float64(2)}.Build(),
 	}.Build())
 	if err != nil {
 		t.Fatalf("create project: %v", err)
@@ -143,6 +144,7 @@ func TestTelemetryExport(t *testing.T) {
 	created, err := s.projects.CreateProject(ctx, projectv1.CreateProjectRequest_builder{
 		Name:      proto.String(fmt.Sprintf("e2e-telemetry-%d", time.Now().Unix())),
 		PgVersion: proto.Int32(int32(integer(t, "PIGEON_E2E_PG_VERSION", 19))),
+		Limits:    projectv1.ProjectLimits_builder{MaxCu: proto.Float64(2)}.Build(),
 	}.Build())
 	if err != nil {
 		t.Fatalf("create project: %v", err)

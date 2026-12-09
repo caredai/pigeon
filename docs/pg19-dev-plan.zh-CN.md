@@ -76,7 +76,7 @@
 | X4 | **`pg_graphql` / `pg_jsonschema` fork**：在 `pg19` 分支上应用上游 PR #667 和 #111（pgrx 0.20.1），并加上针对我们 `REL_19_STABLE_neon` 的 CI。打 tag `v<上游版本>-caredai.N`。移植 `pg_graphql.patch`（测试期望）。上游发版后弃用 fork | —（CI 需要 P5） | 1 | `cargo pgrx test pg19` 通过；镜像使用该 tag |
 | X5 | **`h3` / `h3_postgis`**：把我们的 `h3-pg` fork 固定到 `main` 上一个已测 PG 19 的 commit，并验证 v19 上的 PostGIS 能支撑 `h3_postgis` | X2（PostGIS） | 0.5 | 测试在 v19 上通过 |
 | X6 | **等待上游的扩展**：`timescaledb` 在 2.33.0 发布后升级；在 v19 上跑 `pg_partman` v5.5.x 的回归 | X1 | 0.5 | 测试通过；否则在能力集中把该扩展标记为不可用 |
-| X7 | **远程扩展包**：发布 `{base}/{BUILD_TAG}/{arch}/19/extensions/{ext}.tar.zst` 和 manifest，并通过 Pigeon 能力 API 暴露可用扩展集 | X2–X6、I1 | 0.5–1 | `compute_ctl` 在 v19 上能按需下载扩展 |
+| X7 | **远程扩展包**：发布 `{base}/{BUILD_TAG}/{arch}/19/extensions/{ext}.tar.zst` 和 manifest，并通过 Pigeon 能力 API 暴露可用扩展集 **进展（2026-12-08）：** compute_ctl 使用的路径是 `{base}/{BUILD_TAG}/{arch}/v19/extensions/{ext}.tar.zst`（`libs/compute_api/src/spec.rs`）。镜像 workflow 运行 `images/extension-repo/build.sh`，它从 compute Dockerfile 的 `*-build` 阶段为每个扩展构建一个包，并写出 `ext_index.json`。base 是 R2 桶 `pigeon`，对外地址 `https://pigeon-assets.cared.dev/extensions`。Pigeon 读取索引（`--remote-ext-index-url`），作为 `remote_extensions` 下发给 v19 compute；两种 runtime 都会传 `--remote-ext-base-url`。未完成：CI 上传 R2 的凭据，以及 capability API。扩展包只包含 `share/extension` 和 `lib`，所以 postgis 和 rdkit 的其他文件仍需在镜像中。 | X2–X6、I1 | 0.5–1 | `compute_ctl` 在 v19 上能按需下载扩展 |
 
 ### 3.4 A — `neon-autoscaling`
 
@@ -90,15 +90,15 @@
 
 | 编号 | 任务 | 依赖 | 工作量 | 验收 |
 | :--- | :--- | :--- | :--- | :--- |
-| I1 | `images/` 流水线：从我们的 `neon` fork 构建 compute、pageserver、safekeeper、proxy 和 storage-controller 镜像，带 `BUILD_TAG`、多架构和 SBOM。先在 Phase 0 产出 v17 镜像，到 X1 时加入 v19 | N1 | 1 | 镜像已发布到我们的镜像仓库 |
-| I2 | `pg_version` 准入：开发期只在内部开关打开时接受 `17`；到 M4 只接受 `19` | M4 | 0.5 | API 校验与 Project 层级和架构文档 §5 一致 |
-| I3 | 在 v19 上跑 Phase 1b 端到端测试套件 | M3、Phase 1b | 0.5–1 | 满足路线图工作流的退出条件 |
+| I1 | `images/` 流水线：从我们的 `neon` fork 构建 compute、pageserver、safekeeper、proxy 和 storage-controller 镜像，带 `BUILD_TAG`、多架构和 SBOM。先在 Phase 0 产出 v17 镜像，到 X1 时加入 v19 **进展（2026-12-08）：** Pigeon 的 `.github/workflows/images.yml` 从 `images/neon.env` 指定的 `caredai/neon` 提交构建 `neon`、`compute-node-v19` 和 `compute-node-v17`，在 amd64 和 arm64 免费 runner 上原生构建，附带 SBOM 和 provenance，发布为 `ghcr.io/caredai/<image>:<BUILD_TAG>`（提交的前 12 个字符）和 `latest`。 | N1 | 1 | 镜像已发布到我们的镜像仓库 |
+| I2 | `pg_version` 准入：开发期只在内部开关打开时接受 `17`；到 M4 只接受 `19` **已完成（2026-12-08）：** `core.ValidatePgVersion` 接受 19；17 只在 `--allow-baseline-pg-version` 打开时接受；API 的 `pg_version` 只接受 17 和 19。 | M4 | 0.5 | API 校验与 Project 层级和架构文档 §5 一致 |
+| I3 | 在 v19 上跑 Phase 1b 端到端测试套件 **进展（2026-12-08）：** compose 端到端测试（`apps/server/e2e`）已在工作站上以 v19 arm64 通过。Pigeon 的 `.github/workflows/e2e.yml` 用已发布的镜像在 amd64 上运行它，每次镜像构建后和每次推送时都会跑。 | M3、Phase 1b | 0.5–1 | 满足路线图工作流的退出条件 |
 
 ### 3.6 Q — 测试、CI 与加固
 
 | 编号 | 任务 | 依赖 | 工作量 | 验收 |
 | :--- | :--- | :--- | :--- | :--- |
-| Q1 | **重建 CI**：`neon` 有 43 个 workflow，其中 18 个需要 Neon 自托管的 runner（`small`/`large`/`large-metal`/`large-arm64`），36 个用到 Neon 的 secrets 或 AWS。只保留构建、单测、回归和镜像相关的 workflow，其余禁用。**当前阶段（2026-12-07 决定）**：GitHub 托管的普通 runner（我们的公开仓库免费）负责构建和单测。所有需要大规格 runner 的任务**暂停**，包括 `neon` 全量回归、Compute 镜像构建和性能基准。这些任务在合并内核改动前，由开发者在本地工作站的 arm64 Linux 容器里手动运行。到 M3 时再评估：届时多架构镜像和可信的性能基准需要一台自建 x86 服务器（16–32 核、128 GB 内存、2 TB NVMe，一次性 runner，只在 `main` 或组织成员的 PR 上触发）。不使用付费的大规格托管 runner。构建另配 sccache 缓存 | — | 1–2 | `neon-postgres` 和 `neon` 的托管 CI 覆盖构建和单测；全量回归有一条写入文档的本地命令，在容器中运行 |
+| Q1 | **重建 CI**：`neon` 有 43 个 workflow，其中 18 个需要 Neon 自托管的 runner（`small`/`large`/`large-metal`/`large-arm64`），36 个用到 Neon 的 secrets 或 AWS。只保留构建、单测、回归和镜像相关的 workflow，其余禁用。**当前阶段（2026-12-07 决定）**：GitHub 托管的普通 runner（我们的公开仓库免费）负责构建和单测。所有需要大规格 runner 的任务**暂停**，包括 `neon` 全量回归、Compute 镜像构建和性能基准。这些任务在合并内核改动前，由开发者在本地工作站的 arm64 Linux 容器里手动运行。到 M3 时再评估：届时多架构镜像和可信的性能基准需要一台自建 x86 服务器（16–32 核、128 GB 内存、2 TB NVMe，一次性 runner，只在 `main` 或组织成员的 PR 上触发）。不使用付费的大规格托管 runner。构建另配 sccache 缓存 **进展（2026-12-08）：** `neon` 的 `main` 带有 `pigeon-ci`（`.github/workflows/pigeon-ci.yml`、`.github/scripts/pigeon-ci.sh`）：在 x64 和 arm64 免费 runner 上做 release 构建，在 x64 上跑单元测试，并在 x64 上分 4 组跑 v19 Python 回归（每晚也跑 v17），全部在 `build-tools` 镜像内执行。Neon 自带的 workflow 已去掉触发器。`neon-autoscaling` 的 `main` 跑 `lints`、`test` 和 `pigeon-e2e`；`neon-postgres` 在 `REL_19_STABLE_neon` 上跑 `check-world`。三个 fork 的主分支都归我们维护：上游已不再更新它们。 | — | 1–2 | `neon-postgres` 和 `neon` 的托管 CI 覆盖构建和单测；全量回归有一条写入文档的本地命令，在容器中运行 |
 | Q2 | **WAL 逐页比对工具**：跑一段负载，然后用我们自己的 `neon-postgres` 构建、以本地存储（非 Neon 的 `md` smgr）实例重放同一段 WAL。对于每个关系页，与 pageserver 在同一 LSN 重建出的页（`neon_test_utils.get_raw_page_at_lsn`）逐页比对；非关系文件用现有的 `check_restored_datadir_content` 辅助函数比对。先在 v17 上建好，再在 v19 上每晚运行 | N1 | 1–2 | N6 开始前在 v17 上零差异；v19 零差异作为 M2/M3 的闸门 |
 | Q3 | 在 v19 上跑完整的 `test_runner`：分支、PITR、只读副本、逻辑复制、walredo 和 safekeeper 故障切换 | N8 | 1–2 | 全部通过，作为 M3 闸门 |
 | Q4 | 性能基准：pgbench、批量写入、冷启动 / 从零扩容延迟，在同一硬件上对比 v19 与 v17 | N8 | 1 | 回退不超过 5 %，作为 M3 闸门 |

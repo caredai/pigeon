@@ -48,8 +48,8 @@ git clone https://github.com/caredai/<repo>.git ../<repo>
 
 | 仓库 | 上游 | 角色 | 默认分支 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `../neon` | `neondatabase/neon`（冻结在 `fa504217c`） | pageserver、safekeeper、storage_controller、proxy、`compute_ctl`、`pgxn/*` C 扩展、Compute 镜像（`compute/compute-node.Dockerfile`） | `main` | `vendor/postgres-v*` 子模块**尚未初始化**，见下文 |
-| `../neon-postgres` | `neondatabase/postgres` + postgresql.org（`upstream-pg` remote） | 带 Neon 补丁的 PostgreSQL 内核，每个大版本一个 `REL_<major>_STABLE_neon` 分支 | `main` | PG 19 的工作放在 `REL_19_STABLE_neon` 分支（见 postgres-fork §3.1） |
+| `../neon` | `neondatabase/neon`（冻结在 `fa504217c`） | pageserver、safekeeper、storage_controller、proxy、`compute_ctl`、`pgxn/*` C 扩展、Compute 镜像（`compute/compute-node.Dockerfile`） | `main` | `main` 是我们的主分支（上游已不再更新）：v19 的工作都在上面，它的 `pigeon-ci` workflow 跑在 GitHub 免费 runner 上。`vendor/postgres-v*` 子模块**尚未初始化**，见下文 |
+| `../neon-postgres` | `neondatabase/postgres` + postgresql.org（`upstream-pg` remote） | 带 Neon 补丁的 PostgreSQL 内核，每个大版本一个 `REL_<major>_STABLE_neon` 分支 | `main` | `main` 只列出活跃分支。PG 19 的工作放在 `REL_19_STABLE_neon` 分支（见 postgres-fork §3.1），它是我们的主线，其 `check-world` CI 跑在免费 runner 上 |
 | `../neon-autoscaling` | `neondatabase/autoscaling` | NeonVM CRD/控制器、autoscaler-agent、调度器插件、`vm-builder` | `main` | 决定 Kubernetes 版本基线（目前为 1.37）。`main` 是我们的主分支，不是上游的镜像：我们的修改合入这里，它的 CI（`lints`、`test`、`pigeon-e2e`）跑在 GitHub 免费 runner 上 |
 | `../pg_graphql`、`../pg_jsonschema` | `supabase/pg_graphql`、`supabase/pg_jsonschema` | 上游发版前需要我们打 PG 19 补丁的扩展 | `master` | 在 `pg19` 分支上工作，与上游的差异保持最小 |
 | `../h3-pg` | `postgis/h3-pg` | H3 扩展 | `main` | 只做镜像：固定一个 commit，不带任何改动 |

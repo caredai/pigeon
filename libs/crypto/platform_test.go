@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -329,6 +330,106 @@ func TestJWKSFileAndParse(t *testing.T) {
 	} {
 		if _, err := ParsePublicJWKS([]byte(doc)); err == nil {
 			t.Errorf("%s: parsed", name)
+		}
+	}
+}
+
+func TestHTTPJWKSCaching(t *testing.T) {
+	ctx := context.Background()
+	k1, k2 := newTestKey(t, "k1", "EdDSA"), newTestKey(t, "k2", "RS256")
+	var served atomic.Pointer[[]byte]
+	doc := jwksJSON(k1)
+	served.Store(&doc)
+	var fetches, notModified atomic.Int32
+	var cacheControl atomic.Value
+	cacheControl.Store("max-age=600")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetches.Add(1)
+		b := *served.Load()
+		tag := fmt.Sprintf(`"%x"`, sha256.Sum256(b))
+		w.Header().Set("ETag", tag)
+		w.Header().Set("Cache-Control", cacheControl.Load().(string))
+		if r.Header.Get("If-None-Match") == tag {
+			notModified.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = w.Write(b)
+	}))
+	defer srv.Close()
+	now := testNow
+	clock := func() time.Time { return now }
+	fetch := httpJWKS(srv.Client(), srv.URL, clock)
+
+	if b, err := fetch(ctx); err != nil || string(b) != string(doc) || fetches.Load() != 1 {
+		t.Fatalf("first: %v, %d fetches", err, fetches.Load())
+	}
+	// Fresh: no request.
+	now = now.Add(30 * time.Second)
+	if b, err := fetch(ctx); err != nil || string(b) != string(doc) || fetches.Load() != 1 {
+		t.Fatalf("fresh: %v, %d fetches", err, fetches.Load())
+	}
+	// Stale: a conditional request, answered 304.
+	now = now.Add(10 * time.Minute)
+	if b, err := fetch(ctx); err != nil || string(b) != string(doc) || fetches.Load() != 2 || notModified.Load() != 1 {
+		t.Fatalf("revalidated: %v, %d fetches, %d 304", err, fetches.Load(), notModified.Load())
+	}
+	// The 304 renewed freshness.
+	now = now.Add(30 * time.Second)
+	if _, err := fetch(ctx); err != nil || fetches.Load() != 2 {
+		t.Fatalf("fresh after 304: %v, %d fetches", err, fetches.Load())
+	}
+	// A rotation is found at once through the forced refresh of an
+	// unknown kid, despite the cache.
+	rotated := jwksJSON(k1, k2)
+	served.Store(&rotated)
+	v := verifier(fetch)
+	v.Keys.Now = clock
+	if err := v.Keys.Refresh(ctx); err != nil || fetches.Load() != 2 {
+		t.Fatalf("periodic refresh while fresh: %v, %d fetches", err, fetches.Load())
+	}
+	now = now.Add(DefaultJWKSMinRefreshInterval)
+	if _, err := v.Verify(ctx, k2.sign(t, nil, goodClaims()), nil); err != nil || fetches.Load() != 3 {
+		t.Fatalf("k2: %v, %d fetches", err, fetches.Load())
+	}
+	// no-cache: every fetch asks (conditionally).
+	cacheControl.Store("no-cache")
+	now = now.Add(20 * time.Minute)
+	for range 2 {
+		if _, err := fetch(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fetches.Load() != 5 {
+		t.Fatalf("no-cache: %d fetches", fetches.Load())
+	}
+}
+
+func TestJWKSFreshUntil(t *testing.T) {
+	now := testNow
+	h := func(kv ...string) http.Header {
+		out := http.Header{}
+		for i := 0; i < len(kv); i += 2 {
+			out.Add(kv[i], kv[i+1])
+		}
+		return out
+	}
+	for _, c := range []struct {
+		h    http.Header
+		want time.Duration
+	}{
+		{h(), 0},
+		{h("Cache-Control", "public, max-age=300"), 5 * time.Minute},
+		{h("Cache-Control", "max-age=300", "Age", "100"), 200 * time.Second},
+		{h("Cache-Control", "max-age=999999"), maxJWKSFreshness},
+		{h("Cache-Control", "max-age=300, no-cache"), 0},
+		{h("Cache-Control", "no-store"), 0},
+		{h("Cache-Control", "max-age=junk"), 0},
+		{h("Date", now.Format(http.TimeFormat), "Expires", now.Add(time.Hour).Format(http.TimeFormat)), time.Hour},
+		{h("Expires", "0"), 0},
+	} {
+		if got := jwksFreshUntil(c.h, now).Sub(now); got != c.want {
+			t.Errorf("%v: %v, want %v", c.h, got, c.want)
 		}
 	}
 }

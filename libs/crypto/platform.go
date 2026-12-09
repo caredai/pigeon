@@ -362,20 +362,57 @@ type JWKSFetcher func(ctx context.Context) ([]byte, error)
 // maxJWKSBytes caps a JWKS document.
 const maxJWKSBytes = 1 << 20
 
-// HTTPJWKS fetches a JWKS with GET from url.
+// maxJWKSFreshness caps how long a JWKS response's caching headers can
+// keep HTTPJWKS from asking again.
+const maxJWKSFreshness = 24 * time.Hour
+
+// HTTPJWKS fetches a JWKS with GET from url and honours HTTP caching
+// (RFC 9111): while the last response is fresh (Cache-Control max-age,
+// else Expires; at most a day) a periodic refresh reuses it without a
+// request, and later requests are conditional (If-None-Match,
+// If-Modified-Since), a 304 keeping the document. no-store and no-cache
+// responses are fetched again each time. A refresh for an unknown kid
+// (JWKSCache) always asks the server, so a rotated key is found at once.
 func HTTPJWKS(client *http.Client, url string) JWKSFetcher {
+	return httpJWKS(client, url, time.Now)
+}
+
+func httpJWKS(client *http.Client, url string, now func() time.Time) JWKSFetcher {
+	var (
+		mu         sync.Mutex
+		body       []byte
+		etag, mod  string
+		freshUntil time.Time
+	)
 	return func(ctx context.Context) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if body != nil && !forcedRefresh(ctx) && now().Before(freshUntil) {
+			return body, nil
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return nil, err
 		}
 		req.Header.Set("Accept", "application/jwk-set+json, application/json")
+		if body != nil {
+			if etag != "" {
+				req.Header.Set("If-None-Match", etag)
+			}
+			if mod != "" {
+				req.Header.Set("If-Modified-Since", mod)
+			}
+		}
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
+		switch {
+		case resp.StatusCode == http.StatusNotModified && body != nil:
+			freshUntil = jwksFreshUntil(resp.Header, now())
+			return body, nil
+		case resp.StatusCode != http.StatusOK:
 			return nil, fmt.Errorf("crypto: JWKS %s: HTTP %d", url, resp.StatusCode)
 		}
 		b, err := io.ReadAll(io.LimitReader(resp.Body, maxJWKSBytes+1))
@@ -385,8 +422,79 @@ func HTTPJWKS(client *http.Client, url string) JWKSFetcher {
 		if len(b) > maxJWKSBytes {
 			return nil, fmt.Errorf("crypto: JWKS %s is larger than %d bytes", url, maxJWKSBytes)
 		}
+		if _, err := ParsePublicJWKS(b); err != nil {
+			// Not cached: the next refresh asks again in full.
+			return b, nil
+		}
+		body, etag, mod = b, resp.Header.Get("ETag"), resp.Header.Get("Last-Modified")
+		if cacheDirective(resp.Header, "no-store") {
+			body, etag, mod = nil, "", ""
+		}
+		freshUntil = jwksFreshUntil(resp.Header, now())
 		return b, nil
 	}
+}
+
+// jwksFreshUntil is when a response with header h, received at now,
+// stops being fresh: max-age (or Expires), capped at maxJWKSFreshness;
+// now for no-cache, no-store or neither header.
+func jwksFreshUntil(h http.Header, now time.Time) time.Time {
+	if cacheDirective(h, "no-cache") || cacheDirective(h, "no-store") {
+		return now
+	}
+	var d time.Duration
+	if v, ok := cacheDirectiveValue(h, "max-age"); ok {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			return now
+		}
+		d = time.Duration(min(n, int64(maxJWKSFreshness/time.Second))) * time.Second
+	} else if e := h.Get("Expires"); e != "" {
+		t, err := http.ParseTime(e)
+		if err != nil {
+			return now
+		}
+		base := now
+		if date, err := http.ParseTime(h.Get("Date")); err == nil {
+			base = date
+		}
+		d = min(t.Sub(base), maxJWKSFreshness)
+	}
+	if age, err := strconv.ParseInt(h.Get("Age"), 10, 64); err == nil && age > 0 {
+		d -= time.Duration(age) * time.Second
+	}
+	if d <= 0 {
+		return now
+	}
+	return now.Add(d)
+}
+
+// cacheDirective reports whether Cache-Control in h has directive name.
+func cacheDirective(h http.Header, name string) bool {
+	_, ok := cacheDirectiveValue(h, name)
+	return ok
+}
+
+// cacheDirectiveValue returns the value of the Cache-Control directive
+// name in h.
+func cacheDirectiveValue(h http.Header, name string) (string, bool) {
+	for _, line := range h.Values("Cache-Control") {
+		for d := range strings.SplitSeq(line, ",") {
+			k, v, _ := strings.Cut(strings.TrimSpace(d), "=")
+			if strings.EqualFold(k, name) {
+				return strings.Trim(v, `"`), true
+			}
+		}
+	}
+	return "", false
+}
+
+type forceRefreshKey struct{}
+
+// forcedRefresh reports whether ctx asks a fetcher to bypass its cache.
+func forcedRefresh(ctx context.Context) bool {
+	v, _ := ctx.Value(forceRefreshKey{}).(bool)
+	return v
 }
 
 // FileJWKS reads a JWKS file; each refresh reads it again.
@@ -501,7 +609,8 @@ func (c *JWKSCache) lookup(ctx context.Context, kid, alg string) ([]publicKey, e
 	due := c.lastTry.IsZero() || c.now().Sub(c.lastTry) >= cmpOr(c.MinRefreshInterval, DefaultJWKSMinRefreshInterval)
 	c.mu.RUnlock()
 	if due {
-		_ = c.refreshLocked(ctx)
+		// The kid may be new: past any HTTP cache.
+		_ = c.refreshLocked(context.WithValue(ctx, forceRefreshKey{}, true))
 	}
 	c.refreshMu.Unlock()
 	if keys := c.candidates(kid, alg); len(keys) > 0 {

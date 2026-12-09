@@ -166,6 +166,12 @@ func TestFixedSizeVirtualMachine(t *testing.T) {
 		if _, ok := vm.GetAnnotations()[AnnotationBounds]; ok {
 			t.Errorf("%v: bounds annotation on a fixed-size compute", b)
 		}
+		// The autoscaler-agent bills every VM with this annotation, scaled
+		// or not (neon-autoscaling pkg/agent/billing/billing.go collect):
+		// fixed-size and Time Travel computes are metered too.
+		if got := vm.GetAnnotations()[AnnotationBillingEP]; got != "ep-a" {
+			t.Errorf("%v: billing endpoint %q", b, got)
+		}
 		if _, ok := envOf(t, vm)["AUTOSCALING"]; ok {
 			t.Errorf("%v: AUTOSCALING set on a fixed-size compute", b)
 		}

@@ -17,6 +17,13 @@ make-room)
     sudo mv "$conf.new" "$conf"
     sudo systemctl restart docker
   fi
+  # Swap absorbs the peaks of the C++ and Rust stages that run in parallel.
+  swap=/swapfile-images
+  [ -d /mnt ] && [ "$(avail /mnt)" -gt "$(avail /)" ] && swap=/mnt/swapfile-images
+  if [ ! -e "$swap" ]; then
+    sudo fallocate -l 8G "$swap" && sudo chmod 600 "$swap" && sudo mkswap -q "$swap" && sudo swapon "$swap" || true
+  fi
+  free -h
   df -h / /mnt 2>/dev/null || df -h /
   docker info --format 'Docker root: {{.DockerRootDir}}'
   ;;

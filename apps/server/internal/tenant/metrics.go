@@ -49,6 +49,8 @@ type ScraperConfig struct {
 	// MaxPoints bounds the data points exported per compute and scrape
 	// (default 5000); the rest are dropped.
 	MaxPoints int
+	// Retry configures the retries and the buffer of failed exports.
+	Retry RetryConfig
 	// Client scrapes the computes (default: a plain client). Computes are
 	// on the platform network, which the tenant's receivers may not reach.
 	Client        *http.Client
@@ -59,10 +61,12 @@ type ScraperConfig struct {
 
 // Scraper scrapes the exporters of the running computes of every project
 // that exports metrics and pushes the allowed families to the project's
-// receiver, once per Run.
+// receiver, once per Run. A batch whose export fails is retried and kept,
+// bounded, for the next runs on this replica.
 type Scraper struct {
 	cfg ScraperConfig
 	m   *instruments
+	out *outbox
 }
 
 // NewScraper returns a Scraper.
@@ -98,7 +102,7 @@ func NewScraper(cfg ScraperConfig) (*Scraper, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Scraper{cfg: cfg, m: m}, nil
+	return &Scraper{cfg: cfg, m: m, out: newOutbox(cfg.Retry, signalMetrics, MetricsPath, cfg.Exporter, m, cfg.Log, cfg.Now)}, nil
 }
 
 // projectScrape is one project's computes and receiver.
@@ -116,17 +120,22 @@ func (s *Scraper) Run(ctx context.Context) error {
 		return fmt.Errorf("tenant: telemetry targets: %w", err)
 	}
 	var work []projectScrape
+	exporting := map[string]bool{}
 	for _, t := range targets {
 		if !t.Export.Metrics {
 			continue
 		}
+		exporting[t.Export.ProjectID] = true
 		if t.Err != nil {
+			// Its buffer stays until it expires: the headers may open
+			// again.
 			s.cfg.Log.WarnContext(ctx, "tenant metrics: export skipped", "project_id", t.Export.ProjectID, "error", t.Err)
 			s.m.export(ctx, signalMetrics, resultError)
 			continue
 		}
 		work = append(work, projectScrape{target: t})
 	}
+	s.out.retain(ctx, func(pid string) bool { return exporting[pid] })
 	if len(work) == 0 {
 		return nil
 	}
@@ -146,7 +155,7 @@ func (s *Scraper) Run(ctx context.Context) error {
 	sem := make(chan struct{}, s.cfg.Concurrency)
 	var wg sync.WaitGroup
 	for _, w := range work {
-		if len(w.computes) == 0 {
+		if len(w.computes) == 0 && !s.out.pending(w.target.Export.ProjectID) {
 			continue
 		}
 		select {
@@ -208,16 +217,15 @@ func (s *Scraper) project(ctx context.Context, w *projectScrape) {
 			req.ResourceMetrics = append(req.ResourceMetrics, rm)
 		}
 	}
-	if len(req.ResourceMetrics) == 0 {
-		return
-	}
 	e := &w.target.Export
-	if err := s.cfg.Exporter.Post(ctx, e.OTLPEndpoint, w.target.Headers, MetricsPath, req); err != nil {
-		s.cfg.Log.WarnContext(ctx, "tenant metrics: export failed", "project_id", e.ProjectID, "error", err)
-		s.m.export(ctx, signalMetrics, resultError)
-		return
+	if len(req.ResourceMetrics) > 0 {
+		if err := s.out.add(ctx, e.ProjectID, req); err != nil {
+			s.cfg.Log.WarnContext(ctx, "tenant metrics: encode failed", "project_id", e.ProjectID, "error", err)
+		}
 	}
-	s.m.export(ctx, signalMetrics, resultOK)
+	// Buffered batches go first, oldest first; a held-back project's
+	// batch waits in the buffer.
+	s.out.send(ctx, e.ProjectID, dest{endpoint: e.OTLPEndpoint, headers: w.target.Headers})
 }
 
 // scrape reads one exporter of c and converts its allowed families.

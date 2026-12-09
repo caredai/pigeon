@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,7 +48,9 @@ type ReceiverConfig struct {
 	// (default 64 KiB).
 	MaxLineBytes int
 	// MaxExports bounds the export requests in flight (default 16).
-	MaxExports    int
+	MaxExports int
+	// Retry configures the retries and the buffer of failed exports.
+	Retry         RetryConfig
 	Log           *slog.Logger
 	MeterProvider metric.MeterProvider
 	Now           func() time.Time
@@ -63,16 +66,18 @@ type ReceiverConfig struct {
 // project exports logs, and closes a connection once its address no
 // longer maps to the same compute. Records are batched per project and
 // pushed to the project's OTLP /v1/logs; when a receiver is slow or down
-// they are dropped, never buffered without bound.
+// the batches are retried and kept for later flushes, within the bounds
+// of RetryConfig, never without bound.
 type Receiver struct {
 	cfg ReceiverConfig
 	m   *instruments
+	out *outbox
 
 	ln net.Listener
 
 	mu      sync.RWMutex
 	sources map[netip.Addr]core.ComputeInstance
-	dests   map[string]logDest // by project ID
+	dests   map[string]dest // by project ID
 
 	bufMu    sync.Mutex
 	bufs     map[string]*logBuffer
@@ -84,11 +89,6 @@ type Receiver struct {
 
 	exportSem chan struct{}
 	exportWG  sync.WaitGroup
-}
-
-type logDest struct {
-	endpoint string
-	headers  map[string]string
 }
 
 type logBuffer struct {
@@ -138,8 +138,8 @@ func NewReceiver(cfg ReceiverConfig) (*Receiver, error) {
 		return nil, err
 	}
 	return &Receiver{
-		cfg: cfg, m: m,
-		sources: map[netip.Addr]core.ComputeInstance{}, dests: map[string]logDest{},
+		cfg: cfg, m: m, out: newOutbox(cfg.Retry, signalLogs, LogsPath, cfg.Exporter, m, cfg.Log, cfg.Now),
+		sources: map[netip.Addr]core.ComputeInstance{}, dests: map[string]dest{},
 		bufs: map[string]*logBuffer{}, flushNow: make(chan struct{}, 1),
 		conns: map[net.Conn]struct{}{}, exportSem: make(chan struct{}, cfg.MaxExports),
 	}, nil
@@ -220,13 +220,13 @@ func (r *Receiver) refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	dests := map[string]logDest{}
+	dests := map[string]dest{}
 	want := map[string]bool{} // endpoint ID + compute ID
 	for _, t := range targets {
 		if !t.Export.Logs || t.Err != nil {
 			continue
 		}
-		dests[t.Export.ProjectID] = logDest{endpoint: t.Export.OTLPEndpoint, headers: t.Headers}
+		dests[t.Export.ProjectID] = dest{endpoint: t.Export.OTLPEndpoint, headers: t.Headers}
 		for _, ep := range t.Endpoints {
 			want[ep.ID+"/"+ep.ComputeID] = true
 		}
@@ -386,26 +386,34 @@ func (r *Receiver) add(ctx context.Context, src core.ComputeInstance, rec *logsp
 	}
 }
 
-// flush starts an export for every project with buffered records and no
-// export in flight.
+// flush starts an export for every project with buffered records, or
+// batches due for a retry, and no export in flight.
 func (r *Receiver) flush(ctx context.Context) {
 	r.mu.RLock()
 	dests := r.dests
 	r.mu.RUnlock()
+	// Projects that stopped exporting logs lose their failed batches.
+	r.out.retain(ctx, func(pid string) bool { _, ok := dests[pid]; return ok })
+	due := r.out.due()
 	r.bufMu.Lock()
 	defer r.bufMu.Unlock()
+	for _, pid := range due {
+		if r.bufs[pid] == nil {
+			r.bufs[pid] = &logBuffer{}
+		}
+	}
 	for pid, b := range r.bufs {
 		if b.inflight {
-			continue
-		}
-		if len(b.recs) == 0 {
-			delete(r.bufs, pid)
 			continue
 		}
 		d, ok := dests[pid]
 		if !ok {
 			// The project stopped exporting logs.
 			r.m.record(ctx, resultDropped, len(b.recs))
+			delete(r.bufs, pid)
+			continue
+		}
+		if len(b.recs) == 0 && !slices.Contains(due, pid) {
 			delete(r.bufs, pid)
 			continue
 		}
@@ -422,20 +430,18 @@ func (r *Receiver) flush(ctx context.Context) {
 	}
 }
 
-// export pushes one project's records in batches of MaxBatch.
-func (r *Receiver) export(ctx context.Context, projectID string, d logDest, recs []logEntry) {
+// export queues one project's records in batches of MaxBatch and sends
+// what the project has queued.
+func (r *Receiver) export(ctx context.Context, projectID string, d dest, recs []logEntry) {
 	for len(recs) > 0 {
 		n := min(len(recs), r.cfg.MaxBatch)
-		req := logsRequest(recs[:n])
-		if err := r.cfg.Exporter.Post(ctx, d.endpoint, d.headers, LogsPath, req); err != nil {
-			r.cfg.Log.WarnContext(ctx, "tenant logs: export failed", "project_id", projectID, "error", err)
-			r.m.export(ctx, signalLogs, resultError)
-			r.m.record(ctx, resultDropped, len(recs))
-			return
+		if err := r.out.add(ctx, projectID, logsRequest(recs[:n])); err != nil {
+			r.cfg.Log.WarnContext(ctx, "tenant logs: encode failed", "project_id", projectID, "error", err)
+			r.m.record(ctx, resultDropped, n)
 		}
-		r.m.export(ctx, signalLogs, resultOK)
 		recs = recs[n:]
 	}
+	r.out.send(ctx, projectID, d)
 }
 
 // logsRequest groups records by compute.

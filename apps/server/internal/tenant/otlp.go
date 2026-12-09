@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -125,18 +126,24 @@ const maxResponse = 64 << 10
 
 // Post sends m to base+path with the tenant's headers. It fails on any
 // non-2xx response; OTLP partial-success details are ignored. Errors name
-// the receiver's host, never its headers.
+// the receiver's host, never its headers; a failed request returns an
+// *ExportError that says whether it may be retried.
 func (e *Exporter) Post(ctx context.Context, base string, headers map[string]string, path string, m proto.Message) error {
+	body, err := proto.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return e.post(ctx, base, headers, path, body)
+}
+
+// post sends an encoded OTLP request.
+func (e *Exporter) post(ctx context.Context, base string, headers map[string]string, path string, body []byte) error {
 	u, err := url.Parse(base)
 	if err != nil {
 		return fmt.Errorf("tenant: OTLP endpoint: %w", err)
 	}
 	if u.Scheme != "https" && (u.Scheme != "http" || !e.allowInsecure) {
 		return fmt.Errorf("tenant: OTLP endpoint scheme %q not allowed", u.Scheme)
-	}
-	body, err := proto.Marshal(m)
-	if err != nil {
-		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(base, "/")+path, bytes.NewReader(body))
 	if err != nil {
@@ -154,14 +161,68 @@ func (e *Exporter) Post(ctx context.Context, base string, headers map[string]str
 			// url.Error repeats the URL; keep only the cause.
 			err = ue.Err
 		}
-		return fmt.Errorf("tenant: OTLP %s to %s: %w", path, u.Host, err)
+		// A refused address stays refused; any other transport failure
+		// (refused or reset connection, timeout, DNS) may pass.
+		return &ExportError{Host: u.Host, Path: path, Err: err, retryable: !errors.Is(err, ErrForbiddenAddress)}
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponse))
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("tenant: OTLP %s to %s: HTTP %d", path, u.Host, resp.StatusCode)
+		ee := &ExportError{Host: u.Host, Path: path, Status: resp.StatusCode}
+		switch resp.StatusCode {
+		// The retryable codes of the OTLP/HTTP specification.
+		case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			ee.retryable = true
+			ee.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+		}
+		return ee
 	}
 	return nil
+}
+
+// ExportError is a failed OTLP export request.
+type ExportError struct {
+	Host string
+	Path string
+	// Status is the HTTP status, 0 when no response arrived.
+	Status int
+	// RetryAfter is the receiver's Retry-After, 0 if none.
+	RetryAfter time.Duration
+	// Err is the transport error when no response arrived.
+	Err       error
+	retryable bool
+}
+
+func (e *ExportError) Error() string {
+	if e.Status != 0 {
+		return fmt.Sprintf("tenant: OTLP %s to %s: HTTP %d", e.Path, e.Host, e.Status)
+	}
+	return fmt.Sprintf("tenant: OTLP %s to %s: %v", e.Path, e.Host, e.Err)
+}
+
+func (e *ExportError) Unwrap() error { return e.Err }
+
+// Retryable reports whether the same request may succeed later: transport
+// failures other than a refused address, and HTTP 429, 502, 503 and 504.
+func (e *ExportError) Retryable() bool { return e.retryable }
+
+// maxRetryAfter caps a receiver's Retry-After.
+const maxRetryAfter = time.Hour
+
+// parseRetryAfter reads a Retry-After value, in seconds or as an HTTP
+// date, and returns 0 when there is none or it does not parse.
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	var d time.Duration
+	if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+		d = time.Duration(min(max(n, 0), int64(maxRetryAfter/time.Second))) * time.Second
+	} else if t, err := http.ParseTime(v); err == nil {
+		d = t.Sub(now)
+	}
+	return min(max(d, 0), maxRetryAfter)
 }
 
 // Get fetches a tenant-supplied URL, such as a Data API's JSON Web Key Set,

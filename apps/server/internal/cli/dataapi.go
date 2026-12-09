@@ -19,5 +19,8 @@ func addDataAPIFlags(f *pflag.FlagSet, cfg *app.Config) {
 	f.StringVar(&d.Namespace, "data-api-namespace", "", "namespace of the PostgREST Deployments with --runtime neonvm (empty: --neonvm-namespace)")
 	f.DurationVar(&d.ReapInterval, "data-api-reap-interval", 5*time.Minute, "how often the worker stops PostgREST instances whose Data API is gone (0: never)")
 	f.DurationVar(&d.KeyRefreshInterval, "data-api-key-refresh-interval", 10*time.Minute, "how often the worker fetches the JWKS URLs of ready Data APIs and restarts PostgREST with the keys that changed (0: never)")
+	f.Float64Var(&d.RateLimit, "data-api-rate-limit", 0, "sustained requests per second one endpoint may make through this api replica's gateway (0: no limit)")
+	f.IntVar(&d.Burst, "data-api-burst", 0, "requests one endpoint may burst above --data-api-rate-limit (0: twice the rate)")
+	f.IntVar(&d.MaxInFlight, "data-api-max-in-flight", 0, "concurrent requests one endpoint may have through this api replica's gateway (0: no limit)")
 	f.BoolVar(&d.AllowInsecureJWKS, "data-api-allow-insecure-jwks", false, "fetch JWKS URLs over http and from private addresses (local stacks only)")
 }

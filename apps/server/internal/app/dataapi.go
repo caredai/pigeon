@@ -41,6 +41,11 @@ type DataAPIConfig struct {
 	// Namespace holds the PostgREST Deployments with --runtime neonvm;
 	// empty uses the VMs' namespace.
 	Namespace string
+	// RateLimit, Burst and MaxInFlight limit each endpoint's requests
+	// through one api replica's gateway (gateway.Config); 0 does not.
+	RateLimit   float64
+	Burst       int
+	MaxInFlight int
 	// ReapInterval is how often the worker stops PostgREST instances
 	// whose Data API is gone; 0 never.
 	ReapInterval time.Duration
@@ -83,6 +88,9 @@ func (d *DataAPIConfig) validate(c *Config) []error {
 	case "", "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
 	default:
 		errs = append(errs, fmt.Errorf("data API proxy sslmode %q is not a libpq sslmode", d.ProxySSLMode))
+	}
+	if d.RateLimit < 0 || d.Burst < 0 || d.MaxInFlight < 0 {
+		errs = append(errs, errors.New("data API rate limit, burst and in-flight cap must not be negative"))
 	}
 	if c.Role.runsWorkers() && d.ReapInterval != 0 && d.ReapInterval < jobs.MinPeriodicInterval {
 		errs = append(errs, fmt.Errorf("data API reap interval %s must be 0 (off) or at least %s", d.ReapInterval, jobs.MinPeriodicInterval))
@@ -148,7 +156,10 @@ func dataAPIGateway(cfg Config, computes *control.Computes, log *slog.Logger) (f
 	if !cfg.DataAPI.enabled() {
 		return nil, nil
 	}
-	g, err := gateway.New(gateway.Config{Targets: computes, Prefix: cfg.DataAPI.prefix(), Log: log})
+	g, err := gateway.New(gateway.Config{
+		Targets: computes, Prefix: cfg.DataAPI.prefix(), Log: log,
+		RateLimit: cfg.DataAPI.RateLimit, Burst: cfg.DataAPI.Burst, MaxInFlight: cfg.DataAPI.MaxInFlight,
+	})
 	if err != nil {
 		return nil, err
 	}

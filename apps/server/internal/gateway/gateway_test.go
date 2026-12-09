@@ -108,3 +108,67 @@ func TestGateway(t *testing.T) {
 		t.Fatalf("targets resolved %d times after an upstream failure, want %d", n, before+1)
 	}
 }
+
+func TestGatewayLimits(t *testing.T) {
+	block := make(chan struct{})
+	entered := make(chan struct{}, 4)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			entered <- struct{}{}
+			<-block
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+	u, _ := url.Parse(upstream.URL)
+	get := func(t *testing.T, g *Gateway, path string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		g.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec
+	}
+
+	t.Run("rate", func(t *testing.T) {
+		g, err := New(Config{Targets: &fakeTargets{addr: u.Host}, Prefix: "/data-api", RateLimit: 0.01, Burst: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 2 {
+			if c := get(t, g, "/data-api/ep-a/my%20db/rest/v1/todos").Code; c != http.StatusOK {
+				t.Fatalf("request %d: %d", i, c)
+			}
+		}
+		rec := get(t, g, "/data-api/ep-a/my%20db/rest/v1/todos")
+		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+			t.Fatalf("over the burst: %d %q", rec.Code, rec.Header().Get("Retry-After"))
+		}
+		// Another endpoint has its own budget.
+		if c := get(t, g, "/data-api/ep-b/db/rest/v1/todos").Code; c != http.StatusNotFound {
+			t.Fatalf("other endpoint: %d", c)
+		}
+	})
+
+	t.Run("in flight", func(t *testing.T) {
+		g, err := New(Config{Targets: &fakeTargets{addr: u.Host}, Prefix: "/data-api", MaxInFlight: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan int)
+		go func() { done <- get(t, g, "/data-api/ep-a/my%20db/rest/v1/slow").Code }()
+		<-entered
+		if c := get(t, g, "/data-api/ep-a/my%20db/rest/v1/todos").Code; c != http.StatusTooManyRequests {
+			t.Fatalf("second concurrent request: %d", c)
+		}
+		close(block)
+		if c := <-done; c != http.StatusOK {
+			t.Fatalf("slow request: %d", c)
+		}
+		if c := get(t, g, "/data-api/ep-a/my%20db/rest/v1/todos").Code; c != http.StatusOK {
+			t.Fatalf("after the slow request: %d", c)
+		}
+	})
+
+	if _, err := New(Config{Targets: &fakeTargets{}, Prefix: "/x", RateLimit: -1}); err == nil {
+		t.Fatal("negative rate accepted")
+	}
+}

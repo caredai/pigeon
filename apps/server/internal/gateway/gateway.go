@@ -14,9 +14,12 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/time/rate"
 
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
@@ -40,7 +43,16 @@ type Config struct {
 	// Transport reaches PostgREST; nil uses a clone of
 	// http.DefaultTransport without its proxy.
 	Transport http.RoundTripper
-	Log       *slog.Logger
+	// RateLimit is the sustained requests per second one endpoint may
+	// make through this gateway, with bursts of up to Burst (default
+	// 2 x RateLimit, at least 1); 0 does not limit. Each api replica
+	// counts on its own.
+	RateLimit float64
+	Burst     int
+	// MaxInFlight caps one endpoint's concurrent requests through this
+	// gateway; 0 does not.
+	MaxInFlight int
+	Log         *slog.Logger
 }
 
 // Gateway is the Data API's reverse proxy.
@@ -49,6 +61,14 @@ type Gateway struct {
 	proxy *httputil.ReverseProxy
 	mu    sync.Mutex
 	cache map[string]cached
+	// limits holds the rate limiter and in-flight count per endpoint.
+	limits map[string]*limit
+}
+
+type limit struct {
+	rate     *rate.Limiter
+	inFlight int
+	used     time.Time
 }
 
 type cached struct {
@@ -73,6 +93,12 @@ func New(cfg Config) (*Gateway, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
+	if cfg.RateLimit < 0 || cfg.Burst < 0 || cfg.MaxInFlight < 0 {
+		return nil, errors.New("gateway: rate limit, burst and in-flight cap must not be negative")
+	}
+	if cfg.RateLimit > 0 && cfg.Burst == 0 {
+		cfg.Burst = max(1, int(2*cfg.RateLimit))
+	}
 	if cfg.Transport == nil {
 		t := http.DefaultTransport.(*http.Transport).Clone()
 		t.Proxy = nil
@@ -82,7 +108,7 @@ func New(cfg Config) (*Gateway, error) {
 		t.ResponseHeaderTimeout = 2 * time.Minute
 		cfg.Transport = t
 	}
-	g := &Gateway{cfg: cfg, cache: map[string]cached{}}
+	g := &Gateway{cfg: cfg, cache: map[string]cached{}, limits: map[string]*limit{}}
 	g.proxy = &httputil.ReverseProxy{
 		Transport: cfg.Transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -137,6 +163,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p, err := url.PathUnescape(path); err == nil {
 		path = p
 	}
+	release, wait := g.admit(parts[0])
+	if release == nil {
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int((wait+time.Second-1)/time.Second))))
+		writeError(w, http.StatusTooManyRequests, "PGRST_GATEWAY", "too many requests for this endpoint")
+		return
+	}
+	defer release()
 	key := parts[0] + "/" + db
 	addr, err := g.target(r.Context(), key, parts[0], db)
 	if err != nil {
@@ -145,6 +178,57 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := context.WithValue(r.Context(), ctxKey{}, target{key: key, addr: addr, path: path})
 	g.proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// admit takes a request of endpointID through the limits. It returns the
+// function that ends the request, or nil and how long to wait.
+func (g *Gateway) admit(endpointID string) (func(), time.Duration) {
+	if g.cfg.RateLimit == 0 && g.cfg.MaxInFlight == 0 {
+		return func() {}, 0
+	}
+	now := time.Now()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	l := g.limits[endpointID]
+	if l == nil {
+		if len(g.limits) >= maxLimits {
+			g.evictLimits(now)
+		}
+		l = &limit{}
+		if g.cfg.RateLimit > 0 {
+			l.rate = rate.NewLimiter(rate.Limit(g.cfg.RateLimit), g.cfg.Burst)
+		}
+		g.limits[endpointID] = l
+	}
+	l.used = now
+	if g.cfg.MaxInFlight > 0 && l.inFlight >= g.cfg.MaxInFlight {
+		return nil, time.Second
+	}
+	if l.rate != nil {
+		res := l.rate.ReserveN(now, 1)
+		if d := res.DelayFrom(now); d > 0 {
+			res.CancelAt(now)
+			return nil, d
+		}
+	}
+	l.inFlight++
+	return func() {
+		g.mu.Lock()
+		l.inFlight--
+		g.mu.Unlock()
+	}, 0
+}
+
+// maxLimits bounds the endpoints the gateway keeps limits for.
+const maxLimits = 100000
+
+// evictLimits drops the limits of idle endpoints; g.mu is held.
+func (g *Gateway) evictLimits(now time.Time) {
+	for id, l := range g.limits {
+		if l.inFlight == 0 && now.Sub(l.used) > time.Minute {
+			delete(g.limits, id)
+		}
+	}
 }
 
 func (g *Gateway) forget(key string) {

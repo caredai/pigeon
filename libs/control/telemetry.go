@@ -295,10 +295,15 @@ func validateUserSettings(m map[string]string) error {
 func isNotFound(err error) bool { return errors.Is(err, core.ErrNotFound) }
 
 // applyTelemetry adds the endpoint's tenant pg_settings to the compute's
-// settings and, when the project exports logs and the server runs a log
+// settings, with the libraries they need preloaded, and, when the project exports logs and the server runs a log
 // collector, the logs export host.
 func (c *Computes) applyTelemetry(ctx context.Context, tx core.Tx, out *ComputeConfig) error {
 	maps.Copy(out.Settings, out.Endpoint.PgSettings)
+	for _, lib := range computeplan.UserSettingLibraries(out.Endpoint.PgSettings) {
+		if !slices.Contains(out.PreloadLibraries, lib) {
+			out.PreloadLibraries = append(out.PreloadLibraries, lib)
+		}
+	}
 	if c.cfg.LogsExportHost == "" {
 		return nil
 	}

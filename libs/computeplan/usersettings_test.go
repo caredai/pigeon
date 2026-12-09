@@ -53,3 +53,16 @@ func TestUserSettingsAreReloadable(t *testing.T) {
 		}
 	}
 }
+
+func TestUserSettingLibraries(t *testing.T) {
+	if got := UserSettingLibraries(map[string]string{"log_lock_waits": "on", "unknown": "x"}); len(got) != 0 {
+		t.Fatalf("no library: %v", got)
+	}
+	got := UserSettingLibraries(map[string]string{"auto_explain.log_min_duration": "100", "auto_explain.log_analyze": "on"})
+	if len(got) != 1 || got[0] != "auto_explain" {
+		t.Fatalf("auto_explain: %v", got)
+	}
+	if err := ValidateUserSettings(map[string]string{"auto_explain.log_format": "csv"}); err == nil {
+		t.Fatal("bad log_format accepted")
+	}
+}

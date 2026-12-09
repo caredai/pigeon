@@ -181,7 +181,9 @@ type UpdateEndpointInput struct {
 	SuspendTimeoutSeconds *int64
 	// PgSettings, if set, replaces the endpoint's tenant-tunable Postgres
 	// parameters (ComputeSettings.PgSettings); an empty map clears them.
-	// They are all reloadable, so a change schedules apply_config.
+	// They are reloadable, so a change schedules apply_config, unless it
+	// adds or removes a library to preload (auto_explain), which needs
+	// restart_compute.
 	PgSettings *map[string]string
 }
 
@@ -226,7 +228,8 @@ func (s *Service) UpdateEndpoint(ctx context.Context, idem Idempotency, in Updat
 		oldSettings := computeplan.PostgresSettings(old.Bounds, s.cfg.ComputeLimits)
 		newSettings := computeplan.PostgresSettings(e.Bounds, s.cfg.ComputeLimits)
 		action := core.ActionApplyConfig
-		if changed(oldSettings, newSettings, computeplan.RequiresRestart) {
+		if changed(oldSettings, newSettings, computeplan.RequiresRestart) ||
+			!slices.Equal(computeplan.UserSettingLibraries(old.PgSettings), computeplan.UserSettingLibraries(e.PgSettings)) {
 			action = core.ActionRestartCompute
 		}
 		ops := []pendingOp{newOp(at, p.ID, e.BranchID, e.ID, action)}

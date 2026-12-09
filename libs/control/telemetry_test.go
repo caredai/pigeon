@@ -219,6 +219,42 @@ func TestEndpointPgSettings(t *testing.T) {
 	if err != nil || cc.Settings["log_min_duration_statement"] != "1000" || cc.Settings["log_lock_waits"] != "on" || cc.Settings["max_connections"] == "" {
 		t.Fatalf("compute settings: %v %v", cc.Settings, err)
 	}
+	if slices.Contains(cc.PreloadLibraries, "auto_explain") {
+		t.Fatalf("auto_explain preloaded without its settings: %v", cc.PreloadLibraries)
+	}
+	// auto_explain settings preload the library: adding it restarts.
+	explain := map[string]string{"auto_explain.log_min_duration": "500", "auto_explain.log_format": "json"}
+	up, err = e.svc.UpdateEndpoint(ctx, noIdem, control.UpdateEndpointInput{ProjectID: pid, EndpointID: res.Endpoint.ID, PgSettings: &explain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := actions(up.Operations); !slices.Equal(got, []core.OperationAction{core.ActionRestartCompute}) {
+		t.Fatalf("add auto_explain: %v", got)
+	}
+	e.store.FinishOperations()
+	cc, err = e.cpu.ComputeConfig(ctx, w.Compute.ComputeID)
+	if err != nil || !slices.Contains(cc.PreloadLibraries, "auto_explain") || cc.Settings["auto_explain.log_min_duration"] != "500" {
+		t.Fatalf("auto_explain config: %v %v %v", cc.PreloadLibraries, cc.Settings, err)
+	}
+	// Changing its parameters only reloads.
+	explain["auto_explain.log_analyze"] = "on"
+	up, err = e.svc.UpdateEndpoint(ctx, noIdem, control.UpdateEndpointInput{ProjectID: pid, EndpointID: res.Endpoint.ID, PgSettings: &explain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := actions(up.Operations); !slices.Equal(got, []core.OperationAction{core.ActionApplyConfig}) {
+		t.Fatalf("change auto_explain: %v", got)
+	}
+	e.store.FinishOperations()
+	// Removing them restarts without the library.
+	up, err = e.svc.UpdateEndpoint(ctx, noIdem, control.UpdateEndpointInput{ProjectID: pid, EndpointID: res.Endpoint.ID, PgSettings: &set})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := actions(up.Operations); !slices.Equal(got, []core.OperationAction{core.ActionRestartCompute}) {
+		t.Fatalf("remove auto_explain: %v", got)
+	}
+	e.store.FinishOperations()
 	// The same settings again change nothing.
 	if up, err := e.svc.UpdateEndpoint(ctx, noIdem, control.UpdateEndpointInput{ProjectID: pid, EndpointID: res.Endpoint.ID, PgSettings: &set}); err != nil || len(up.Operations) != 0 {
 		t.Fatalf("no change: %v %v", up.Operations, err)

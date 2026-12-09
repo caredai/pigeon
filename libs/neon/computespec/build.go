@@ -81,7 +81,8 @@ type Input struct {
 	// ExtraPreloadLibraries are added to shared_preload_libraries after
 	// PreloadLibraries; only the names in preloadable are accepted. An
 	// anonymized branch's computes preload anon, whose SECURITY LABEL
-	// provider and masking functions need it.
+	// provider and masking functions need it; an endpoint with
+	// auto_explain pg_settings preloads auto_explain.
 	ExtraPreloadLibraries []string
 	// PlainRoles lists roles of Roles that compute_ctl must create as
 	// plain roles, outside neon_superuser and without BYPASSRLS: the
@@ -92,7 +93,7 @@ type Input struct {
 }
 
 // preloadable are the libraries ExtraPreloadLibraries may name.
-var preloadable = map[string]bool{"anon": true}
+var preloadable = map[string]bool{"anon": true, "auto_explain": true}
 
 // Shard is the pageserver of one tenant shard.
 type Shard struct {

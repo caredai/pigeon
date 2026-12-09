@@ -1660,8 +1660,14 @@ components:
          log_autovacuum_min_duration (-1–86400000 ms), log_min_messages and
          log_min_error_statement (warning/error/log/fatal/panic),
          log_parameter_max_length and log_parameter_max_length_on_error
-         (-1–1048576 bytes), log_checkpoints and log_replication_commands. All
-         are reloadable, so a change applies without a restart. Other names and
+         (-1–1048576 bytes), log_checkpoints and log_replication_commands; and
+         auto_explain's log_min_duration (-1–86400000 ms), log_format
+         (text/xml/json/yaml), log_parameter_max_length (-1–1048576 bytes) and
+         the switches log_analyze, log_buffers, log_timing, log_triggers,
+         log_verbose, log_settings, log_wal and log_nested_statements, each
+         prefixed "auto_explain.". A change applies with a reload, except that
+         setting the first auto_explain parameter or removing the last restarts
+         the compute to load or unload the library. Other names and
          out-of-range values are INVALID_ARGUMENT.
     pigeon.endpoint.v1.RestartEndpointRequest:
       type: object

@@ -27,15 +27,19 @@ type UserSetting struct {
 	// for the documentation; values carry no unit suffix.
 	Min, Max int64
 	Unit     string
+	// Library, if set, is the library that defines the parameter: an
+	// endpoint that sets it preloads the library
+	// (UserSettingLibraries), and adding or removing it needs a restart.
+	Library string
 }
 
 // msPerDay bounds the duration thresholds: a statement or autovacuum run
 // longer than a day is logged anyway with any threshold up to a day.
 const msPerDay = 24 * 60 * 60 * 1000
 
-// UserSettings is the allowlist, by name. auto_explain is not on it: the
-// compute preloads only neon (libs/neon/computespec), and auto_explain's
-// parameters exist only once the library is loaded.
+// UserSettings is the allowlist, by name. The auto_explain parameters
+// (PostgreSQL contrib, superuser context) load auto_explain through
+// shared_preload_libraries on the endpoints that set any of them.
 var UserSettings = map[string]UserSetting{
 	// The slow-query log: statements running at least this long (-1 off).
 	"log_min_duration_statement": {Name: "log_min_duration_statement", Min: -1, Max: msPerDay, Unit: "ms"},
@@ -53,6 +57,36 @@ var UserSettings = map[string]UserSetting{
 	"log_parameter_max_length_on_error": {Name: "log_parameter_max_length_on_error", Min: -1, Max: 1 << 20, Unit: "B"},
 	"log_checkpoints":                   {Name: "log_checkpoints", Bool: true},
 	"log_replication_commands":          {Name: "log_replication_commands", Bool: true},
+
+	// Plans of statements running at least this long (-1 off).
+	"auto_explain.log_min_duration":      {Name: "auto_explain.log_min_duration", Min: -1, Max: msPerDay, Unit: "ms", Library: autoExplain},
+	"auto_explain.log_analyze":           {Name: "auto_explain.log_analyze", Bool: true, Library: autoExplain},
+	"auto_explain.log_buffers":           {Name: "auto_explain.log_buffers", Bool: true, Library: autoExplain},
+	"auto_explain.log_timing":            {Name: "auto_explain.log_timing", Bool: true, Library: autoExplain},
+	"auto_explain.log_triggers":          {Name: "auto_explain.log_triggers", Bool: true, Library: autoExplain},
+	"auto_explain.log_verbose":           {Name: "auto_explain.log_verbose", Bool: true, Library: autoExplain},
+	"auto_explain.log_settings":          {Name: "auto_explain.log_settings", Bool: true, Library: autoExplain},
+	"auto_explain.log_wal":               {Name: "auto_explain.log_wal", Bool: true, Library: autoExplain},
+	"auto_explain.log_nested_statements": {Name: "auto_explain.log_nested_statements", Bool: true, Library: autoExplain},
+	"auto_explain.log_format":            {Name: "auto_explain.log_format", Enum: []string{"text", "xml", "json", "yaml"}, Library: autoExplain},
+	"auto_explain.log_parameter_max_length": {
+		Name: "auto_explain.log_parameter_max_length", Min: -1, Max: 1 << 20, Unit: "B", Library: autoExplain,
+	},
+}
+
+const autoExplain = "auto_explain"
+
+// UserSettingLibraries returns the libraries the settings need preloaded,
+// sorted; names not on the allowlist are ignored.
+func UserSettingLibraries(settings map[string]string) []string {
+	var out []string
+	for name := range settings {
+		if lib := UserSettings[name].Library; lib != "" && !slices.Contains(out, lib) {
+			out = append(out, lib)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // UserSettingNames returns the allowlist's names, sorted.

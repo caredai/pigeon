@@ -122,6 +122,11 @@ func (s *Service) create(ctx context.Context, tx core.Tx, ops ...pendingOp) ([]c
 		if err := tx.CreateOperation(ctx, &p.op); err != nil {
 			return nil, err
 		}
+		if h := s.cfg.OnOperationCreated; h != nil {
+			if err := h(ctx, tx, p.op); err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, p.op)
 		jobs = append(jobs, core.OperationJob{OperationID: p.op.ID, ProjectID: p.op.ProjectID, Action: p.op.Action})
 	}

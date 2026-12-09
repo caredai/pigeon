@@ -54,6 +54,11 @@ type Config struct {
 	// start with; empty refuses EnableDataAPI (it also needs Secrets and
 	// RoleSecret).
 	DataAPIURL string
+	// OnOperationCreated, if set, is called for every new Operation in
+	// the transaction that creates it (status scheduling), after the row
+	// is written; its error rolls the transaction back. The job runner
+	// reports the later status changes (jobs.Config.OnOperationStatus).
+	OnOperationCreated func(ctx context.Context, tx core.Tx, op core.Operation) error
 }
 
 // DefaultIdempotencyTTL keeps idempotency records for a day.

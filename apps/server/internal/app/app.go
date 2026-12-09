@@ -488,9 +488,9 @@ func meteringTasks(cfg MeteringConfig, store core.Store, log *slog.Logger) ([]jo
 	return tasks, nil
 }
 
-// operationWebhook queues an operation.status webhook with every status
-// change the job runner writes, in the same transaction, or is nil when no
-// webhook URL is configured.
+// operationWebhook queues an operation.status webhook for every new
+// Operation and every status change the job runner writes, in the same
+// transaction, or is nil when no webhook URL is configured.
 func operationWebhook(cfg MeteringConfig) func(context.Context, core.Tx, core.Operation) error {
 	if cfg.WebhookURL == "" {
 		return nil
@@ -520,7 +520,8 @@ func maintenanceWebhook(cfg MeteringConfig) control.MaintenanceHook {
 }
 
 func serviceConfig(cfg Config, inv *cache.Invalidator, history core.HistoryReader) control.Config {
-	c := control.Config{RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion, RoleSecret: roleSecret}
+	c := control.Config{RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion, RoleSecret: roleSecret,
+		OnOperationCreated: operationWebhook(cfg.Metering)}
 	cfg.TenantTelemetry.serviceConfig(&c)
 	if cfg.DataAPI.enabled() {
 		c.DataAPIURL = strings.TrimSuffix(cfg.DataAPI.URL, "/")

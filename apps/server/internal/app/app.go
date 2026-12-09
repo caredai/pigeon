@@ -407,6 +407,9 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		if cfg.DataAPI.enabled() {
 			acfg.DataAPIAdvisors = computes
 		}
+		if acfg.Capabilities, err = capabilities(&cfg); err != nil {
+			return nil, fmt.Errorf("capabilities: %w", err)
+		}
 		if cfg.API.JWT.enabled() {
 			v, refresh, err := platformVerifier(ctx, cfg, log)
 			if err != nil {

@@ -16,6 +16,7 @@ on:
       - apps/**
       - libs/**
       - deploy/compose/**
+      - images/extension-catalog.sh
       - go.work
       - .github/workflows/e2e.yml
   workflow_run:
@@ -78,6 +79,15 @@ jobs:
             echo "COMPUTE_IMAGE=$compute"
           } >> "$GITHUB_ENV"
           echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check the extension catalog against the compute image
+        if: steps.images.outputs.ready == 'true'
+        run: |
+          images/extension-catalog.sh "$COMPUTE_IMAGE" > /tmp/v19.json
+          if ! diff -u libs/neon/extensions/v19.json /tmp/v19.json; then
+            echo "::error::libs/neon/extensions/v19.json is stale: regenerate it with images/extension-catalog.sh $COMPUTE_IMAGE"
+            exit 1
+          fi
 
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         if: steps.images.outputs.ready == 'true'

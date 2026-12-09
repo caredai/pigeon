@@ -1,0 +1,699 @@
+[
+ {
+  "name": "amcheck",
+  "default_version": "1.5",
+  "comment": "functions for verifying relation integrity",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "anon",
+  "default_version": "3.4.0",
+  "comment": "Anonymization & Data Masking for PostgreSQL",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "autoinc",
+  "default_version": "1.0",
+  "comment": "functions for autoincrementing fields",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "bloom",
+  "default_version": "1.0",
+  "comment": "bloom access method - signature file based index",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "btree_gin",
+  "default_version": "1.4",
+  "comment": "support for indexing common datatypes in GIN",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "btree_gist",
+  "default_version": "1.9",
+  "comment": "support for indexing common datatypes in GiST",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "citext",
+  "default_version": "1.8",
+  "comment": "data type for case-insensitive character strings",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "cube",
+  "default_version": "1.5",
+  "comment": "data type for multidimensional cubes",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "dblink",
+  "default_version": "1.2",
+  "comment": "connect to other PostgreSQL databases from within a database",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "dict_int",
+  "default_version": "1.0",
+  "comment": "text search dictionary template for integers",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "dict_xsyn",
+  "default_version": "1.0",
+  "comment": "text search dictionary template for extended synonym processing",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "earthdistance",
+  "default_version": "1.2",
+  "comment": "calculate great-circle distances on the surface of the Earth",
+  "trusted": true,
+  "superuser": true,
+  "requires": [
+   "cube"
+  ]
+ },
+ {
+  "name": "file_fdw",
+  "default_version": "1.0",
+  "comment": "foreign-data wrapper for flat file access",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "fuzzystrmatch",
+  "default_version": "1.2",
+  "comment": "determine similarities and distance between strings",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "h3",
+  "default_version": "4.6.0dev",
+  "comment": "H3 bindings for PostgreSQL",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "h3_postgis",
+  "default_version": "4.6.0dev",
+  "comment": "H3 PostGIS integration",
+  "trusted": true,
+  "superuser": true,
+  "requires": [
+   "h3",
+   "postgis",
+   "postgis_raster"
+  ]
+ },
+ {
+  "name": "hll",
+  "default_version": "2.21",
+  "comment": "type for storing hyperloglog data",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "hstore",
+  "default_version": "1.8",
+  "comment": "data type for storing sets of (key, value) pairs",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "hypopg",
+  "default_version": "1.4.6",
+  "comment": "Hypothetical indexes for PostgreSQL",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "insert_username",
+  "default_version": "1.0",
+  "comment": "functions for tracking who changed a table",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "intagg",
+  "default_version": "1.1",
+  "comment": "integer aggregator and enumerator (obsolete)",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "intarray",
+  "default_version": "1.5",
+  "comment": "functions, operators, and index support for 1-D arrays of integers",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "ip4r",
+  "default_version": "2.4",
+  "comment": "data types and operators for storing, indexing, and manipulating IPv4 and IPv6 addresses and ranges",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "isn",
+  "default_version": "1.3",
+  "comment": "data types for international product numbering standards",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "lo",
+  "default_version": "1.2",
+  "comment": "Large Object maintenance",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "ltree",
+  "default_version": "1.3",
+  "comment": "data type for hierarchical tree-like structures",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "moddatetime",
+  "default_version": "1.0",
+  "comment": "functions for tracking last modification time",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "neon",
+  "default_version": "1.6",
+  "comment": "cloud storage for PostgreSQL",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "neon_rmgr",
+  "default_version": "1.0",
+  "comment": "Neon WAL Resource Manager - custom WAL records used to make Neon work (since PG 16)",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "neon_test_utils",
+  "default_version": "1.3",
+  "comment": "helpers for neon testing and debugging",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "neon_utils",
+  "default_version": "1.0",
+  "comment": "neon_utils - small useful functions",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pageinspect",
+  "default_version": "1.13",
+  "comment": "inspect the contents of database pages at a low level",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_buffercache",
+  "default_version": "1.7",
+  "comment": "examine the shared buffer cache",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_cron",
+  "default_version": "1.6",
+  "comment": "Job scheduler for PostgreSQL",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_freespacemap",
+  "default_version": "1.3",
+  "comment": "examine the free space map (FSM)",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_graphql",
+  "default_version": "1.6.3",
+  "comment": "pg_graphql: GraphQL support",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_hashids",
+  "default_version": "1.2.1",
+  "comment": "pg_hashids",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_hint_plan",
+  "default_version": "1.9.0",
+  "comment": "optimizer hints for PostgreSQL",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_jsonschema",
+  "default_version": "0.3.4",
+  "comment": "pg_jsonschema",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_logicalinspect",
+  "default_version": "1.0",
+  "comment": "functions to inspect logical decoding components",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_partman",
+  "default_version": "5.5.1",
+  "comment": "Extension to manage partitioned tables by time or ID",
+  "trusted": true,
+  "superuser": false,
+  "requires": [
+   "plpgsql"
+  ]
+ },
+ {
+  "name": "pg_prewarm",
+  "default_version": "1.2",
+  "comment": "prewarm relation data",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_repack",
+  "default_version": "1.5.3",
+  "comment": "Reorganize tables in PostgreSQL databases with minimal locks",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_session_jwt",
+  "default_version": "0.5.0",
+  "comment": "pg_session_jwt: manage authentication sessions using JWTs",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_stash_advice",
+  "default_version": "1.0",
+  "comment": "store and automatically apply plan advice",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_stat_statements",
+  "default_version": "1.13",
+  "comment": "track planning and execution statistics of all SQL statements executed",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_surgery",
+  "default_version": "1.0",
+  "comment": "extension to perform surgery on a damaged relation",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_tiktoken",
+  "default_version": "0.0.1",
+  "comment": "pg_tictoken: tiktoken tokenizer for use with OpenAI models in postgres",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_trgm",
+  "default_version": "1.6",
+  "comment": "text similarity measurement and index searching based on trigrams",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_uuidv7",
+  "default_version": "1.8",
+  "comment": "pg_uuidv7: create UUIDv7 values in postgres",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_visibility",
+  "default_version": "1.2",
+  "comment": "examine the visibility map (VM) and page-level visibility info",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pg_walinspect",
+  "default_version": "1.1",
+  "comment": "functions to inspect contents of PostgreSQL Write-Ahead Log",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pgaudit",
+  "default_version": "19.0",
+  "comment": "provides auditing functionality",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pgauditlogtofile",
+  "default_version": "1.8",
+  "comment": "pgAudit addon to redirect audit entries to an independent file",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pgcrypto",
+  "default_version": "1.4",
+  "comment": "cryptographic functions",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pgjwt",
+  "default_version": "0.2.0",
+  "comment": "JSON Web Token API for Postgresql",
+  "trusted": true,
+  "superuser": false,
+  "requires": [
+   "pgcrypto"
+  ]
+ },
+ {
+  "name": "pgrouting",
+  "default_version": "4.0.2",
+  "comment": "pgRouting Extension",
+  "trusted": true,
+  "superuser": true,
+  "requires": [
+   "plpgsql",
+   "postgis"
+  ]
+ },
+ {
+  "name": "pgrowlocks",
+  "default_version": "1.2",
+  "comment": "show row-level locking information",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pgstattuple",
+  "default_version": "1.5",
+  "comment": "show tuple-level statistics",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "pgtap",
+  "default_version": "1.3.4",
+  "comment": "Unit testing for PostgreSQL",
+  "trusted": true,
+  "superuser": false,
+  "requires": [
+   "plpgsql"
+  ]
+ },
+ {
+  "name": "plpgsql",
+  "default_version": "1.0",
+  "comment": "PL/pgSQL procedural language",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "plpgsql_check",
+  "default_version": "2.11",
+  "comment": "extended check for plpgsql functions",
+  "trusted": true,
+  "superuser": true,
+  "requires": [
+   "plpgsql"
+  ]
+ },
+ {
+  "name": "postgis",
+  "default_version": "3.7.0",
+  "comment": "PostGIS geometry and geography spatial types and functions",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "postgis_raster",
+  "default_version": "3.7.0",
+  "comment": "PostGIS raster types and functions",
+  "trusted": true,
+  "superuser": true,
+  "requires": [
+   "postgis"
+  ]
+ },
+ {
+  "name": "postgis_sfcgal",
+  "default_version": "3.7.0",
+  "comment": "PostGIS SFCGAL functions",
+  "trusted": true,
+  "superuser": true,
+  "requires": [
+   "postgis"
+  ]
+ },
+ {
+  "name": "postgis_topology",
+  "default_version": "3.7.0",
+  "comment": "PostGIS topology spatial types and functions",
+  "trusted": true,
+  "superuser": true,
+  "requires": [
+   "postgis"
+  ]
+ },
+ {
+  "name": "postgres_fdw",
+  "default_version": "1.3",
+  "comment": "foreign-data wrapper for remote PostgreSQL servers",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "prefix",
+  "default_version": "1.2.0",
+  "comment": "Prefix Range module for PostgreSQL",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "rdkit",
+  "default_version": "4.8.0",
+  "comment": "Cheminformatics functionality for PostgreSQL.",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "refint",
+  "default_version": "1.0",
+  "comment": "functions for implementing referential integrity (obsolete)",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "roaringbitmap",
+  "default_version": "1.3",
+  "comment": "support for Roaring Bitmaps",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "rum",
+  "default_version": "1.4",
+  "comment": "RUM index access method",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "seg",
+  "default_version": "1.4",
+  "comment": "data type for representing line segments or floating-point intervals",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "semver",
+  "default_version": "0.43.0",
+  "comment": "Semantic version data type",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "sslinfo",
+  "default_version": "1.2",
+  "comment": "information about SSL certificates",
+  "trusted": false,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "tablefunc",
+  "default_version": "1.0",
+  "comment": "functions that manipulate whole tables, including crosstab",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "tcn",
+  "default_version": "1.0",
+  "comment": "Triggered change notifications",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "tsm_system_rows",
+  "default_version": "1.0",
+  "comment": "TABLESAMPLE method which accepts number of rows as a limit",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "tsm_system_time",
+  "default_version": "1.0",
+  "comment": "TABLESAMPLE method which accepts time in milliseconds as a limit",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "unaccent",
+  "default_version": "1.1",
+  "comment": "text search dictionary that removes accents",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "unit",
+  "default_version": "7",
+  "comment": "SI units extension",
+  "trusted": true,
+  "superuser": true,
+  "requires": [
+   "plpgsql"
+  ]
+ },
+ {
+  "name": "uuid-ossp",
+  "default_version": "1.1",
+  "comment": "generate universally unique identifiers (UUIDs)",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "vector",
+  "default_version": "0.8.7",
+  "comment": "vector data type and ivfflat and hnsw access methods",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ },
+ {
+  "name": "xml2",
+  "default_version": "1.2",
+  "comment": "XPath querying and XSLT",
+  "trusted": true,
+  "superuser": true,
+  "requires": []
+ }
+]

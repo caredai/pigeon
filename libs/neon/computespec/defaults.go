@@ -1,5 +1,7 @@
 package computespec
 
+import "slices"
+
 // The postgresql.conf settings every compute gets. compute_ctl writes only
 // what the spec carries (compute_tools/src/config.rs); Neon's control
 // plane fills spec.cluster.settings from the compute image's manifest
@@ -117,4 +119,23 @@ func baseSettings(v int, m ModeKind) (map[string]string, bool) {
 		}
 	}
 	return out, true
+}
+
+// UnstableExtensions returns the neon.unstable_extensions setting of
+// every compute: extensions a session creates only with
+// neon.allow_unstable_extensions on.
+func UnstableExtensions() string { return commonSettings["neon.unstable_extensions"] }
+
+// PreloadedLibraries returns the shared_preload_libraries a compute of
+// PostgreSQL pgVersion starts with when the deployment preloads defaults
+// (Input.DefaultPreloadLibraries), before any library an endpoint or
+// branch adds.
+func PreloadedLibraries(pgVersion int, defaults []string) []string {
+	out := []string{PreloadLibraries}
+	for _, lib := range defaults {
+		if v, ok := preloadable[lib]; ok && v <= pgVersion && !slices.Contains(out, lib) {
+			out = append(out, lib)
+		}
+	}
+	return out
 }

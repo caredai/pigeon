@@ -1,0 +1,108 @@
+edition = "2023";
+
+package pigeon.capability.v1;
+
+import "google/api/annotations.proto";
+
+// What this deployment offers (architecture §5.2): the PostgreSQL
+// versions, the extensions of each version's compute image, the compute
+// sizes, the user-settable PostgreSQL parameters and the optional
+// features that are configured. Upstream platforms read it to build their
+// own forms and to reject requests early; it changes only when the
+// deployment is upgraded or reconfigured.
+service CapabilityService {
+  rpc GetCapabilities(GetCapabilitiesRequest) returns (GetCapabilitiesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/capabilities"};
+  }
+}
+
+message GetCapabilitiesRequest {}
+
+message GetCapabilitiesResponse {
+  Capabilities capabilities = 1;
+}
+
+message Capabilities {
+  // The PostgreSQL major versions projects can be created with.
+  repeated PostgresVersion postgres_versions = 1;
+  ComputeLimits compute = 2;
+  // The parameters an endpoint's pg_settings may set.
+  repeated PostgresSetting postgres_settings = 3;
+  Features features = 4;
+}
+
+// A PostgreSQL major version and its compute image.
+message PostgresVersion {
+  int32 version = 1;
+  // The version CreateProject uses when the request names none.
+  bool default = 2;
+  // The extensions a database owner can create (CREATE EXTENSION), by
+  // name. Extensions that need a superuser, and Neon's internal ones, are
+  // left out.
+  repeated Extension extensions = 3;
+  // The libraries every compute of this version preloads
+  // (shared_preload_libraries), in order.
+  repeated string preloaded_libraries = 4;
+}
+
+message Extension {
+  string name = 1;
+  // The version CREATE EXTENSION installs.
+  string default_version = 2;
+  string description = 3;
+  // Extensions CREATE EXTENSION ... CASCADE installs first.
+  repeated string requires = 4;
+  // The library that must be preloaded for the extension to work; empty
+  // when none is. Whether computes preload it is in
+  // PostgresVersion.preloaded_libraries.
+  string preload_library = 5;
+  // Neon marks the extension unstable: a session creates it only after
+  // SET neon.allow_unstable_extensions = 'true'.
+  bool unstable = 6;
+}
+
+// The compute sizes in compute units (1 CU = 1 vCPU and 4 GiB of
+// memory); a size is 0.25, 0.5 or a whole number. An endpoint runs from
+// min_cu to max_cu with min_cu at least min_cu below. Up to
+// max_autoscaling_cu it autoscales, with max_cu - min_cu at most
+// max_autoscaling_span; above it, the compute has a fixed size
+// (min_cu = max_cu) from min_fixed_cu to max_fixed_cu.
+message ComputeLimits {
+  double min_cu = 1;
+  double max_autoscaling_cu = 2;
+  double max_autoscaling_span = 3;
+  double min_fixed_cu = 4;
+  double max_fixed_cu = 5;
+}
+
+// A parameter endpoints may set in pg_settings. Exactly one of the value
+// constraints applies: values (an enum), boolean, or min and max (an
+// integer in unit).
+message PostgresSetting {
+  string name = 1;
+  repeated string values = 2;
+  bool boolean = 3;
+  int64 min = 4;
+  int64 max = 5;
+  // The integer's unit (ms, kB, B); values carry no unit suffix.
+  string unit = 6;
+  // Setting it preloads this library, so adding or removing it restarts
+  // the compute.
+  string library = 7;
+}
+
+// The optional features this deployment has configured.
+message Features {
+  // AnonymizationService: anonymized branches.
+  bool anonymized_branches = 1;
+  // DataAPIService: the PostgREST-compatible Data API.
+  bool data_api = 2;
+  // TelemetryService: exporting metrics and logs per project.
+  bool telemetry_export = 3;
+  // Branches, restores and computes at a past LSN or time.
+  bool time_travel = 4;
+  // Computes download extensions on demand from the extension repository
+  // instead of carrying them in the image.
+  bool remote_extensions = 5;
+}

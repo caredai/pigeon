@@ -22,6 +22,8 @@ import (
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/access/v1/accessv1connect"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1/branchv1connect"
+	capabilityv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/capability/v1"
+	"github.com/caredai/pigeon/libs/proto/gen/pigeon/capability/v1/capabilityv1connect"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/endpoint/v1/endpointv1connect"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/operation/v1/operationv1connect"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1/projectv1connect"
@@ -46,6 +48,8 @@ type Config struct {
 	ProxyDomain string
 	// DataAPIAdvisors serves GetDataAPIAdvisors; nil refuses it.
 	DataAPIAdvisors DataAPIAdvisors
+	// Capabilities is what GetCapabilities returns; nil refuses it.
+	Capabilities *capabilityv1.Capabilities
 	// Log defaults to slog.Default().
 	Log *slog.Logger
 	// Interceptors run before the API's own, outermost first (the
@@ -58,8 +62,10 @@ type Handler struct {
 	svc         *control.Service
 	proxyDomain string
 	advisors    DataAPIAdvisors
-	log         *slog.Logger
-	opts        []connect.HandlerOption
+	// capabilities is GetCapabilities' answer.
+	capabilities *capabilityv1.Capabilities
+	log          *slog.Logger
+	opts         []connect.HandlerOption
 	// routes maps mux patterns to the Connect handlers and the REST
 	// transcoder.
 	routes map[string]http.Handler
@@ -80,7 +86,7 @@ func New(cfg Config) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &Handler{svc: cfg.Service, proxyDomain: cfg.ProxyDomain, advisors: cfg.DataAPIAdvisors, log: cfg.Log}
+	h := &Handler{svc: cfg.Service, proxyDomain: cfg.ProxyDomain, advisors: cfg.DataAPIAdvisors, capabilities: cfg.Capabilities, log: cfg.Log}
 	// Order: the caller's, then authenticate, then validate, then map
 	// errors from the handler (the two before already return Connect
 	// errors).
@@ -105,6 +111,7 @@ func New(cfg Config) (*Handler, error) {
 	add(operationv1connect.NewOperationServiceHandler(operationServer{h}, h.opts...))
 	add(accessv1connect.NewAccessServiceHandler(accessServer{h}, h.opts...))
 	add(snapshotv1connect.NewSnapshotServiceHandler(snapshotServer{h}, h.opts...))
+	add(capabilityv1connect.NewCapabilityServiceHandler(capabilityServer{h}, h.opts...))
 	vs := make([]*vanguard.Service, 0, len(services))
 	h.routes = map[string]http.Handler{}
 	for _, svc := range services {
@@ -120,8 +127,9 @@ func New(cfg Config) (*Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("api: REST transcoding: %w", err)
 	}
-	// Every google.api.http path in libs/proto lives under /v1/projects.
-	h.routes["/v1/projects"], h.routes["/v1/projects/"] = t, t
+	// Every google.api.http path in libs/proto lives under /v1/projects,
+	// except GetCapabilities'.
+	h.routes["/v1/projects"], h.routes["/v1/projects/"], h.routes["/v1/capabilities"] = t, t, t
 	return h, nil
 }
 

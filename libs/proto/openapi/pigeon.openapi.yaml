@@ -1420,6 +1420,234 @@ components:
           $ref: '#/components/schemas/pigeon.branch.v1.AnonymizationStatus'
       title: UpdateMaskingRulesResponse
       additionalProperties: false
+    pigeon.capability.v1.Capabilities:
+      type: object
+      properties:
+        postgresVersions:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.capability.v1.PostgresVersion'
+          title: postgres_versions
+          description: The PostgreSQL major versions projects can be created with.
+        compute:
+          title: compute
+          $ref: '#/components/schemas/pigeon.capability.v1.ComputeLimits'
+        postgresSettings:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.capability.v1.PostgresSetting'
+          title: postgres_settings
+          description: The parameters an endpoint's pg_settings may set.
+        features:
+          title: features
+          $ref: '#/components/schemas/pigeon.capability.v1.Features'
+      title: Capabilities
+      additionalProperties: false
+    pigeon.capability.v1.ComputeLimits:
+      type: object
+      properties:
+        minCu:
+          oneOf:
+            - type: number
+              format: double
+            - type: string
+              enum:
+                - NaN
+                - Infinity
+                - -Infinity
+          title: min_cu
+        maxAutoscalingCu:
+          oneOf:
+            - type: number
+              format: double
+            - type: string
+              enum:
+                - NaN
+                - Infinity
+                - -Infinity
+          title: max_autoscaling_cu
+        maxAutoscalingSpan:
+          oneOf:
+            - type: number
+              format: double
+            - type: string
+              enum:
+                - NaN
+                - Infinity
+                - -Infinity
+          title: max_autoscaling_span
+        minFixedCu:
+          oneOf:
+            - type: number
+              format: double
+            - type: string
+              enum:
+                - NaN
+                - Infinity
+                - -Infinity
+          title: min_fixed_cu
+        maxFixedCu:
+          oneOf:
+            - type: number
+              format: double
+            - type: string
+              enum:
+                - NaN
+                - Infinity
+                - -Infinity
+          title: max_fixed_cu
+      title: ComputeLimits
+      additionalProperties: false
+      description: |-
+        The compute sizes in compute units (1 CU = 1 vCPU and 4 GiB of
+         memory); a size is 0.25, 0.5 or a whole number. An endpoint runs from
+         min_cu to max_cu with min_cu at least min_cu below. Up to
+         max_autoscaling_cu it autoscales, with max_cu - min_cu at most
+         max_autoscaling_span; above it, the compute has a fixed size
+         (min_cu = max_cu) from min_fixed_cu to max_fixed_cu.
+    pigeon.capability.v1.Extension:
+      type: object
+      properties:
+        name:
+          type: string
+          title: name
+        defaultVersion:
+          type: string
+          title: default_version
+          description: The version CREATE EXTENSION installs.
+        description:
+          type: string
+          title: description
+        requires:
+          type: array
+          items:
+            type: string
+          title: requires
+          description: Extensions CREATE EXTENSION ... CASCADE installs first.
+        preloadLibrary:
+          type: string
+          title: preload_library
+          description: |-
+            The library that must be preloaded for the extension to work; empty
+             when none is. Whether computes preload it is in
+             PostgresVersion.preloaded_libraries.
+        unstable:
+          type: boolean
+          title: unstable
+          description: |-
+            Neon marks the extension unstable: a session creates it only after
+             SET neon.allow_unstable_extensions = 'true'.
+      title: Extension
+      additionalProperties: false
+    pigeon.capability.v1.Features:
+      type: object
+      properties:
+        anonymizedBranches:
+          type: boolean
+          title: anonymized_branches
+          description: 'AnonymizationService: anonymized branches.'
+        dataApi:
+          type: boolean
+          title: data_api
+          description: 'DataAPIService: the PostgREST-compatible Data API.'
+        telemetryExport:
+          type: boolean
+          title: telemetry_export
+          description: 'TelemetryService: exporting metrics and logs per project.'
+        timeTravel:
+          type: boolean
+          title: time_travel
+          description: Branches, restores and computes at a past LSN or time.
+        remoteExtensions:
+          type: boolean
+          title: remote_extensions
+          description: |-
+            Computes download extensions on demand from the extension repository
+             instead of carrying them in the image.
+      title: Features
+      additionalProperties: false
+      description: The optional features this deployment has configured.
+    pigeon.capability.v1.GetCapabilitiesRequest:
+      type: object
+      title: GetCapabilitiesRequest
+      additionalProperties: false
+    pigeon.capability.v1.GetCapabilitiesResponse:
+      type: object
+      properties:
+        capabilities:
+          title: capabilities
+          $ref: '#/components/schemas/pigeon.capability.v1.Capabilities'
+      title: GetCapabilitiesResponse
+      additionalProperties: false
+    pigeon.capability.v1.PostgresSetting:
+      type: object
+      properties:
+        name:
+          type: string
+          title: name
+        values:
+          type: array
+          items:
+            type: string
+          title: values
+        boolean:
+          type: boolean
+          title: boolean
+        min:
+          type: string
+          title: min
+          format: int64
+        max:
+          type: string
+          title: max
+          format: int64
+        unit:
+          type: string
+          title: unit
+          description: The integer's unit (ms, kB, B); values carry no unit suffix.
+        library:
+          type: string
+          title: library
+          description: |-
+            Setting it preloads this library, so adding or removing it restarts
+             the compute.
+      title: PostgresSetting
+      additionalProperties: false
+      description: |-
+        A parameter endpoints may set in pg_settings. Exactly one of the value
+         constraints applies: values (an enum), boolean, or min and max (an
+         integer in unit).
+    pigeon.capability.v1.PostgresVersion:
+      type: object
+      properties:
+        version:
+          type: integer
+          title: version
+          format: int32
+        default:
+          type: boolean
+          title: default
+          description: The version CreateProject uses when the request names none.
+        extensions:
+          type: array
+          items:
+            $ref: '#/components/schemas/pigeon.capability.v1.Extension'
+          title: extensions
+          description: |-
+            The extensions a database owner can create (CREATE EXTENSION), by
+             name. Extensions that need a superuser, and Neon's internal ones, are
+             left out.
+        preloadedLibraries:
+          type: array
+          items:
+            type: string
+          title: preloaded_libraries
+          description: |-
+            The libraries every compute of this version preloads
+             (shared_preload_libraries), in order.
+      title: PostgresVersion
+      additionalProperties: false
+      description: A PostgreSQL major version and its compute image.
     pigeon.endpoint.v1.ComputeBounds:
       type: object
       properties:
@@ -2988,6 +3216,25 @@ components:
 security:
   - apiKey: []
 paths:
+  /v1/capabilities:
+    get:
+      tags:
+        - CapabilityService
+      summary: GetCapabilities
+      operationId: pigeon.capability.v1.CapabilityService.GetCapabilities
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/pigeon.capability.v1.GetCapabilitiesResponse'
   /v1/projects:
     get:
       tags:
@@ -5356,6 +5603,14 @@ tags:
 
        It connects through the proxy to the branch's read_write endpoint, so
        it wakes a suspended compute. It excludes the project's IP allowlist.
+  - name: CapabilityService
+    description: |-
+      What this deployment offers (architecture §5.2): the PostgreSQL
+       versions, the extensions of each version's compute image, the compute
+       sizes, the user-settable PostgreSQL parameters and the optional
+       features that are configured. Upstream platforms read it to build their
+       own forms and to reject requests early; it changes only when the
+       deployment is upgraded or reconfigured.
   - name: ProjectService
   - name: TelemetryService
     description: |-

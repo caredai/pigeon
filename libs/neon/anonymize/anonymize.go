@@ -27,7 +27,10 @@
 //     (SET ROLE), so a masking expression has no more privileges than the
 //     user who owns the data; tables owned by a superuser are refused.
 //     FORCE ROW LEVEL SECURITY is lifted for the statement so policies
-//     cannot hide rows from masking. Triggers fire as usual.
+//     cannot hide rows from masking. Triggers fire as usual, so columns
+//     they derive stay consistent with the masked ones. Constraints are
+//     enforced: masked values that collide in a unique constraint fail
+//     the run with a hint at a function that keeps them distinct.
 //  4. Each replaced foreign key is restored from its original definition
 //     (pg_get_constraintdef, with its comment). Re-adding a validated key
 //     validates it again, which checks that the cascade kept every
@@ -552,7 +555,7 @@ func mask(ctx context.Context, conn *pgx.Conn, exec func(string) error, cols []c
 		}
 		tag, err := conn.Exec(ctx, "UPDATE "+c0.qualifiedTable()+" SET "+strings.Join(sets, ", "))
 		if err != nil {
-			return 0, fmt.Errorf("mask table %s.%s: %w", c0.schema, c0.table, err)
+			return 0, fmt.Errorf("mask table %s.%s: %w%s", c0.schema, c0.table, err, maskHint(err))
 		}
 		total += tag.RowsAffected()
 		if err := exec("RESET ROLE"); err != nil {
@@ -566,6 +569,23 @@ func mask(ctx context.Context, conn *pgx.Conn, exec func(string) error, cols []c
 		start = end
 	}
 	return total, nil
+}
+
+// maskHint explains a masking UPDATE's failure that the masking rules
+// cause rather than the database.
+func maskHint(err error) string {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return ""
+	}
+	switch pgErr.Code {
+	case "23505": // unique_violation
+		return fmt.Sprintf(" (the masked values of unique constraint %s are not distinct: mask its columns with a function that keeps them unique, such as "+
+			"pg_catalog.concat(anon.dummy_uuidv4(), '@example.com') for e-mail addresses)", pgErr.ConstraintName)
+	case "23502", "23514": // not_null_violation, check_violation
+		return " (a masking rule produced a value the column's constraints reject)"
+	}
+	return ""
 }
 
 func qualifiedColumn(schema, table, col string) string {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -36,5 +37,15 @@ func TestClassify(t *testing.T) {
 		if !errors.Is(got, tc.err) {
 			t.Errorf("%v: lost the cause: %v", tc.err, got)
 		}
+	}
+}
+
+func TestMaskHint(t *testing.T) {
+	err := fmt.Errorf("x: %w", &pgconn.PgError{Code: "23505", ConstraintName: "users_email_key"})
+	if h := maskHint(err); !strings.Contains(h, "users_email_key") || !strings.Contains(h, "dummy_uuidv4") {
+		t.Errorf("unique hint %q", h)
+	}
+	if h := maskHint(errors.New("x")); h != "" {
+		t.Errorf("plain error hint %q", h)
 	}
 }

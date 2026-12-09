@@ -9,6 +9,13 @@
 #
 # BUILD_TAG is the first 12 characters of NEON_REF. Each image also gets the
 # moving tag `latest`. Layers are cached in GHCR (`:cache-<arch>`).
+#
+# Pigeon offers only PostgreSQL 19, so the v17 baseline is built only when
+# GHCR has no compute-node-v17:<BUILD_TAG>, that is, when NEON_REF moves (the
+# neon tree holds everything it is built from), or when a manual run asks
+# for it (rebuild-v17, e.g. after a change to .github/scripts/images.sh).
+# Each image is published on its own, so a failed image does not hold back
+# the others.
 name: images
 
 on:
@@ -20,6 +27,11 @@ on:
       - .github/workflows/images.yml
       - .github/scripts/images.sh
   workflow_dispatch:
+    inputs:
+      rebuild-v17:
+        description: Build compute-node-v17 even if its BUILD_TAG is published
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -35,19 +47,40 @@ defaults:
 jobs:
   meta:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
     outputs:
       repository: ${{ steps.meta.outputs.repository }}
       ref: ${{ steps.meta.outputs.ref }}
       build-tag: ${{ steps.meta.outputs.build-tag }}
+      images: ${{ steps.meta.outputs.images }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - id: meta
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REBUILD_V17: ${{ inputs.rebuild-v17 || false }}
         run: |
           . images/neon.env
+          tag=${NEON_REF:0:12}
+          images='["neon","compute-node-v19","compute-node-v17"]'
+          if [ "$REBUILD_V17" != true ] && docker buildx imagetools inspect "ghcr.io/$OWNER/compute-node-v17:$tag" >/dev/null 2>&1; then
+            echo "::notice::compute-node-v17:$tag is published; skipping the v17 baseline"
+            images='["neon","compute-node-v19"]'
+          fi
           {
             echo "repository=$NEON_REPOSITORY"
             echo "ref=$NEON_REF"
-            echo "build-tag=${NEON_REF:0:12}"
+            echo "build-tag=$tag"
+            echo "images=$images"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -55,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [neon, compute-node-v19, compute-node-v17]
+        image: ${{ fromJSON(needs.meta.outputs.images) }}
         arch: [amd64, arm64]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 360
@@ -137,6 +170,9 @@ jobs:
   # artifact.
   extensions:
     needs: [meta, build]
+    # Not held back by another image's failed build (the bundles come from
+    # the v19 stages cached in GHCR).
+    if: ${{ !cancelled() && needs.meta.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -204,6 +240,9 @@ jobs:
 
   publish:
     needs: [meta, build]
+    # Each image is published when both of its architectures were built,
+    # whatever happened to the other images.
+    if: ${{ !cancelled() && needs.meta.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -211,7 +250,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [neon, compute-node-v19, compute-node-v17]
+        image: ${{ fromJSON(needs.meta.outputs.images) }}
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -239,7 +278,12 @@ jobs:
           NAME: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
           BUILD_TAG: ${{ needs.meta.outputs.build-tag }}
         run: |
+          shopt -s nullglob
           refs=()
           for f in digests/*; do refs+=("$NAME@$(cat "$f")"); done
+          if [ "${#refs[@]}" -ne 2 ]; then
+            echo "::error::${{ matrix.image }} has ${#refs[@]} of 2 architecture builds; not publishing it"
+            exit 1
+          fi
           docker buildx imagetools create -t "$NAME:$BUILD_TAG" -t "$NAME:latest" "${refs[@]}"
           docker buildx imagetools inspect "$NAME:$BUILD_TAG"

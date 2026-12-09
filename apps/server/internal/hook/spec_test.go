@@ -313,3 +313,22 @@ func TestSpecInputDataAPI(t *testing.T) {
 		t.Fatalf("disabled: %+v %v", in, err)
 	}
 }
+
+func TestAddRemoteExtensions(t *testing.T) {
+	rx := &computespec.RemoteExtSpec{PublicExtensions: []string{"vector"}}
+	in := computespec.Input{PgVersion: core.PgVersionGA}
+	hook.AddRemoteExtensions(&in, rx)
+	if in.RemoteExtensions != rx {
+		t.Error("v19 compute: no remote extensions")
+	}
+	in = computespec.Input{PgVersion: core.PgVersionBaseline}
+	hook.AddRemoteExtensions(&in, rx)
+	if in.RemoteExtensions != nil {
+		t.Error("baseline compute got remote extensions")
+	}
+	in = computespec.Input{PgVersion: core.PgVersionGA}
+	hook.AddRemoteExtensions(&in, nil)
+	if in.RemoteExtensions != nil {
+		t.Error("nil spec set")
+	}
+}

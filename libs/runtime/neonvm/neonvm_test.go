@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -291,5 +292,16 @@ func TestMilliCPU(t *testing.T) {
 		if got := milliCPU(c); got != want {
 			t.Errorf("%v: %s, want %s", c, got, want)
 		}
+	}
+}
+
+func TestComputeCtlArgsRemoteExt(t *testing.T) {
+	c := launch("c1", computeplan.Bounds{})
+	if args := (&Runtime{}).computeCtlArgs(c); slices.Contains(args, any("--remote-ext-base-url")) {
+		t.Errorf("args without base URL: %v", args)
+	}
+	args := (&Runtime{cfg: Config{RemoteExtBaseURL: "https://assets.example/extensions"}}).computeCtlArgs(c)
+	if n := len(args); args[n-2] != "--remote-ext-base-url" || args[n-1] != "https://assets.example/extensions" {
+		t.Errorf("args %v", args)
 	}
 }

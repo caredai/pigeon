@@ -110,6 +110,9 @@ type Config struct {
 	MultusNetwork string
 	// DisableAcceleration runs VMs without KVM (development clusters).
 	DisableAcceleration bool
+	// RemoteExtBaseURL, if set, is compute_ctl's --remote-ext-base-url:
+	// where it downloads the extensions of the spec's remote_extensions.
+	RemoteExtBaseURL string
 	// CPUScalingMode sets spec.cpuScalingMode: "QmpScaling" (CPU
 	// hotplug) or "SysfsScaling" (all CPUs plugged, onlined in the guest
 	// by neonvm-daemon). Empty uses the controller's
@@ -347,14 +350,7 @@ func (r *Runtime) virtualMachine(c core.ComputeLaunch, name string) (*unstructur
 				"image":           image,
 				"imagePullPolicy": "IfNotPresent",
 			},
-			"args": []any{
-				"--pgdata", pgdataPath,
-				"--connstr", fmt.Sprintf("postgresql://cloud_admin@localhost:%d/postgres", PostgresPort),
-				"--pgbin", postgresPath,
-				"--compute-id", c.ComputeID,
-				"--control-plane-uri", c.SpecURL,
-				"--set-disk-quota-for-fs", pgdataPath,
-			},
+			"args":  r.computeCtlArgs(c),
 			"env":   env,
 			"ports": ports,
 		},
@@ -575,4 +571,20 @@ func (r *Runtime) address(u *unstructured.Unstructured) string {
 	}
 	ip, _, _ := unstructured.NestedString(u.Object, "status", field)
 	return ip
+}
+
+// computeCtlArgs are compute_ctl's arguments in the VM.
+func (r *Runtime) computeCtlArgs(c core.ComputeLaunch) []any {
+	args := []any{
+		"--pgdata", pgdataPath,
+		"--connstr", fmt.Sprintf("postgresql://cloud_admin@localhost:%d/postgres", PostgresPort),
+		"--pgbin", postgresPath,
+		"--compute-id", c.ComputeID,
+		"--control-plane-uri", c.SpecURL,
+		"--set-disk-quota-for-fs", pgdataPath,
+	}
+	if r.cfg.RemoteExtBaseURL != "" {
+		args = append(args, "--remote-ext-base-url", r.cfg.RemoteExtBaseURL)
+	}
+	return args
 }

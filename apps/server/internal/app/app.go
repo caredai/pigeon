@@ -218,6 +218,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			ExtraNetwork:        cfg.NeonVM.ExtraNetwork,
 			MultusNetwork:       cfg.NeonVM.MultusNetwork,
 			DisableAcceleration: cfg.NeonVM.DisableAcceleration,
+			RemoteExtBaseURL:    cfg.RemoteExtensions.BaseURL,
 			Log:                 log,
 			MeterProvider:       tel.MeterProvider,
 		})
@@ -234,12 +235,13 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 	}
 	if runtime == nil {
 		dr, dockerClient, err := docker.NewFromEnv(docker.Config{
-			Image:         cfg.Docker.Image,
-			Network:       cfg.Docker.Network,
-			PublishPorts:  cfg.Docker.PublishPorts,
-			HostIP:        cfg.Docker.HostIP,
-			Instance:      cfg.Docker.Instance,
-			EnforceLimits: cfg.Docker.EnforceLimits,
+			Image:            cfg.Docker.Image,
+			Network:          cfg.Docker.Network,
+			PublishPorts:     cfg.Docker.PublishPorts,
+			HostIP:           cfg.Docker.HostIP,
+			Instance:         cfg.Docker.Instance,
+			EnforceLimits:    cfg.Docker.EnforceLimits,
+			RemoteExtBaseURL: cfg.RemoteExtensions.BaseURL,
 		})
 		if err != nil {
 			return nil, err
@@ -263,7 +265,11 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			},
 		}
 	}
-	configure, err := ComputeCtlConfigurer(signer, hc, topology, prewarm, jwks)
+	remoteExt, err := loadRemoteExtensions(ctx, hc, cfg.RemoteExtensions)
+	if err != nil {
+		return nil, err
+	}
+	configure, err := ComputeCtlConfigurer(signer, hc, topology, prewarm, remoteExt, jwks)
 	if err != nil {
 		return nil, err
 	}
@@ -414,14 +420,15 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		}
 
 		hcfg := hook.Config{
-			Computes:    computes,
-			AccessCache: accessCache,
-			Topology:    topology,
-			Prewarm:     prewarm,
-			JWKS:        jwks,
-			ProxyToken:  cfg.ProxyToken,
-			Middleware:  tel.HTTPMiddleware(),
-			Log:         log,
+			Computes:         computes,
+			AccessCache:      accessCache,
+			Topology:         topology,
+			Prewarm:          prewarm,
+			JWKS:             jwks,
+			RemoteExtensions: remoteExt,
+			ProxyToken:       cfg.ProxyToken,
+			Middleware:       tel.HTTPMiddleware(),
+			Log:              log,
 		}
 		if cfg.Storage.topologyKind() == TopologyStorcon {
 			hcfg.Storcon = &hook.StorconHook{

@@ -66,6 +66,7 @@ func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
 	}
 	var spec *computespec.Spec
 	in, err := SpecInput(&cc, &st, h.cfg.Prewarm)
+	AddRemoteExtensions(&in, h.cfg.RemoteExtensions)
 	if err == nil {
 		spec, err = computespec.Build(in)
 	}
@@ -86,6 +87,15 @@ func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.InfoContext(ctx, "spec pulled", "endpoint_id", cc.Endpoint.ID)
+}
+
+// AddRemoteExtensions offers rx to the compute if its project runs the
+// PostgreSQL version the bundles are built for (core.PgVersionGA): the
+// published index is per major version, and the v17 baseline has none.
+func AddRemoteExtensions(in *computespec.Input, rx *computespec.RemoteExtSpec) {
+	if rx != nil && in.PgVersion == core.PgVersionGA {
+		in.RemoteExtensions = rx
+	}
 }
 
 // SpecInput maps the control-plane state onto computespec.Input. The spec

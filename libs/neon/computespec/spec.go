@@ -70,6 +70,10 @@ type Spec struct {
 	// DeltaOperations drop roles and databases, which the declarative
 	// Cluster cannot express.
 	DeltaOperations []DeltaOp `json:"delta_operations,omitempty"`
+
+	// RemoteExtensions are the extensions the compute may download on
+	// demand (remoteext.go).
+	RemoteExtensions *RemoteExtSpec `json:"remote_extensions,omitempty"`
 }
 
 // LocalProxySpec is compute_api::spec::LocalProxySpec, without TLS.

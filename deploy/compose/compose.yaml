@@ -61,6 +61,10 @@
 #                             baseline image set PIGEON_ALLOW_BASELINE=true
 #                             and create projects with pg_version 17.
 #   PIGEON_IMAGE              (pigeon:dev) built from this repository if absent
+#   REMOTE_EXT_BASE_URL, REMOTE_EXT_INDEX_URL  (empty) remote extension
+#                             bundles of the compute image's build, e.g.
+#                             https://pigeon-assets.cared.dev/extensions and
+#                             .../extensions/<BUILD_TAG>/amd64/v19/ext_index.json
 #
 # The third-party images (postgres:17, valkey/valkey:8, rustfs/rustfs,
 # arigaio/atlas, and postgrest/postgrest:v16.7 for the Data API) must also be present locally; --pull never does not fetch
@@ -516,6 +520,8 @@ services:
       PIGEON_PROXY_DOMAIN: localtest.me
       PIGEON_VALKEY_URL: redis://valkey:6379
       PIGEON_COMPUTE_IMAGE: ${COMPUTE_IMAGE:-pigeon/compute-node-v19:${COMPUTE_TAG:-local}}
+      PIGEON_REMOTE_EXT_BASE_URL: ${REMOTE_EXT_BASE_URL:-}
+      PIGEON_REMOTE_EXT_INDEX_URL: ${REMOTE_EXT_INDEX_URL:-}
       PIGEON_DOCKER_NETWORK: pigeon-dev
       PIGEON_DOCKER_INSTANCE: compose
       PIGEON_STORCON_URL: http://storage_controller:1234

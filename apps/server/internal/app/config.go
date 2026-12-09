@@ -135,11 +135,14 @@ type Config struct {
 	// EndpointStorage, with an address, has primaries offload and prewarm
 	// their LFC state.
 	EndpointStorage EndpointStorageConfig
-	Storage         StorageConfig
-	Cache           CacheConfig
-	Metering        MeteringConfig
-	TenantTelemetry TenantTelemetryConfig
-	DataAPI         DataAPIConfig
+	// RemoteExtensions offers extension bundles that computes download
+	// on demand (pg19-dev-plan X7).
+	RemoteExtensions RemoteExtConfig
+	Storage          StorageConfig
+	Cache            CacheConfig
+	Metering         MeteringConfig
+	TenantTelemetry  TenantTelemetryConfig
+	DataAPI          DataAPIConfig
 }
 
 // MeteringConfig configures usage ingestion and the outbound webhooks
@@ -234,6 +237,18 @@ type EndpointStorageConfig struct {
 	URL string
 	// OffloadInterval is how often a primary saves its LFC state.
 	OffloadInterval time.Duration
+}
+
+// RemoteExtConfig configures remote extensions (computespec.RemoteExtSpec).
+// Both fields are needed; with neither, computes get none.
+type RemoteExtConfig struct {
+	// BaseURL is compute_ctl's --remote-ext-base-url, e.g.
+	// https://pigeon-assets.cared.dev/extensions. compute_ctl appends
+	// <BUILD_TAG>/<arch>/v<PG>/extensions/<ext>.tar.zst.
+	BaseURL string
+	// IndexURL is the ext_index.json of the compute image's build, read
+	// at startup. Its content does not depend on the architecture.
+	IndexURL string
 }
 
 // NeonVMConfig configures the NeonVM compute runtime (libs/runtime/neonvm).
@@ -336,6 +351,13 @@ func (c *Config) Validate() error {
 		need(false, "spec URL (--spec-url)")
 	} else if u, err := url.Parse(c.SpecURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.HasSuffix(c.SpecURL, "/") {
 		errs = append(errs, fmt.Errorf("spec URL %q must be an http(s) URL without a trailing slash", c.SpecURL))
+	}
+	if rx := c.RemoteExtensions; rx.BaseURL != "" || rx.IndexURL != "" {
+		for _, u := range []struct{ name, v string }{{"--remote-ext-base-url", rx.BaseURL}, {"--remote-ext-index-url", rx.IndexURL}} {
+			if p, err := url.Parse(u.v); err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" {
+				errs = append(errs, fmt.Errorf("%s %q must be an http(s) URL (both remote-extension flags are needed)", u.name, u.v))
+			}
+		}
 	}
 	// The hooks serve the spec pull and the worker's apply_config pushes
 	// the same spec, so both roles need the storage topology.

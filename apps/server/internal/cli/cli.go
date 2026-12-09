@@ -172,6 +172,8 @@ API's role passwords).`,
 	f.BoolVar(&cfg.Docker.EnforceLimits, "docker-enforce-limits", false, "cap compute CPU and memory at the endpoint's maximum CU")
 	f.StringVar(&cfg.EndpointStorage.Addr, "endpoint-storage-addr", "", "endpoint_storage host:port as computes reach it; primaries then offload their LFC state there and prewarm from it on start (empty: off)")
 	f.StringVar(&cfg.EndpointStorage.URL, "endpoint-storage-url", "", "endpoint_storage as the worker reaches it, to delete purged tenants' objects (empty: http://<endpoint-storage-addr>)")
+	f.StringVar(&cfg.RemoteExtensions.BaseURL, "remote-ext-base-url", "", "where computes download extension bundles (compute_ctl --remote-ext-base-url; empty: off)")
+	f.StringVar(&cfg.RemoteExtensions.IndexURL, "remote-ext-index-url", "", "ext_index.json of the compute image's build, offered to PostgreSQL 19 computes (needs --remote-ext-base-url)")
 	f.DurationVar(&cfg.EndpointStorage.OffloadInterval, "lfc-offload-interval", 5*time.Minute, "how often a primary saves its LFC state to endpoint_storage")
 	f.StringVar(&cfg.Storage.ControllerURL, "storcon-url", "", "storage_controller HTTP API, http://host:port (worker; api too with --topology storcon)")
 	f.StringVar(&cfg.Storage.Topology, "topology", app.TopologyStatic, "where compute specs find each tenant's pageservers and safekeepers: static (--pageserver-url, --safekeepers) or storcon (storage_controller's notify-attach and notify-safekeepers)")

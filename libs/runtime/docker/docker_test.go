@@ -355,3 +355,12 @@ func TestNew(t *testing.T) {
 		t.Error("bad host IP")
 	}
 }
+
+func TestRemoteExtBaseURL(t *testing.T) {
+	r := &Runtime{cfg: Config{RemoteExtBaseURL: "https://assets.example/extensions"}}
+	opts := r.createOptions(launch("ep-a", "c1"), "pigeon-compute-ep-a", testImage)
+	cmd := opts.Config.Cmd
+	if len(cmd) < 2 || cmd[len(cmd)-2] != "--remote-ext-base-url" || cmd[len(cmd)-1] != "https://assets.example/extensions" {
+		t.Errorf("command %v", cmd)
+	}
+}

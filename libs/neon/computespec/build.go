@@ -90,6 +90,10 @@ type Input struct {
 	// the provider of the Data API (JWKS).
 	PlainRoles []string
 	JWKS       *JWKSSettings
+
+	// RemoteExtensions, if set, lets the compute download these
+	// extensions on demand; compute_ctl needs --remote-ext-base-url too.
+	RemoteExtensions *RemoteExtSpec
 }
 
 // preloadable are the libraries ExtraPreloadLibraries may name.
@@ -179,6 +183,11 @@ func Build(in Input) (*Spec, error) {
 	if in.LogsExportHost != "" {
 		if err := ValidateHostPort(in.LogsExportHost); err != nil {
 			fail("logs export host: %w", err)
+		}
+	}
+	if in.RemoteExtensions != nil {
+		if err := in.RemoteExtensions.Validate(); err != nil {
+			fail("%w", err)
 		}
 	}
 	for _, name := range in.PlainRoles {
@@ -322,6 +331,7 @@ func Build(in Input) (*Spec, error) {
 	if in.LogsExportHost != "" {
 		s.LogsExportHost = ptr(in.LogsExportHost)
 	}
+	s.RemoteExtensions = in.RemoteExtensions
 	if len(in.PlainRoles) > 0 {
 		j := JWKSSettings{ID: "pigeon", ProviderName: "pigeon", JWKSURL: "https://localhost/.well-known/jwks.json"}
 		if in.JWKS != nil {

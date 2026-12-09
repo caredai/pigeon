@@ -102,6 +102,9 @@ type Config struct {
 	PullImages bool
 	// Env is added to every compute's environment.
 	Env []string
+	// RemoteExtBaseURL, if set, is compute_ctl's --remote-ext-base-url:
+	// where it downloads the extensions of the spec's remote_extensions.
+	RemoteExtBaseURL string
 }
 
 // Runtime is the Docker core.ComputeRuntime.
@@ -286,6 +289,9 @@ func (r *Runtime) createOptions(c core.ComputeLaunch, name, image string) client
 			LabelComputeID: c.ComputeID,
 		},
 		ExposedPorts: network.PortSet{},
+	}
+	if r.cfg.RemoteExtBaseURL != "" {
+		cfg.Cmd = append(cfg.Cmd, "--remote-ext-base-url", r.cfg.RemoteExtBaseURL)
 	}
 	host := &container.HostConfig{}
 	if r.cfg.Network != "" {

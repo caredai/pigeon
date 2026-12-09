@@ -18,6 +18,7 @@ import (
 	"github.com/caredai/pigeon/libs/cache"
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/crypto"
+	"github.com/caredai/pigeon/libs/neon/computespec"
 	"github.com/caredai/pigeon/libs/neon/storcon"
 )
 
@@ -49,6 +50,9 @@ type Config struct {
 	// Prewarm, if set, has primaries offload and prewarm their LFC state
 	// through endpoint_storage.
 	Prewarm *Prewarm
+	// RemoteExtensions, if set, are offered to the computes of PostgreSQL
+	// 19 projects for download on demand (AddRemoteExtensions).
+	RemoteExtensions *computespec.RemoteExtSpec
 	// Storcon, if set, serves storage_controller's notify-attach and
 	// notify-safekeepers hooks.
 	Storcon *StorconHook

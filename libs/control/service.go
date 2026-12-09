@@ -63,6 +63,11 @@ type Config struct {
 	// UpdateProject withdraws a maintenance schedule by changing the
 	// window.
 	OnMaintenanceCancelled MaintenanceCancelHook
+	// SnapshotRestoreCooldown is how long after a restore from a snapshot
+	// the children of the restored branch cannot be reset from it
+	// (architecture §4.1); zero means core.DefaultSnapshotRestoreCooldown
+	// and a negative value turns the rule off.
+	SnapshotRestoreCooldown time.Duration
 }
 
 // DefaultIdempotencyTTL keeps idempotency records for a day.
@@ -102,6 +107,9 @@ func New(store core.Store, jobs core.Jobs, cfg Config) *Service {
 	}
 	if cfg.IdempotencyTTL <= 0 {
 		cfg.IdempotencyTTL = DefaultIdempotencyTTL
+	}
+	if cfg.SnapshotRestoreCooldown == 0 {
+		cfg.SnapshotRestoreCooldown = core.DefaultSnapshotRestoreCooldown
 	}
 	return &Service{store: store, jobs: jobs, cfg: cfg}
 }

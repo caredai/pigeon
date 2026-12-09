@@ -573,6 +573,10 @@ func serviceConfig(cfg Config, inv *cache.Invalidator, history core.HistoryReade
 	c := control.Config{
 		RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion, RoleSecret: roleSecret,
 		OnOperationCreated: chainOperationHooks(ops.onCreated, operationWebhook(cfg.Metering)), OnMaintenanceCancelled: maintenanceCancelWebhook(cfg.Metering),
+		SnapshotRestoreCooldown: cfg.SnapshotRestoreCooldown,
+	}
+	if c.SnapshotRestoreCooldown == 0 {
+		c.SnapshotRestoreCooldown = -1 // off; control's zero is its default
 	}
 	cfg.TenantTelemetry.serviceConfig(&c)
 	if cfg.DataAPI.enabled() {

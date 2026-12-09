@@ -72,7 +72,10 @@ func (s *Service) RestoreBranch(ctx context.Context, idem Idempotency, in Restor
 					return err
 				}
 				// restoreBranch says the same; fail before asking storage.
-				return checkRestoreSource(&b, src, in.PreserveUnderName)
+				if err := checkRestoreSource(&b, src, in.PreserveUnderName); err != nil {
+					return err
+				}
+				return s.checkSnapshotCooldown(&b, src, now())
 			})
 		if err != nil {
 			return BranchResult{}, err
@@ -206,6 +209,9 @@ func (s *Service) restoreBranch(ctx context.Context, tx core.Tx, p *core.Project
 	if err := checkRestoreSource(&b, &source, preserve); err != nil {
 		return BranchResult{}, err
 	}
+	if err := s.checkSnapshotCooldown(&b, &source, at); err != nil {
+		return BranchResult{}, err
+	}
 	if err := checkAnonymizedSource(ctx, tx, &source, lsn); err != nil {
 		return BranchResult{}, err
 	}
@@ -297,6 +303,17 @@ func checkRestoreSource(b, source *core.Branch, preserve string) error {
 		return invalidf("branch %s expires and cannot become the parent of branch %s", source.ID, b.ID)
 	}
 	return nil
+}
+
+// checkSnapshotCooldown refuses Reset from Parent (a restore of b from its
+// parent, at the head, an LSN or a timestamp) while the parent is within
+// the snapshot restore cooldown of its last restore from a snapshot
+// (architecture §4.1; Neon: "up to 24 hours").
+func (s *Service) checkSnapshotCooldown(b, source *core.Branch, at time.Time) error {
+	if source.ID == b.ID || source.ID != b.ParentID {
+		return nil
+	}
+	return source.ResetFromSnapshotCooldown(at, s.cfg.SnapshotRestoreCooldown)
 }
 
 // handleRestoreBranch runs a restore_branch Operation: it creates the
@@ -458,6 +475,11 @@ func (s *StorageOps) handleRestoreBranch(ctx context.Context, op core.Operation)
 			}
 		}
 		cur.CurrentTimelineID, cur.ParentID, cur.UpdatedAt = r.NewTimelineID, parentID, at
+		if fromSnapshot {
+			// Its children cannot be reset from it during the
+			// cooldown (its old children moved to the backup).
+			cur.SnapshotRestoredAt = &at
+		}
 		cur.RenewExpiry(at)
 		return tx.SwapBranchTimeline(ctx, &cur, r.OldTimelineID)
 	})

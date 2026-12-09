@@ -96,3 +96,32 @@ func TestBranchCanSnapshot(t *testing.T) {
 		t.Errorf("child: %v", err)
 	}
 }
+
+func TestResetFromSnapshotCooldown(t *testing.T) {
+	at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	b := Branch{ID: "b"}
+	if err := b.ResetFromSnapshotCooldown(at, DefaultSnapshotRestoreCooldown); err != nil {
+		t.Fatalf("never restored from a snapshot: %v", err)
+	}
+	b.SnapshotRestoredAt = &at
+	for _, tc := range []struct {
+		now      time.Time
+		cooldown time.Duration
+		refused  bool
+	}{
+		{at, DefaultSnapshotRestoreCooldown, true},
+		{at.Add(23 * time.Hour), DefaultSnapshotRestoreCooldown, true},
+		{at.Add(24 * time.Hour), DefaultSnapshotRestoreCooldown, false},
+		{at.Add(time.Hour), time.Hour, false},
+		{at, 0, false},
+		{at, -1, false},
+	} {
+		err := b.ResetFromSnapshotCooldown(tc.now, tc.cooldown)
+		if refused := errors.Is(err, ErrFailedPrecondition); refused != tc.refused || (err != nil && !refused) {
+			t.Errorf("now %v, cooldown %v: %v, want refused %v", tc.now, tc.cooldown, err, tc.refused)
+		}
+		if tc.refused && !strings.Contains(err.Error(), "until 2026-12-09T12:00:00Z") {
+			t.Errorf("message %q does not say when the cooldown ends", err)
+		}
+	}
+}

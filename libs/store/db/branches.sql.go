@@ -33,22 +33,23 @@ func (q *Queries) CountBranches(ctx context.Context, projectID uuid.UUID) (Count
 }
 
 const createBranch = `-- name: CreateBranch :exec
-INSERT INTO branches (id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, expires_at, ttl_seconds, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+INSERT INTO branches (id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, expires_at, ttl_seconds, created_at, updated_at, snapshot_restored_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12)
 `
 
 type CreateBranchParams struct {
-	ID                uuid.UUID
-	ProjectID         uuid.UUID
-	Name              string
-	Kind              string
-	ParentID          *uuid.UUID
-	CurrentTimelineID string
-	IsDefault         bool
-	Protected         bool
-	ExpiresAt         *time.Time
-	TtlSeconds        *int64
-	CreatedAt         time.Time
+	ID                 uuid.UUID
+	ProjectID          uuid.UUID
+	Name               string
+	Kind               string
+	ParentID           *uuid.UUID
+	CurrentTimelineID  string
+	IsDefault          bool
+	Protected          bool
+	ExpiresAt          *time.Time
+	TtlSeconds         *int64
+	CreatedAt          time.Time
+	SnapshotRestoredAt *time.Time
 }
 
 func (q *Queries) CreateBranch(ctx context.Context, arg CreateBranchParams) error {
@@ -64,6 +65,7 @@ func (q *Queries) CreateBranch(ctx context.Context, arg CreateBranchParams) erro
 		arg.ExpiresAt,
 		arg.TtlSeconds,
 		arg.CreatedAt,
+		arg.SnapshotRestoredAt,
 	)
 	return err
 }
@@ -143,7 +145,7 @@ func (q *Queries) DetachTimeline(ctx context.Context, timelineID string) (int64,
 }
 
 const getBranch = `-- name: GetBranch :one
-SELECT id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, archived, expires_at, ttl_seconds, created_at, updated_at, deleted_at FROM branches WHERE id = $1 AND deleted_at IS NULL
+SELECT id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, archived, expires_at, ttl_seconds, created_at, updated_at, deleted_at, snapshot_restored_at FROM branches WHERE id = $1 AND deleted_at IS NULL
 `
 
 func (q *Queries) GetBranch(ctx context.Context, id uuid.UUID) (Branch, error) {
@@ -164,6 +166,7 @@ func (q *Queries) GetBranch(ctx context.Context, id uuid.UUID) (Branch, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.SnapshotRestoredAt,
 	)
 	return i, err
 }
@@ -191,7 +194,7 @@ func (q *Queries) GetBranchRestore(ctx context.Context, operationID uuid.UUID) (
 }
 
 const getBranchWithDeleted = `-- name: GetBranchWithDeleted :one
-SELECT id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, archived, expires_at, ttl_seconds, created_at, updated_at, deleted_at FROM branches WHERE id = $1
+SELECT id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, archived, expires_at, ttl_seconds, created_at, updated_at, deleted_at, snapshot_restored_at FROM branches WHERE id = $1
 `
 
 func (q *Queries) GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branch, error) {
@@ -212,6 +215,7 @@ func (q *Queries) GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branc
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.SnapshotRestoredAt,
 	)
 	return i, err
 }
@@ -262,7 +266,7 @@ func (q *Queries) IsRestoredTimeline(ctx context.Context, timelineID string) (bo
 }
 
 const listArchivableBranches = `-- name: ListArchivableBranches :many
-SELECT b.id, b.project_id, b.name, b.kind, b.parent_id, b.current_timeline_id, b.is_default, b.protected, b.archived, b.expires_at, b.ttl_seconds, b.created_at, b.updated_at, b.deleted_at FROM branches b
+SELECT b.id, b.project_id, b.name, b.kind, b.parent_id, b.current_timeline_id, b.is_default, b.protected, b.archived, b.expires_at, b.ttl_seconds, b.created_at, b.updated_at, b.deleted_at, b.snapshot_restored_at FROM branches b
 JOIN projects p ON p.id = b.project_id AND p.deleted_at IS NULL
 JOIN timelines t ON t.timeline_id = b.current_timeline_id AND t.state = 'ready' AND NOT t.archived
 WHERE b.deleted_at IS NULL AND NOT b.archived AND NOT b.protected
@@ -317,6 +321,7 @@ func (q *Queries) ListArchivableBranches(ctx context.Context, arg ListArchivable
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DeletedAt,
+			&i.SnapshotRestoredAt,
 		); err != nil {
 			return nil, err
 		}
@@ -388,7 +393,7 @@ func (q *Queries) ListBranchOrphanedTimelines(ctx context.Context, branchID uuid
 }
 
 const listBranches = `-- name: ListBranches :many
-SELECT id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, archived, expires_at, ttl_seconds, created_at, updated_at, deleted_at FROM branches WHERE project_id = $1 AND deleted_at IS NULL ORDER BY id
+SELECT id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, archived, expires_at, ttl_seconds, created_at, updated_at, deleted_at, snapshot_restored_at FROM branches WHERE project_id = $1 AND deleted_at IS NULL ORDER BY id
 `
 
 func (q *Queries) ListBranches(ctx context.Context, projectID uuid.UUID) ([]Branch, error) {
@@ -415,6 +420,7 @@ func (q *Queries) ListBranches(ctx context.Context, projectID uuid.UUID) ([]Bran
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DeletedAt,
+			&i.SnapshotRestoredAt,
 		); err != nil {
 			return nil, err
 		}
@@ -463,7 +469,7 @@ func (q *Queries) ListChildTimelines(ctx context.Context, timelineID *string) ([
 }
 
 const listExpiredBranches = `-- name: ListExpiredBranches :many
-SELECT id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, archived, expires_at, ttl_seconds, created_at, updated_at, deleted_at FROM branches b
+SELECT id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, archived, expires_at, ttl_seconds, created_at, updated_at, deleted_at, snapshot_restored_at FROM branches b
 WHERE b.expires_at <= $1 AND b.deleted_at IS NULL
   AND NOT b.is_default AND NOT b.protected
   AND EXISTS (SELECT 1 FROM projects p WHERE p.id = b.project_id AND p.deleted_at IS NULL)
@@ -505,6 +511,7 @@ func (q *Queries) ListExpiredBranches(ctx context.Context, arg ListExpiredBranch
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DeletedAt,
+			&i.SnapshotRestoredAt,
 		); err != nil {
 			return nil, err
 		}
@@ -709,17 +716,19 @@ func (q *Queries) SoftDeleteBranch(ctx context.Context, arg SoftDeleteBranchPara
 const swapBranchTimeline = `-- name: SwapBranchTimeline :execrows
 UPDATE branches
 SET current_timeline_id = $1, parent_id = $2, expires_at = $3, updated_at = $4,
+    snapshot_restored_at = $5,
     archived = (SELECT t.archived FROM timelines t WHERE t.timeline_id = $1)
-WHERE id = $5 AND current_timeline_id = $6 AND deleted_at IS NULL
+WHERE id = $6 AND current_timeline_id = $7 AND deleted_at IS NULL
 `
 
 type SwapBranchTimelineParams struct {
-	NewTimelineID string
-	ParentID      *uuid.UUID
-	ExpiresAt     *time.Time
-	UpdatedAt     time.Time
-	ID            uuid.UUID
-	OldTimelineID string
+	NewTimelineID      string
+	ParentID           *uuid.UUID
+	ExpiresAt          *time.Time
+	UpdatedAt          time.Time
+	SnapshotRestoredAt *time.Time
+	ID                 uuid.UUID
+	OldTimelineID      string
 }
 
 // The restore swap: compare-and-swap on the old timeline so two restores
@@ -730,6 +739,7 @@ func (q *Queries) SwapBranchTimeline(ctx context.Context, arg SwapBranchTimeline
 		arg.ParentID,
 		arg.ExpiresAt,
 		arg.UpdatedAt,
+		arg.SnapshotRestoredAt,
 		arg.ID,
 		arg.OldTimelineID,
 	)

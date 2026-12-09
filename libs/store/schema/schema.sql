@@ -79,6 +79,10 @@ CREATE TABLE branches (
     created_at          timestamptz NOT NULL,
     updated_at          timestamptz NOT NULL,
     deleted_at          timestamptz,
+    -- When the branch last got a snapshot's data (a restore from a
+    -- snapshot): its children cannot be reset from it during the snapshot
+    -- restore cooldown (architecture §4.1).
+    snapshot_restored_at timestamptz,
     CHECK ((expires_at IS NULL) = (ttl_seconds IS NULL)),
     CHECK (NOT (expires_at IS NOT NULL AND (is_default OR protected))),
     CHECK (kind <> 'schema_only' OR parent_id IS NULL)

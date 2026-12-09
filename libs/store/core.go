@@ -589,18 +589,19 @@ func toBranch(r db.Branch) (core.Branch, error) {
 		return core.Branch{}, fmt.Errorf("store: branch %s: %w", r.ID, err)
 	}
 	b := core.Branch{
-		ID:                r.ID.String(),
-		ProjectID:         r.ProjectID.String(),
-		Name:              r.Name,
-		Kind:              core.BranchKind(r.Kind),
-		ParentID:          idString(r.ParentID),
-		CurrentTimelineID: tl,
-		Default:           r.IsDefault,
-		Protected:         r.Protected,
-		Archived:          r.Archived,
-		ExpiresAt:         utcPtr(r.ExpiresAt),
-		CreatedAt:         utc(r.CreatedAt),
-		UpdatedAt:         utc(r.UpdatedAt),
+		ID:                 r.ID.String(),
+		ProjectID:          r.ProjectID.String(),
+		Name:               r.Name,
+		Kind:               core.BranchKind(r.Kind),
+		ParentID:           idString(r.ParentID),
+		CurrentTimelineID:  tl,
+		Default:            r.IsDefault,
+		Protected:          r.Protected,
+		Archived:           r.Archived,
+		ExpiresAt:          utcPtr(r.ExpiresAt),
+		CreatedAt:          utc(r.CreatedAt),
+		UpdatedAt:          utc(r.UpdatedAt),
+		SnapshotRestoredAt: utcPtr(r.SnapshotRestoredAt),
 	}
 	if r.TtlSeconds != nil {
 		b.TTL = fromSeconds(*r.TtlSeconds)
@@ -634,6 +635,7 @@ func (t *Tx) CreateBranch(ctx context.Context, b *core.Branch) error {
 		ID: id, ProjectID: pid, Name: b.Name, Kind: string(b.Kind), ParentID: parent,
 		CurrentTimelineID: b.CurrentTimelineID.String(), IsDefault: b.Default, Protected: b.Protected,
 		ExpiresAt: b.ExpiresAt, TtlSeconds: ttlSeconds(b), CreatedAt: b.CreatedAt,
+		SnapshotRestoredAt: b.SnapshotRestoredAt,
 	}), "create branch %q", b.Name)
 }
 
@@ -776,6 +778,7 @@ func (t *Tx) SwapBranchTimeline(ctx context.Context, b *core.Branch, oldTimeline
 	n, err := t.q.SwapBranchTimeline(ctx, db.SwapBranchTimelineParams{
 		NewTimelineID: b.CurrentTimelineID.String(), ParentID: parent, ExpiresAt: b.ExpiresAt,
 		UpdatedAt: b.UpdatedAt, ID: id, OldTimelineID: oldTimeline.String(),
+		SnapshotRestoredAt: b.SnapshotRestoredAt,
 	})
 	return affected(n, err, "swap branch %s from timeline %s", b.ID, oldTimeline)
 }

@@ -535,3 +535,75 @@ func TestBackupSchedules(t *testing.T) {
 		t.Fatalf("clear: %+v %v", ss, err)
 	}
 }
+
+func TestSnapshotRestoreCooldown(t *testing.T) {
+	e := newRestoreEnv(t)
+	ctx := context.Background()
+	pid, main := e.res.Project.ID, e.res.Branch
+	sn := e.snapshot(t, control.CreateSnapshotInput{BranchID: main.ID, Lsn: 0x800000})
+	if got := e.get(t, main.ID); got.SnapshotRestoredAt != nil {
+		t.Fatalf("snapshot restore time before any restore: %v", got.SnapshotRestoredAt)
+	}
+
+	// Onto a branch: the swap records the time.
+	before := time.Now().Add(-time.Millisecond)
+	res, err := e.svc.RestoreSnapshot(ctx, noIdem, control.RestoreSnapshotInput{ProjectID: pid, SnapshotID: sn.ID, TargetBranchID: main.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runStorageOp(t, e.ops, res.Operations[0]); err != nil {
+		t.Fatal(err)
+	}
+	e.store.FinishOperations()
+	if got := e.get(t, main.ID); got.SnapshotRestoredAt == nil || got.SnapshotRestoredAt.Before(before) {
+		t.Fatalf("snapshot restore time %v, want after %v", got.SnapshotRestoredAt, before)
+	}
+
+	// A child of the restored branch cannot be reset from it, at the head,
+	// an LSN or (refused before storage is asked) a timestamp.
+	dev := e.branch(t, "dev", main.ID, 0)
+	if _, err := e.svc.ResetBranch(ctx, noIdem, pid, dev.Branch.ID, ""); !errors.Is(err, core.ErrFailedPrecondition) ||
+		!strings.Contains(err.Error(), "snapshot restore cooldown") {
+		t.Fatalf("reset during the cooldown: %v", err)
+	}
+	svc := control.New(e.store, e.jobs, control.Config{RegionID: "local", History: e.st})
+	e.st.LsnAt = func(pgident.TimelineID, time.Time) core.LsnAtTime {
+		t.Error("storage asked for a timestamp during the cooldown")
+		return core.LsnAtTime{Lsn: 0x800000, Kind: core.LsnPresent}
+	}
+	for name, in := range map[string]control.RestoreBranchInput{
+		"lsn":       {SourceLsn: 0x800000},
+		"timestamp": {SourceTimestamp: time.Now().Add(-time.Minute)},
+	} {
+		in.ProjectID, in.BranchID, in.SourceBranchID = pid, dev.Branch.ID, main.ID
+		if _, err := svc.RestoreBranch(ctx, noIdem, in); !errors.Is(err, core.ErrFailedPrecondition) ||
+			!strings.Contains(err.Error(), "snapshot restore cooldown") {
+			t.Fatalf("restore from the parent at a %s during the cooldown: %v", name, err)
+		}
+	}
+
+	// With the cooldown off, the reset goes through.
+	off := control.New(e.store, e.jobs, control.Config{RegionID: "local", SnapshotRestoreCooldown: -1})
+	if _, err := off.ResetBranch(ctx, noIdem, pid, dev.Branch.ID, ""); err != nil {
+		t.Fatalf("reset without a cooldown: %v", err)
+	}
+	e.store.FinishOperations()
+
+	// The restored branch itself may use its own history once the restore
+	// finished.
+	if _, err := e.svc.RestoreBranch(ctx, noIdem, control.RestoreBranchInput{
+		ProjectID: pid, BranchID: main.ID, SourceBranchID: main.ID, SourceLsn: 0x10, PreserveUnderName: "main_pitr",
+	}); err != nil {
+		t.Fatalf("own-history restore after the snapshot restore: %v", err)
+	}
+	e.store.FinishOperations()
+
+	// To a new branch: the branch carries the time from the start.
+	nb, err := e.svc.RestoreSnapshot(ctx, noIdem, control.RestoreSnapshotInput{ProjectID: pid, SnapshotID: sn.ID, Name: "restored"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.get(t, nb.Branch.ID); got.SnapshotRestoredAt == nil || !got.SnapshotRestoredAt.Equal(got.CreatedAt) {
+		t.Fatalf("new branch: snapshot restore time %v, created %v", got.SnapshotRestoredAt, got.CreatedAt)
+	}
+}

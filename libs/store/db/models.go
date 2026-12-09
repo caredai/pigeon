@@ -24,20 +24,21 @@ type BackupSchedule struct {
 }
 
 type Branch struct {
-	ID                uuid.UUID
-	ProjectID         uuid.UUID
-	Name              string
-	Kind              string
-	ParentID          *uuid.UUID
-	CurrentTimelineID string
-	IsDefault         bool
-	Protected         bool
-	Archived          bool
-	ExpiresAt         *time.Time
-	TtlSeconds        *int64
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	DeletedAt         *time.Time
+	ID                 uuid.UUID
+	ProjectID          uuid.UUID
+	Name               string
+	Kind               string
+	ParentID           *uuid.UUID
+	CurrentTimelineID  string
+	IsDefault          bool
+	Protected          bool
+	Archived           bool
+	ExpiresAt          *time.Time
+	TtlSeconds         *int64
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	DeletedAt          *time.Time
+	SnapshotRestoredAt *time.Time
 }
 
 type BranchAnonymization struct {

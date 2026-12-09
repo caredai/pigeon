@@ -992,6 +992,7 @@ func (tx *Tx) SwapBranchTimeline(_ context.Context, b *core.Branch, oldTimeline 
 		return notFound("timeline", b.CurrentTimelineID.String())
 	}
 	cur.CurrentTimelineID, cur.ParentID, cur.ExpiresAt, cur.UpdatedAt = b.CurrentTimelineID, b.ParentID, b.ExpiresAt, b.UpdatedAt
+	cur.SnapshotRestoredAt = b.SnapshotRestoredAt
 	cur.Archived = tx.st.timelines[b.CurrentTimelineID.String()].Archived
 	tx.st.branches[b.ID] = cur
 	return nil

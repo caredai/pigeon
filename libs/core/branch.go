@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/caredai/pigeon/libs/pgident"
@@ -46,6 +47,31 @@ type Branch struct {
 	TTL       time.Duration
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// SnapshotRestoredAt is when the branch last got a snapshot's data: a
+	// restore from a snapshot created it or swapped it onto that data.
+	// Its children cannot be reset from it during the snapshot restore
+	// cooldown (ResetFromSnapshotCooldown).
+	SnapshotRestoredAt *time.Time
+}
+
+// DefaultSnapshotRestoreCooldown is how long after a restore from a
+// snapshot the children of the restored branch cannot be reset from it
+// (Neon: "up to 24 hours").
+const DefaultSnapshotRestoreCooldown = 24 * time.Hour
+
+// ResetFromSnapshotCooldown reports whether a child of b may be reset from
+// b (Reset from Parent, at the head, an LSN or a timestamp) at now: not
+// within cooldown of b's last restore from a snapshot. A cooldown of zero
+// or less turns the rule off.
+func (b *Branch) ResetFromSnapshotCooldown(now time.Time, cooldown time.Duration) error {
+	if b.SnapshotRestoredAt == nil || cooldown <= 0 {
+		return nil
+	}
+	if until := b.SnapshotRestoredAt.Add(cooldown); now.Before(until) {
+		return fmt.Errorf("%w: branch %s was restored from a snapshot at %s; its child branches cannot be reset from it until %s (snapshot restore cooldown %v)",
+			ErrFailedPrecondition, b.ID, b.SnapshotRestoredAt.UTC().Format(time.RFC3339), until.UTC().Format(time.RFC3339), cooldown)
+	}
+	return nil
 }
 
 // IsRoot reports whether the branch has no parent.

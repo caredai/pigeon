@@ -365,6 +365,8 @@ func (s *Service) restoreSnapshotToNew(ctx context.Context, tx core.Tx, p *core.
 		CurrentTimelineID: tl.ID,
 		CreatedAt:         at,
 		UpdatedAt:         at,
+		// Its children cannot be reset from it during the cooldown.
+		SnapshotRestoredAt: &at,
 	}
 	first := newOp(at, p.ID, b.ID, "", core.ActionCreateTimeline)
 	detach := newOp(at, p.ID, b.ID, "", core.ActionDetachAncestor).after(first)

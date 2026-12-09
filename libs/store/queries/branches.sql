@@ -34,8 +34,8 @@ UPDATE timelines SET ancestor_timeline_id = NULL, ancestor_lsn = NULL WHERE time
 UPDATE timelines SET deleted_at = @deleted_at WHERE project_id = @project_id AND deleted_at IS NULL;
 
 -- name: CreateBranch :exec
-INSERT INTO branches (id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, expires_at, ttl_seconds, created_at, updated_at)
-VALUES (@id, @project_id, @name, @kind, @parent_id, @current_timeline_id, @is_default, @protected, @expires_at, @ttl_seconds, @created_at, @created_at);
+INSERT INTO branches (id, project_id, name, kind, parent_id, current_timeline_id, is_default, protected, expires_at, ttl_seconds, created_at, updated_at, snapshot_restored_at)
+VALUES (@id, @project_id, @name, @kind, @parent_id, @current_timeline_id, @is_default, @protected, @expires_at, @ttl_seconds, @created_at, @created_at, @snapshot_restored_at);
 
 -- name: GetBranch :one
 SELECT * FROM branches WHERE id = @id AND deleted_at IS NULL;
@@ -60,6 +60,7 @@ SELECT EXISTS (SELECT 1 FROM branches WHERE parent_id = @id::uuid AND deleted_at
 -- name: SwapBranchTimeline :execrows
 UPDATE branches
 SET current_timeline_id = @new_timeline_id, parent_id = @parent_id, expires_at = @expires_at, updated_at = @updated_at,
+    snapshot_restored_at = @snapshot_restored_at,
     archived = (SELECT t.archived FROM timelines t WHERE t.timeline_id = @new_timeline_id)
 WHERE id = @id AND current_timeline_id = @old_timeline_id AND deleted_at IS NULL;
 

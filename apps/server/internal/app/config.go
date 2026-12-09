@@ -89,6 +89,10 @@ type Config struct {
 	// backups and deletes expired snapshots (control.Sweeper.Snapshots);
 	// 0 disables both.
 	SnapshotInterval time.Duration
+	// SnapshotRestoreCooldown is how long after a restore from a snapshot
+	// the children of the restored branch cannot be reset from it
+	// (control.Config.SnapshotRestoreCooldown); 0 turns the rule off.
+	SnapshotRestoreCooldown time.Duration
 	// TimelineReapInterval is how often the worker deletes orphaned
 	// timelines from storage (control.Sweeper.ReapTimelines); 0 disables
 	// it.
@@ -359,6 +363,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Storage.TokenTTL < 0 {
 		errs = append(errs, fmt.Errorf("storage token TTL %s must be 0 (no expiry) or positive", c.Storage.TokenTTL))
+	}
+	if c.SnapshotRestoreCooldown < 0 {
+		errs = append(errs, fmt.Errorf("snapshot restore cooldown %s must be 0 (off) or positive", c.SnapshotRestoreCooldown))
 	}
 	if c.SpecTokenTTL <= 0 || c.WakeTimeout <= 0 {
 		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))

@@ -47,6 +47,7 @@ func TestCoreStoreRoundTrip(t *testing.T) {
 	child := core.Branch{
 		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: p.ID, Name: "dev", Kind: core.BranchStandard,
 		ParentID: main.ID, CurrentTimelineID: childTL.ID, CreatedAt: now, UpdatedAt: now,
+		SnapshotRestoredAt: &now,
 	}
 	if err := child.SetExpiry(time.Hour, now, false); err != nil {
 		t.Fatal(err)
@@ -1238,6 +1239,9 @@ func TestCoreStoreBranchRestore(t *testing.T) {
 
 		swapped := dev
 		swapped.CurrentTimelineID, swapped.UpdatedAt = newTL.ID, now.Add(time.Minute)
+		// The swap of a restore from a snapshot records its time.
+		restoredAt := now.Add(time.Minute)
+		swapped.SnapshotRestoredAt = &restoredAt
 		if err := tx.SwapBranchTimeline(ctx, &swapped, newTL.ID); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("swap from the wrong timeline: %v", err)
 		}
@@ -1247,7 +1251,8 @@ func TestCoreStoreBranchRestore(t *testing.T) {
 		if err := tx.MoveChildBranches(ctx, dev.ID, main.ID, now); err != nil {
 			return err
 		}
-		if b, err := tx.GetBranch(ctx, dev.ID); err != nil || b.CurrentTimelineID != newTL.ID || b.ParentID != main.ID {
+		if b, err := tx.GetBranch(ctx, dev.ID); err != nil || b.CurrentTimelineID != newTL.ID || b.ParentID != main.ID ||
+			b.SnapshotRestoredAt == nil || !b.SnapshotRestoredAt.Equal(restoredAt) {
 			t.Errorf("dev after the swap: %+v %v", b, err)
 		}
 		if b, err := tx.GetBranch(ctx, child.ID); err != nil || b.ParentID != main.ID {

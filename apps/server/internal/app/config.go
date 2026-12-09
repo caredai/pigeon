@@ -21,6 +21,9 @@ type Config struct {
 	Role     Role
 	HTTPAddr string
 	Version  string
+	// MetricsRoute serves Pigeon's own metrics at GET /metrics on
+	// HTTPAddr in the Prometheus text format (architecture §2).
+	MetricsRoute bool
 
 	// DatabaseURL is the metadata store (PostgreSQL 17/18).
 	DatabaseURL string

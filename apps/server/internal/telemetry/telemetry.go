@@ -16,12 +16,16 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"strings"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/exporters/autoexport"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
 	otellog "go.opentelemetry.io/otel/log"
 	lognoop "go.opentelemetry.io/otel/log/noop"
 	"go.opentelemetry.io/otel/metric"
@@ -64,6 +68,10 @@ type Config struct {
 	// Log receives errors the SDK reports in the background; it defaults
 	// to slog.Default().
 	Log *slog.Logger
+	// MetricsRoute turns metrics on and makes MetricsHandler serve them in
+	// the Prometheus text format, besides any exporter the OTEL_*
+	// variables select.
+	MetricsRoute bool
 }
 
 // Telemetry holds the providers. Their zero-cost no-op variants stand in
@@ -75,6 +83,9 @@ type Telemetry struct {
 	Propagator     propagation.TextMapPropagator
 	// Traces, Metrics and Logs report whether the signal is exported.
 	Traces, Metrics, Logs bool
+	// MetricsHandler serves the metrics for a Prometheus scrape when
+	// Config.MetricsRoute is set; nil otherwise.
+	MetricsHandler http.Handler
 
 	log      *slog.Logger
 	shutdown []func(context.Context) error
@@ -109,7 +120,8 @@ func New(ctx context.Context, cfg Config) (_ *Telemetry, err error) {
 	}()
 	disabled := strings.EqualFold(os.Getenv("OTEL_SDK_DISABLED"), "true")
 	traces := cfg.SpanExporter != nil || !disabled && wanted("OTEL_TRACES_EXPORTER", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
-	metrics := cfg.MetricReader != nil || !disabled && wanted("OTEL_METRICS_EXPORTER", "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")
+	exported := cfg.MetricReader != nil || !disabled && wanted("OTEL_METRICS_EXPORTER", "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")
+	metrics := exported || cfg.MetricsRoute
 	logs := cfg.LogExporter != nil || !disabled && wanted("OTEL_LOGS_EXPORTER", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")
 	if !traces && !metrics && !logs {
 		return t, nil
@@ -150,19 +162,33 @@ func New(ctx context.Context, cfg Config) (_ *Telemetry, err error) {
 		t.shutdown = append(t.shutdown, tp.Shutdown)
 	}
 	if metrics {
-		reader := cfg.MetricReader
-		if reader == nil {
-			if reader, err = autoexport.NewMetricReader(ctx); err != nil {
+		var opts []sdkmetric.Option
+		if exported {
+			reader := cfg.MetricReader
+			if reader == nil {
+				if reader, err = autoexport.NewMetricReader(ctx); err != nil {
+					return t, err
+				}
+			}
+			opts = append(opts, sdkmetric.WithReader(reader))
+		}
+		if cfg.MetricsRoute {
+			// A registry of its own: only what the meter provider
+			// records, under the same view.
+			reg := prometheus.NewRegistry()
+			exp, err := otelprom.New(otelprom.WithRegisterer(reg))
+			if err != nil {
 				return t, err
 			}
+			opts = append(opts, sdkmetric.WithReader(exp))
+			t.MetricsHandler = promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
 		}
-		mp := sdkmetric.NewMeterProvider(
-			sdkmetric.WithReader(reader),
+		mp := sdkmetric.NewMeterProvider(append(opts,
 			sdkmetric.WithResource(res),
 			sdkmetric.WithView(sdkmetric.NewView(
 				sdkmetric.Instrument{Name: "*"},
 				sdkmetric.Stream{AttributeFilter: attribute.NewDenyKeysFilter(DeniedMetricKeys...)},
-			)),
+			)))...,
 		)
 		t.MeterProvider, t.Metrics = mp, true
 		t.shutdown = append(t.shutdown, mp.Shutdown)

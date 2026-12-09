@@ -103,6 +103,7 @@ API's role passwords).`,
 	f := cmd.Flags()
 	f.StringVar(&role, "role", string(app.RoleAll), "process role: all, api or worker")
 	f.StringVar(&cfg.HTTPAddr, "http-addr", ":8080", "address of the API, hooks and health endpoints")
+	f.BoolVar(&cfg.MetricsRoute, "metrics-route", false, "serve Pigeon's own metrics at GET /metrics on --http-addr in the Prometheus text format (no tenant labels; turns metrics on)")
 	f.StringVar(&cfg.API.Addr, "api-addr", "", "serve the public API on this address instead of --http-addr (needed for TLS)")
 	f.StringVar(&cfg.API.TLSCertFile, "api-tls-cert-file", "", "TLS certificate (PEM) of --api-addr; reloaded when the file changes")
 	f.StringVar(&cfg.API.TLSKeyFile, "api-tls-key-file", "", "TLS private key (PEM) of --api-addr")

@@ -2,6 +2,9 @@ package telemetry
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -118,5 +121,36 @@ func TestChildSpansOnly(t *testing.T) {
 	if len(spans) != 2 || spans[0].Name != "query" || spans[1].Name != "request" ||
 		spans[0].Parent.SpanID() != spans[1].SpanContext.SpanID() {
 		t.Fatalf("spans %v", spans.Snapshots())
+	}
+}
+
+func TestMetricsRoute(t *testing.T) {
+	clearEnv(t)
+	ctx := context.Background()
+	off, err := New(ctx, Config{})
+	if err != nil || off.MetricsHandler != nil || off.Metrics {
+		t.Fatalf("without the route: %v %v", off.MetricsHandler, err)
+	}
+	tel, err := New(ctx, Config{MetricsRoute: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tel.Shutdown(ctx) }()
+	if !tel.Metrics || tel.MetricsHandler == nil {
+		t.Fatal("metrics route not set up")
+	}
+	c, err := tel.MeterProvider.Meter("test").Int64Counter("test.count")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Add(ctx, 3, metric.WithAttributes(attribute.String("kind", "operation"), attribute.String("project_id", "p-secret")))
+	rec := httptest.NewRecorder()
+	tel.MetricsHandler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `test_count_total{`) || !strings.Contains(body, `kind="operation"`) {
+		t.Fatalf("scrape %d:\n%s", rec.Code, body)
+	}
+	if strings.Contains(body, "p-secret") || strings.Contains(body, "project_id") {
+		t.Fatalf("scrape carries a denied key:\n%s", body)
 	}
 }

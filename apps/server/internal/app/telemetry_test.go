@@ -97,7 +97,7 @@ func (r *recorder) check(t *testing.T, pool *pgxpool.Pool) {
 			}
 		}
 	}
-	for _, prefix := range []string{"rpc.server.", "http.server.", "db.client.operation.duration", "pgxpool.", "river."} {
+	for _, prefix := range []string{"rpc.server.", "http.server.", "db.client.operation.duration", "pgxpool.", "river.", "pigeon.operations.created", "pigeon.operations.ended", "pigeon.operation.duration"} {
 		if !slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, prefix) }) {
 			t.Errorf("no %s* metric in %v", prefix, names)
 		}

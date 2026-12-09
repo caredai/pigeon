@@ -108,7 +108,7 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	tel, err := telemetry.New(ctx, telemetry.Config{Version: cfg.Version, Role: string(cfg.Role), Log: log})
+	tel, err := telemetry.New(ctx, telemetry.Config{Version: cfg.Version, Role: string(cfg.Role), Log: log, MetricsRoute: cfg.MetricsRoute})
 	if err != nil {
 		return fmt.Errorf("opentelemetry: %w", err)
 	}
@@ -178,6 +178,13 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			p.close()
 		}
 	}()
+	opMetrics, err := newOperationMetrics(tel.MeterProvider)
+	if err != nil {
+		return nil, err
+	}
+	if h := tel.MetricsHandler; h != nil {
+		p.routes = append(p.routes, func(mux *http.ServeMux) { mux.Handle("GET /metrics", h) })
+	}
 
 	signer, err := cfg.signer()
 	if err != nil {
@@ -329,12 +336,12 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			Plugins:    riverOtel,
 			Logger:     log,
 
-			OnOperationStatus: operationWebhook(cfg.Metering),
+			OnOperationStatus: chainOperationHooks(opMetrics.onStatus, operationWebhook(cfg.Metering)),
 		})
 		if err != nil {
 			return nil, err
 		}
-		svc = control.New(coreStore, p.jobs, serviceConfig(cfg, invalidator, historyReader(cfg, signer)))
+		svc = control.New(coreStore, p.jobs, serviceConfig(cfg, invalidator, historyReader(cfg, signer), opMetrics))
 		window, err := cfg.maintenanceWindow()
 		if err != nil {
 			return nil, err
@@ -364,7 +371,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			if err != nil {
 				return nil, err
 			}
-			svc = control.New(coreStore, enqueuer, serviceConfig(cfg, invalidator, historyReader(cfg, signer)))
+			svc = control.New(coreStore, enqueuer, serviceConfig(cfg, invalidator, historyReader(cfg, signer), opMetrics))
 		}
 		otelInterceptor, err := otelconnect.NewInterceptor(
 			otelconnect.WithTracerProvider(tel.TracerProvider),
@@ -548,10 +555,10 @@ func maintenanceCancelReason(r control.MaintenanceCancelReason) meteringv1.Maint
 	return meteringv1.MaintenanceCancelled_REASON_UNSPECIFIED
 }
 
-func serviceConfig(cfg Config, inv *cache.Invalidator, history core.HistoryReader) control.Config {
+func serviceConfig(cfg Config, inv *cache.Invalidator, history core.HistoryReader, ops *operationMetrics) control.Config {
 	c := control.Config{
 		RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion, RoleSecret: roleSecret,
-		OnOperationCreated: operationWebhook(cfg.Metering), OnMaintenanceCancelled: maintenanceCancelWebhook(cfg.Metering),
+		OnOperationCreated: chainOperationHooks(ops.onCreated, operationWebhook(cfg.Metering)), OnMaintenanceCancelled: maintenanceCancelWebhook(cfg.Metering),
 	}
 	cfg.TenantTelemetry.serviceConfig(&c)
 	if cfg.DataAPI.enabled() {

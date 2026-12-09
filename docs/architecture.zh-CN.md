@@ -316,7 +316,8 @@ Project (1:1 Neon Tenant, pg_version 创建后不可变且当前只接受 19, re
 - **标签。** 一个 metric view 从所有指标中删除 `project_id`、`branch_id`、`endpoint_id`、`compute_id`、`operation_id`、`tenant_id`、`timeline_id`、`role_name` 与 `database_name`。`TestAssembleAndServe` 检查导出的数据点：没有任何数据点带这些键，也没有任何属性值包含已存储的项目、分支、端点、Operation、tenant 或 timeline ID。它事先以路径与查询中带已存储端点 ID 的方式调用两个 Proxy hook，并要求其 span 以路由模板命名，且存在 `http.server.*` 指标。
 - **日志。** Pigeon 始终向 stderr 写 JSON 行（`log/slog`）。`app.Run` 用 `telemetry.Logger` 包装该 handler：在 span 内带 context 记录的日志获得 `trace_id` 与 `span_id`；导出日志时，同一条记录还经 `otelslog` 桥接（`go.opentelemetry.io/contrib/bridges/otelslog` v0.21.1，仅在 `apps/server` 中使用）进入 log provider，后者从记录的 context 取得 trace context。hook 处理器、Operation worker 与控制服务都用其请求或任务的 context 记录日志。日志记录保留全部属性，包括项目、分支与端点 ID；桥接不记录任何 metric，因此上述 metric view 不受影响。`TestLoggerExportsWithTrace` 检查两路输出。
 - **关闭。** HTTP 服务器与 River 停止后，provider 在 5 秒内刷新并关闭；log provider 最后关闭。
-- **未完成。** 主监听端口上的 `/metrics` 路由（`OTEL_METRICS_EXPORTER=prometheus` 会在自己的端口上提供，默认 9464）；Pigeon 自有的控制面指标，例如 Operation 结果。
+- **Pigeon 自有指标**（2026-12-08）。`pigeon.operations.created`（按 `pigeon.operation.action`）、`pigeon.operations.ended` 与直方图 `pigeon.operation.duration`（从创建到最终状态，单位秒；按 action 和 `pigeon.operation.status`）由 Operation 回调（`control.Config.OnOperationCreated`、`jobs.Config.OnOperationStatus`）在写入 Operation 的同一事务中记录，因此该事务少见的回滚可能使一次变更被计两次。`--metrics-route` 在 `--http-addr` 的 `GET /metrics` 上以 Prometheus 文本格式提供全部指标（OTel Prometheus exporter 使用独立 registry，经过同一个 view，因此同样剔除禁用的键），与 `OTEL_METRICS_EXPORTER` 选择的导出并存；它本身即开启指标。`TestMetricsRoute` 与 `TestOperationMetrics` 覆盖这些行为，`TestAssembleAndServe` 要求三个指标都存在。
+- **未完成。** 更多控制面指标：回调处的唤醒延迟、webhook 投递和各类扫描。
 
 2026-12-08 状态（租户遥测）：按项目以 OTLP/HTTP 导出指标与 Postgres 日志已完成。没有使用独立的 Collector：worker 自己抓取和接收数据（`apps/server/internal/tenant`），并直接推送 OTLP protobuf。以下 Neon 事实于 2026-12-08 对照 `../neon` 的 `fa504217c` 核实。
 

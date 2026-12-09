@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/caredai/pigeon/libs/computeplan"
 	"github.com/caredai/pigeon/libs/control"
@@ -301,5 +302,39 @@ func TestRestartComputeOperation(t *testing.T) {
 	e.setState(t, id, core.ComputeIdle, "")
 	if err := runOp(t, e, core.ActionRestartCompute, id); !errors.Is(err, core.ErrOperationSkipped) {
 		t.Errorf("idle: %v", err)
+	}
+}
+
+func TestApplyConfigRestartsStuckResize(t *testing.T) {
+	e := newComputeEnv(t, func(c *control.ComputesConfig) {
+		c.Configure = func(context.Context, core.ComputeInstance, control.ComputeConfig) error { return nil }
+		c.ResizeTimeout = 50 * time.Millisecond
+		c.PollInterval = 5 * time.Millisecond
+	})
+	res := e.newProject(t)
+	id := res.Endpoint.ID
+	if err := runOp(t, e, core.ActionStartCompute, id); err != nil {
+		t.Fatal(err)
+	}
+	first := e.endpoint(t, id)
+
+	// The vm-monitor keeps denying the downscale: the compute never
+	// reports that it runs within the new bounds, so it is restarted.
+	e.rt.StickResizes(true)
+	b := computeplan.Bounds{Min: first.Bounds.Min, Max: first.Bounds.Min}
+	if b == first.Bounds {
+		b.Max = first.Bounds.Max * 2
+	}
+	e.setBounds(t, id, b)
+	if err := runOp(t, e, core.ActionApplyConfig, id); err != nil {
+		t.Fatal(err)
+	}
+	got := e.endpoint(t, id)
+	if got.State != core.ComputeActive || got.ComputeID == first.ComputeID {
+		t.Fatalf("after a stuck resize: %+v", got)
+	}
+	launches := e.rt.Launches()
+	if l := launches[len(launches)-1]; l.ComputeID != got.ComputeID || l.Bounds != b {
+		t.Fatalf("restarted with %+v", l)
 	}
 }

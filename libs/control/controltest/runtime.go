@@ -16,13 +16,14 @@ import (
 // pending until Inspect has been called PendingPolls times, then running
 // with addresses on 10.0.0.1, unless Exit changes it.
 type Runtime struct {
-	mu        sync.Mutex
-	computes  map[string]*fakeCompute
-	launches  []core.ComputeLaunch
-	created   int
-	startErr  error
-	resizes   []Resize
-	resizeErr error
+	mu          sync.Mutex
+	computes    map[string]*fakeCompute
+	launches    []core.ComputeLaunch
+	created     int
+	startErr    error
+	resizes     []Resize
+	resizeErr   error
+	resizeStuck bool
 	// PendingPolls is how many InspectCompute calls a new compute stays
 	// pending for.
 	PendingPolls int
@@ -166,6 +167,14 @@ func (r *Runtime) FailResizeWith(err error) {
 	r.resizeErr = err
 }
 
+// StickResizes makes computes resized from now on report Resizing until
+// they are replaced, as when the vm-monitor keeps denying a downscale.
+func (r *Runtime) StickResizes(stuck bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.resizeStuck = stuck
+}
+
 // ResizeCompute implements core.ComputeRuntime: it records the new bounds
 // on the compute.
 func (r *Runtime) ResizeCompute(_ context.Context, endpointID, computeID string, b computeplan.Bounds) error {
@@ -182,6 +191,7 @@ func (r *Runtime) ResizeCompute(_ context.Context, endpointID, computeID string,
 		return r.resizeErr
 	}
 	c.inst.Bounds = b
+	c.inst.Resizing = r.resizeStuck
 	r.resizes = append(r.resizes, Resize{EndpointID: endpointID, ComputeID: computeID, Bounds: b})
 	return nil
 }

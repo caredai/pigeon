@@ -80,8 +80,14 @@ type ComputesConfig struct {
 	// compute; default 60 s.
 	WakeTimeout time.Duration
 	// PollInterval is how often a wake-up checks the compute; default
-	// 100 ms.
+	// 100 ms. apply_config checks a resize as often.
 	PollInterval time.Duration
+	// ResizeTimeout bounds how long apply_config waits for a compute to
+	// scale into new bounds (core.ComputeInstance.Resizing). A compute
+	// that is still outside them, for example because its vm-monitor
+	// keeps denying a downscale, is restarted with the new bounds.
+	// Default 2 min; negative does not wait.
+	ResizeTimeout time.Duration
 	// History checks and resolves the LSN or timestamp of a Time Travel
 	// connection; nil refuses Time Travel (WakeTimeTravel).
 	History core.HistoryReader
@@ -133,6 +139,9 @@ func NewComputes(store core.Store, runtime core.ComputeRuntime, cfg ComputesConf
 	}
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = 100 * time.Millisecond
+	}
+	if cfg.ResizeTimeout == 0 {
+		cfg.ResizeTimeout = 2 * time.Minute
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()

@@ -61,6 +61,9 @@ type Config struct {
 	SpecTokenTTL time.Duration
 	// WakeTimeout bounds one wake-up.
 	WakeTimeout time.Duration
+	// ResizeTimeout bounds how long a live resize may take before the
+	// compute is restarted with its new bounds (control.ComputesConfig).
+	ResizeTimeout time.Duration
 	// ScaleToZeroInterval is how often the worker suspends idle computes;
 	// 0 disables scale-to-zero.
 	ScaleToZeroInterval time.Duration
@@ -265,6 +268,9 @@ type NeonVMConfig struct {
 	MultusNetwork string
 	// DisableAcceleration runs VMs without KVM (development clusters).
 	DisableAcceleration bool
+	// CPUScalingMode is the VMs' spec.cpuScalingMode (QmpScaling or
+	// SysfsScaling); empty uses the controller's default.
+	CPUScalingMode string
 }
 
 // Topologies (StorageConfig.Topology).
@@ -388,6 +394,11 @@ func (c *Config) Validate() error {
 	}
 	if c.SnapshotRestoreCooldown < 0 {
 		errs = append(errs, fmt.Errorf("snapshot restore cooldown %s must be 0 (off) or positive", c.SnapshotRestoreCooldown))
+	}
+	switch c.NeonVM.CPUScalingMode {
+	case "", "QmpScaling", "SysfsScaling":
+	default:
+		errs = append(errs, fmt.Errorf("neonvm CPU scaling mode %q must be QmpScaling or SysfsScaling", c.NeonVM.CPUScalingMode))
 	}
 	if c.SpecTokenTTL <= 0 || c.WakeTimeout <= 0 {
 		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))

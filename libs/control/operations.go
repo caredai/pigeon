@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/caredai/pigeon/libs/core"
 )
@@ -111,7 +112,45 @@ func (c *Computes) handleApplyConfig(ctx context.Context, op core.Operation) err
 	if err != nil {
 		return fmt.Errorf("control: configure compute %s of endpoint %s: %w", inst.ComputeID, ep.ID, err)
 	}
-	return nil
+	if inst.Bounds == ep.Bounds || c.cfg.ResizeTimeout < 0 {
+		return nil
+	}
+	converged, err := c.waitResized(ctx, ep.ID, ep.ComputeID)
+	if err != nil || converged {
+		return err
+	}
+	c.cfg.Log.WarnContext(ctx, "compute did not scale into its new bounds; restarting it",
+		"endpoint_id", ep.ID, "compute_id", ep.ComputeID, "min_cu", float64(ep.Bounds.Min),
+		"max_cu", float64(ep.Bounds.Max), "timeout", c.cfg.ResizeTimeout)
+	return c.handleRestartCompute(ctx, op)
+}
+
+// waitResized waits up to ResizeTimeout for the compute to report that it
+// runs within its latest bounds. A compute that is gone or replaced counts
+// as done: the reaper or its replacement takes over.
+func (c *Computes) waitResized(ctx context.Context, endpointID, computeID string) (bool, error) {
+	deadline := time.NewTimer(c.cfg.ResizeTimeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(c.cfg.PollInterval)
+	defer tick.Stop()
+	for {
+		inst, err := c.runtime.InspectCompute(ctx, endpointID)
+		switch {
+		case errors.Is(err, core.ErrNotFound):
+			return true, nil
+		case err != nil:
+			return false, err
+		case inst.ComputeID != computeID || !inst.Resizing:
+			return true, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-deadline.C:
+			return false, nil
+		case <-tick.C:
+		}
+	}
 }
 
 // handleRestartCompute replaces the endpoint's running compute with a new

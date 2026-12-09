@@ -38,6 +38,9 @@ config: {}
   # safekeepers: [neon-safekeeper-zone-a-0.neon-safekeeper.neon.svc.cluster.local:5454]
   # storage-auth: true
   # webhook-url: https://billing.example.com/pigeon/webhooks
+  # neonvm-cpu-scaling-mode: SysfsScaling   # arm64 nodes cannot hotplug CPUs
+  # remote-ext-base-url: https://pigeon-assets.cared.dev/extensions
+  # remote-ext-index-url: https://pigeon-assets.cared.dev/extensions/<BUILD_TAG>/amd64/v19/ext_index.json
 
 # Secrets come from an existing Secret in the release namespace, never from
 # values. Create it before installing (README.md, "Secrets"). Keys that a

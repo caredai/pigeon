@@ -122,6 +122,72 @@ jobs:
           path: digests/*
           retention-days: 1
 
+  # Remote extension bundles (pg19-dev-plan X7), from the stages the compute
+  # build cached in GHCR. They go to the R2 bucket `pigeon` under
+  # extensions/, served at https://pigeon-assets.cared.dev/extensions/, when
+  # the R2 credentials are configured (secrets R2_ACCESS_KEY_ID and
+  # R2_SECRET_ACCESS_KEY, variable R2_ENDPOINT); otherwise only as an
+  # artifact.
+  extensions:
+    needs: [meta, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [v19]
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: pigeon
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ needs.meta.outputs.repository }}
+          ref: ${{ needs.meta.outputs.ref }}
+          path: neon
+          submodules: true
+
+      - name: Make room for the build
+        run: pigeon/.github/scripts/images.sh make-room
+
+      - uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
+
+      - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the bundles
+        env:
+          BUILD_TAG: ${{ needs.meta.outputs.build-tag }}
+          CACHE: ghcr.io/${{ github.repository_owner }}/compute-node-${{ matrix.pg }}:cache-${{ matrix.arch }}
+        run: pigeon/images/extension-repo/build.sh neon ${{ matrix.pg }} ${{ matrix.arch }} "$BUILD_TAG" out "$CACHE"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: extensions-${{ matrix.pg }}-${{ matrix.arch }}
+          path: out
+          retention-days: 7
+
+      - name: Publish to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$R2_ENDPOINT" ]; then
+            echo "::notice::R2 credentials are not configured; the bundles are only in the artifact."
+            exit 0
+          fi
+          aws s3 cp --recursive --endpoint-url "$R2_ENDPOINT" --no-progress out/ s3://pigeon/extensions/
+
   publish:
     needs: [meta, build]
     runs-on: ubuntu-24.04

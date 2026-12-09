@@ -50,7 +50,7 @@ Which repos a task needs:
 | :--- | :--- | :--- | :--- | :--- |
 | `../neon` | `neondatabase/neon` (frozen at `fa504217c`) | pageserver, safekeeper, storage_controller, proxy, `compute_ctl`, `pgxn/*` C extensions, compute image (`compute/compute-node.Dockerfile`) | `main` | `vendor/postgres-v*` submodules are **not initialized**; see below |
 | `../neon-postgres` | `neondatabase/postgres` + postgresql.org (`upstream-pg` remote) | Neon-patched PostgreSQL core, one `REL_<major>_STABLE_neon` branch per major | `main` | PG 19 work goes on `REL_19_STABLE_neon` (postgres-fork §3.1) |
-| `../neon-autoscaling` | `neondatabase/autoscaling` | NeonVM CRD/controller, autoscaler-agent, scheduler plugin, `vm-builder` | `main` | Pins the Kubernetes baseline (currently 1.31) |
+| `../neon-autoscaling` | `neondatabase/autoscaling` | NeonVM CRD/controller, autoscaler-agent, scheduler plugin, `vm-builder` | `main` | Pins the Kubernetes baseline (currently 1.37, branch `k8s/v19`) |
 | `../pg_graphql`, `../pg_jsonschema` | `supabase/pg_graphql`, `supabase/pg_jsonschema` | Extensions that need PG 19 patches before upstream releases them | `master` | Work on a `pg19` branch; keep the diff against upstream minimal |
 | `../h3-pg` | `postgis/h3-pg` | H3 extension | `main` | Mirror only: pin a commit, carry no changes |
 

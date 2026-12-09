@@ -14,7 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/caredai/pigeon/libs/core"
-	"github.com/caredai/pigeon/libs/neon/pgdirect"
+	"github.com/caredai/pigeon/libs/neon/internal/superuser"
 )
 
 // Admin implements core.DataAPIAdmin over pgx.
@@ -43,8 +43,8 @@ const (
 )
 
 func (a Admin) connect(ctx context.Context, t core.DataAPIDatabase) (*pgx.Conn, error) {
-	conn, err := pgdirect.Connect(ctx, pgdirect.Target{Addr: t.Addr, Database: t.Database, User: t.User, Password: t.Password},
-		"pigeon_data_api", a.ConnectTimeout)
+	conn, err := superuser.Connect(ctx, core.SchemaLoadTarget{Addr: t.Addr, Database: t.Database, User: t.User, Password: t.Password},
+		a.ConnectTimeout, "pigeon_data_api")
 	if err != nil {
 		return nil, fmt.Errorf("dataapi: %w", err)
 	}
@@ -58,7 +58,7 @@ func (a Admin) authenticator() string {
 	return a.Authenticator
 }
 
-var q = pgdirect.QuoteIdent
+var q = superuser.QuoteIdent
 
 // ErrUnsafeRole is wrapped when a role the authenticator would switch to
 // exists with privileges that bypass row-level security or can log in.

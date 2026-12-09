@@ -4,7 +4,9 @@
 // superuser with a password of this attempt, and sealing that role when
 // the work is done. The schema load of schema-only branches
 // (libs/neon/schemaload) and static masking of anonymized branches
-// (libs/neon/anonymize) use it. Passwords never appear in errors or logs.
+// (libs/neon/anonymize) use it; the Data API (libs/neon/dataapi) uses
+// Connect for its own admin role (core.DataAPIAdminRole), which is never
+// sealed. Passwords never appear in errors or logs.
 package superuser
 
 import (

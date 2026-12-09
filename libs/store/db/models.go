@@ -233,6 +233,7 @@ type Snapshot struct {
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 	DeletedAt         *time.Time
+	LogicalSize       *int64
 }
 
 type TenantShard struct {

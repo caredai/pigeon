@@ -37,8 +37,15 @@ type Storage struct {
 	// default it is the timeline's branch point, or 0/1 for a root.
 	MinReadable pgident.Lsn
 	Safekeepers func(tenant pgident.TenantID, timeline pgident.TimelineID) *core.TimelineSafekeepers
+	// LogicalSize, if set, answers TimelineLogicalSize; by default every
+	// timeline is DefaultLogicalSize bytes.
+	LogicalSize func(timeline pgident.TimelineID) int64
 	calls       []string
 }
+
+// DefaultLogicalSize is the logical size TimelineLogicalSize reports
+// unless Storage.LogicalSize says otherwise.
+const DefaultLogicalSize int64 = 8 << 20
 
 // NewStorage returns an empty Storage with Head at 0/1000000.
 func NewStorage() *Storage {
@@ -249,6 +256,23 @@ func (s *Storage) DetachAncestor(_ context.Context, tenant pgident.TenantID, tim
 	t.AncestorTimelineID, t.AncestorLsn = pgident.TimelineID{}, 0
 	s.timelines[tenant][timeline] = t
 	return nil
+}
+
+// TimelineLogicalSize implements core.Storage. An archived timeline
+// answers ErrNotFound, as one the pageserver has offloaded does.
+func (s *Storage) TimelineLogicalSize(_ context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.begin("TimelineLogicalSize"); err != nil {
+		return 0, err
+	}
+	if _, ok := s.timelines[tenant][timeline]; !ok || s.archived[timeline] {
+		return 0, notFound("timeline", timeline.String())
+	}
+	if s.LogicalSize != nil {
+		return s.LogicalSize(timeline), nil
+	}
+	return DefaultLogicalSize, nil
 }
 
 // SetTimelineArchived implements core.TimelineArchiver with the

@@ -135,6 +135,10 @@ type Querier interface {
 	ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error)
 	ListProjectsToPurge(ctx context.Context, arg ListProjectsToPurgeParams) ([]Project, error)
 	ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, error)
+	// Snapshot storage for the usage aggregator: live snapshots with a known
+	// size, of those of the given projects that are live, on timelines not
+	// deleted.
+	ListSnapshotSizes(ctx context.Context, projectIds []uuid.UUID) ([]ListSnapshotSizesRow, error)
 	ListSnapshots(ctx context.Context, projectID uuid.UUID) ([]ListSnapshotsRow, error)
 	ListStaleOperations(ctx context.Context, arg ListStaleOperationsParams) ([]Operation, error)
 	// The exports of live projects, a page at a time.
@@ -171,6 +175,7 @@ type Querier interface {
 	SetCurrentBranchArchived(ctx context.Context, arg SetCurrentBranchArchivedParams) error
 	SetDataAPIStatus(ctx context.Context, arg SetDataAPIStatusParams) (int64, error)
 	SetMaintenanceScheduledFor(ctx context.Context, arg SetMaintenanceScheduledForParams) (int64, error)
+	SetSnapshotLogicalSize(ctx context.Context, arg SetSnapshotLogicalSizeParams) (int64, error)
 	SetTimelineArchived(ctx context.Context, arg SetTimelineArchivedParams) (int64, error)
 	SoftDeleteBranch(ctx context.Context, arg SoftDeleteBranchParams) (int64, error)
 	SoftDeleteDatabase(ctx context.Context, arg SoftDeleteDatabaseParams) (int64, error)

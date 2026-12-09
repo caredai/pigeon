@@ -72,7 +72,7 @@ func (q *Queries) DeleteBackupSchedules(ctx context.Context, branchID uuid.UUID)
 }
 
 const getSnapshot = `-- name: GetSnapshot :one
-SELECT s.id, s.project_id, s.name, s.source_branch_id, s.timeline_id, s.source_timestamp, s.frequency, s.expires_at, s.operation_id, s.delete_operation_id, s.created_at, s.updated_at, s.deleted_at, t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at FROM snapshots s
+SELECT s.id, s.project_id, s.name, s.source_branch_id, s.timeline_id, s.source_timestamp, s.frequency, s.expires_at, s.operation_id, s.delete_operation_id, s.created_at, s.updated_at, s.deleted_at, s.logical_size, t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at FROM snapshots s
 JOIN timelines t ON t.timeline_id = s.timeline_id
 WHERE s.id = $1 AND s.deleted_at IS NULL
 `
@@ -99,6 +99,7 @@ func (q *Queries) GetSnapshot(ctx context.Context, id uuid.UUID) (GetSnapshotRow
 		&i.Snapshot.CreatedAt,
 		&i.Snapshot.UpdatedAt,
 		&i.Snapshot.DeletedAt,
+		&i.Snapshot.LogicalSize,
 		&i.Timeline.TimelineID,
 		&i.Timeline.ProjectID,
 		&i.Timeline.AncestorTimelineID,
@@ -113,7 +114,7 @@ func (q *Queries) GetSnapshot(ctx context.Context, id uuid.UUID) (GetSnapshotRow
 }
 
 const getSnapshotByOperation = `-- name: GetSnapshotByOperation :one
-SELECT s.id, s.project_id, s.name, s.source_branch_id, s.timeline_id, s.source_timestamp, s.frequency, s.expires_at, s.operation_id, s.delete_operation_id, s.created_at, s.updated_at, s.deleted_at, t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at FROM snapshots s
+SELECT s.id, s.project_id, s.name, s.source_branch_id, s.timeline_id, s.source_timestamp, s.frequency, s.expires_at, s.operation_id, s.delete_operation_id, s.created_at, s.updated_at, s.deleted_at, s.logical_size, t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at FROM snapshots s
 JOIN timelines t ON t.timeline_id = s.timeline_id
 WHERE s.operation_id = $1 OR s.delete_operation_id = $1
 `
@@ -140,6 +141,7 @@ func (q *Queries) GetSnapshotByOperation(ctx context.Context, operationID uuid.U
 		&i.Snapshot.CreatedAt,
 		&i.Snapshot.UpdatedAt,
 		&i.Snapshot.DeletedAt,
+		&i.Snapshot.LogicalSize,
 		&i.Timeline.TimelineID,
 		&i.Timeline.ProjectID,
 		&i.Timeline.AncestorTimelineID,
@@ -154,7 +156,7 @@ func (q *Queries) GetSnapshotByOperation(ctx context.Context, operationID uuid.U
 }
 
 const getSnapshotByTimeline = `-- name: GetSnapshotByTimeline :one
-SELECT s.id, s.project_id, s.name, s.source_branch_id, s.timeline_id, s.source_timestamp, s.frequency, s.expires_at, s.operation_id, s.delete_operation_id, s.created_at, s.updated_at, s.deleted_at, t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at FROM snapshots s
+SELECT s.id, s.project_id, s.name, s.source_branch_id, s.timeline_id, s.source_timestamp, s.frequency, s.expires_at, s.operation_id, s.delete_operation_id, s.created_at, s.updated_at, s.deleted_at, s.logical_size, t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at FROM snapshots s
 JOIN timelines t ON t.timeline_id = s.timeline_id
 WHERE s.timeline_id = $1
 `
@@ -181,6 +183,7 @@ func (q *Queries) GetSnapshotByTimeline(ctx context.Context, timelineID string) 
 		&i.Snapshot.CreatedAt,
 		&i.Snapshot.UpdatedAt,
 		&i.Snapshot.DeletedAt,
+		&i.Snapshot.LogicalSize,
 		&i.Timeline.TimelineID,
 		&i.Timeline.ProjectID,
 		&i.Timeline.AncestorTimelineID,
@@ -312,7 +315,7 @@ func (q *Queries) ListDueBackupSchedules(ctx context.Context, arg ListDueBackupS
 }
 
 const listExpiredSnapshots = `-- name: ListExpiredSnapshots :many
-SELECT s.id, s.project_id, s.name, s.source_branch_id, s.timeline_id, s.source_timestamp, s.frequency, s.expires_at, s.operation_id, s.delete_operation_id, s.created_at, s.updated_at, s.deleted_at, t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at FROM snapshots s
+SELECT s.id, s.project_id, s.name, s.source_branch_id, s.timeline_id, s.source_timestamp, s.frequency, s.expires_at, s.operation_id, s.delete_operation_id, s.created_at, s.updated_at, s.deleted_at, s.logical_size, t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at FROM snapshots s
 JOIN timelines t ON t.timeline_id = s.timeline_id
 WHERE s.expires_at <= $1 AND s.deleted_at IS NULL
   AND EXISTS (SELECT 1 FROM projects p WHERE p.id = s.project_id AND p.deleted_at IS NULL)
@@ -354,6 +357,7 @@ func (q *Queries) ListExpiredSnapshots(ctx context.Context, arg ListExpiredSnaps
 			&i.Snapshot.CreatedAt,
 			&i.Snapshot.UpdatedAt,
 			&i.Snapshot.DeletedAt,
+			&i.Snapshot.LogicalSize,
 			&i.Timeline.TimelineID,
 			&i.Timeline.ProjectID,
 			&i.Timeline.AncestorTimelineID,
@@ -374,8 +378,51 @@ func (q *Queries) ListExpiredSnapshots(ctx context.Context, arg ListExpiredSnaps
 	return items, nil
 }
 
+const listSnapshotSizes = `-- name: ListSnapshotSizes :many
+SELECT s.project_id, s.id, s.timeline_id, s.logical_size::bigint AS logical_size FROM snapshots s
+JOIN projects p ON p.id = s.project_id AND p.deleted_at IS NULL
+JOIN timelines t ON t.timeline_id = s.timeline_id AND t.deleted_at IS NULL
+WHERE s.project_id = ANY($1::uuid[]) AND s.deleted_at IS NULL AND s.logical_size IS NOT NULL
+ORDER BY s.project_id, s.id
+`
+
+type ListSnapshotSizesRow struct {
+	ProjectID   uuid.UUID
+	ID          uuid.UUID
+	TimelineID  string
+	LogicalSize int64
+}
+
+// Snapshot storage for the usage aggregator: live snapshots with a known
+// size, of those of the given projects that are live, on timelines not
+// deleted.
+func (q *Queries) ListSnapshotSizes(ctx context.Context, projectIds []uuid.UUID) ([]ListSnapshotSizesRow, error) {
+	rows, err := q.db.Query(ctx, listSnapshotSizes, projectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSnapshotSizesRow{}
+	for rows.Next() {
+		var i ListSnapshotSizesRow
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.ID,
+			&i.TimelineID,
+			&i.LogicalSize,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSnapshots = `-- name: ListSnapshots :many
-SELECT s.id, s.project_id, s.name, s.source_branch_id, s.timeline_id, s.source_timestamp, s.frequency, s.expires_at, s.operation_id, s.delete_operation_id, s.created_at, s.updated_at, s.deleted_at, t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at FROM snapshots s
+SELECT s.id, s.project_id, s.name, s.source_branch_id, s.timeline_id, s.source_timestamp, s.frequency, s.expires_at, s.operation_id, s.delete_operation_id, s.created_at, s.updated_at, s.deleted_at, s.logical_size, t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at FROM snapshots s
 JOIN timelines t ON t.timeline_id = s.timeline_id
 WHERE s.project_id = $1 AND s.deleted_at IS NULL
 ORDER BY s.id
@@ -409,6 +456,7 @@ func (q *Queries) ListSnapshots(ctx context.Context, projectID uuid.UUID) ([]Lis
 			&i.Snapshot.CreatedAt,
 			&i.Snapshot.UpdatedAt,
 			&i.Snapshot.DeletedAt,
+			&i.Snapshot.LogicalSize,
 			&i.Timeline.TimelineID,
 			&i.Timeline.ProjectID,
 			&i.Timeline.AncestorTimelineID,
@@ -448,6 +496,23 @@ func (q *Queries) SetBackupScheduleNext(ctx context.Context, arg SetBackupSchedu
 		arg.BranchID,
 		arg.Frequency,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setSnapshotLogicalSize = `-- name: SetSnapshotLogicalSize :execrows
+UPDATE snapshots SET logical_size = $1 WHERE id = $2
+`
+
+type SetSnapshotLogicalSizeParams struct {
+	LogicalSize *int64
+	ID          uuid.UUID
+}
+
+func (q *Queries) SetSnapshotLogicalSize(ctx context.Context, arg SetSnapshotLogicalSizeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setSnapshotLogicalSize, arg.LogicalSize, arg.ID)
 	if err != nil {
 		return 0, err
 	}

@@ -235,6 +235,13 @@ type Tx interface {
 	// ListExpiredSnapshots returns up to limit live snapshots of live
 	// projects whose ExpiresAt is not after now, earliest expiry first.
 	ListExpiredSnapshots(ctx context.Context, now time.Time, limit int) ([]Snapshot, error)
+	// SetSnapshotLogicalSize records a snapshot's logical size, deleted
+	// or not. An unknown snapshot wraps ErrNotFound.
+	SetSnapshotLogicalSize(ctx context.Context, id string, size int64) error
+	// ListSnapshotSizes returns the live snapshots with a known logical
+	// size whose timeline is not deleted, of those of projectIDs that are
+	// live, ordered by project and snapshot ID.
+	ListSnapshotSizes(ctx context.Context, projectIDs []string) ([]SnapshotSize, error)
 	// ListBackupSchedules returns a branch's backup schedule, daily,
 	// weekly, monthly.
 	ListBackupSchedules(ctx context.Context, branchID string) ([]BackupSchedule, error)

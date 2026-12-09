@@ -62,7 +62,7 @@ func (tx *Tx) CreateSnapshot(_ context.Context, s *core.Snapshot) error {
 		}
 	}
 	c := *s
-	c.Lsn, c.State, c.UpdatedAt, c.DeleteOperationID, c.DeletedAt = 0, "", s.CreatedAt, "", nil
+	c.Lsn, c.State, c.UpdatedAt, c.DeleteOperationID, c.DeletedAt, c.LogicalSize = 0, "", s.CreatedAt, "", nil, nil
 	tx.st.snapshots[s.ID] = c
 	return nil
 }
@@ -157,6 +157,38 @@ func (tx *Tx) ListExpiredSnapshots(_ context.Context, now time.Time, limit int) 
 	slices.SortStableFunc(out, func(a, b core.Snapshot) int { return a.ExpiresAt.Compare(*b.ExpiresAt) })
 	if len(out) > limit {
 		out = out[:limit]
+	}
+	return out, nil
+}
+
+// SetSnapshotLogicalSize implements core.Tx.
+func (tx *Tx) SetSnapshotLogicalSize(_ context.Context, id string, size int64) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	c, ok := tx.st.snapshots[id]
+	if !ok {
+		return notFound("snapshot", id)
+	}
+	if size < 0 { // the store's CHECK
+		return fmt.Errorf("controltest: snapshot %s: negative size %d", id, size)
+	}
+	c.LogicalSize = &size
+	tx.st.snapshots[id] = c
+	return nil
+}
+
+// ListSnapshotSizes implements core.Tx.
+func (tx *Tx) ListSnapshotSizes(_ context.Context, projectIDs []string) ([]core.SnapshotSize, error) {
+	ss := tx.liveSnapshots(func(s core.Snapshot) bool {
+		p, ok := tx.st.projects[s.ProjectID]
+		tl := tx.st.timelines[s.TimelineID.String()]
+		return s.LogicalSize != nil && ok && p.DeletedAt == nil && tl.DeletedAt == nil && slices.Contains(projectIDs, s.ProjectID)
+	})
+	slices.SortStableFunc(ss, func(a, b core.Snapshot) int { return cmp.Compare(a.ProjectID, b.ProjectID) })
+	var out []core.SnapshotSize
+	for _, s := range ss {
+		out = append(out, core.SnapshotSize{ProjectID: s.ProjectID, SnapshotID: s.ID, TimelineID: s.TimelineID, Bytes: *s.LogicalSize})
 	}
 	return out, nil
 }

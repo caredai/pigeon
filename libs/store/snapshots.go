@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/pgident"
 	"github.com/caredai/pigeon/libs/store/db"
@@ -32,6 +34,7 @@ func toSnapshot(s db.Snapshot, tr db.Timeline) (core.Snapshot, error) {
 		CreatedAt:         utc(s.CreatedAt),
 		UpdatedAt:         utc(s.UpdatedAt),
 		DeletedAt:         utcPtr(s.DeletedAt),
+		LogicalSize:       s.LogicalSize,
 	}
 	switch {
 	case tl.DeletedAt != nil && s.DeletedAt == nil:
@@ -192,6 +195,45 @@ func (t *Tx) ListExpiredSnapshots(ctx context.Context, now time.Time, limit int)
 			return nil, err
 		}
 		out = append(out, s)
+	}
+	return out, nil
+}
+
+// SetSnapshotLogicalSize implements core.Tx.
+func (t *Tx) SetSnapshotLogicalSize(ctx context.Context, id string, size int64) error {
+	uid, err := parseID("snapshot", id)
+	if err != nil {
+		return err
+	}
+	n, err := t.q.SetSnapshotLogicalSize(ctx, db.SetSnapshotLogicalSizeParams{LogicalSize: &size, ID: uid})
+	return affected(n, err, "snapshot %s", id)
+}
+
+// ListSnapshotSizes implements core.Tx. A project ID that is not a UUID
+// matches nothing.
+func (t *Tx) ListSnapshotSizes(ctx context.Context, projectIDs []string) ([]core.SnapshotSize, error) {
+	ids := make([]uuid.UUID, 0, len(projectIDs))
+	for _, p := range projectIDs {
+		if id, err := uuid.Parse(p); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := t.q.ListSnapshotSizes(ctx, ids)
+	if err != nil {
+		return nil, mapErr(err, "snapshot sizes")
+	}
+	out := make([]core.SnapshotSize, 0, len(rows))
+	for _, r := range rows {
+		tl, err := pgident.ParseTimelineID(r.TimelineID)
+		if err != nil {
+			return nil, fmt.Errorf("store: snapshot %s: %w", r.ID, err)
+		}
+		out = append(out, core.SnapshotSize{
+			ProjectID: r.ProjectID.String(), SnapshotID: r.ID.String(), TimelineID: tl, Bytes: r.LogicalSize,
+		})
 	}
 	return out, nil
 }

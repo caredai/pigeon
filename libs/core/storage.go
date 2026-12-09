@@ -46,6 +46,13 @@ type Storage interface {
 	// storage cannot detach (for example one whose ancestor has an
 	// ancestor itself) wraps ErrStorageRejected.
 	DetachAncestor(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) error
+	// TimelineLogicalSize computes the logical size of timeline at its
+	// last record LSN from scratch: the size of every relation it reads,
+	// its ancestors' included. It reads every relation's size, so it is
+	// slow on large timelines, and it needs the timeline loaded, so it
+	// fails on an archived timeline storage has offloaded. A missing
+	// tenant or timeline wraps ErrNotFound.
+	TimelineLogicalSize(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) (int64, error)
 	TimelineArchiver
 }
 

@@ -116,6 +116,40 @@ func TestCoreStoreSnapshots(t *testing.T) {
 			t.Errorf("not yet expired: %+v %v", got, err)
 		}
 
+		// Logical size: unknown until create_snapshot records it.
+		if got, err := tx.ListSnapshotSizes(ctx, []string{p.ID}); err != nil || len(got) != 0 {
+			t.Errorf("sizes before any is known: %+v %v", got, err)
+		}
+		if err := tx.SetSnapshotLogicalSize(ctx, newID(), 1); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("size of an unknown snapshot: %v", err)
+		}
+		if err := tx.SetSnapshotLogicalSize(ctx, snap.ID, 123<<20); err != nil {
+			return err
+		}
+		if got, err := tx.GetSnapshot(ctx, snap.ID); err != nil || got.LogicalSize == nil || *got.LogicalSize != 123<<20 {
+			t.Errorf("size: %+v %v", got, err)
+		}
+		wantSizes := []core.SnapshotSize{{ProjectID: p.ID, SnapshotID: snap.ID, TimelineID: snapTL.ID, Bytes: 123 << 20}}
+		if got, err := tx.ListSnapshotSizes(ctx, []string{"not-a-uuid", newID(), p.ID}); err != nil || !reflect.DeepEqual(got, wantSizes) {
+			t.Errorf("sizes:\n got %+v %v\nwant %+v", got, err, wantSizes)
+		}
+		if got, err := tx.ListSnapshotSizes(ctx, []string{newID()}); err != nil || len(got) != 0 {
+			t.Errorf("sizes of another project: %+v %v", got, err)
+		}
+		if got, err := tx.ListSnapshotSizes(ctx, nil); err != nil || len(got) != 0 {
+			t.Errorf("sizes of no project: %+v %v", got, err)
+		}
+		// A deleted project's snapshots are not reported.
+		if err := tx.SoftDeleteProject(ctx, p.ID, now); err != nil {
+			return err
+		}
+		if got, err := tx.ListSnapshotSizes(ctx, []string{p.ID}); err != nil || len(got) != 0 {
+			t.Errorf("sizes of a deleted project: %+v %v", got, err)
+		}
+		if err := tx.RecoverProject(ctx, p.ID, now); err != nil {
+			return err
+		}
+
 		// A restore from the snapshot: a timeline that branches from it.
 		restored := core.Timeline{
 			ID: pgident.NewTimelineID(), ProjectID: p.ID, AncestorTimelineID: snapTL.ID,
@@ -177,6 +211,9 @@ func TestCoreStoreSnapshots(t *testing.T) {
 		}
 		if n, err := tx.CountSnapshots(ctx, p.ID); err != nil || n != 0 {
 			t.Errorf("count after delete: %d %v", n, err)
+		}
+		if got, err := tx.ListSnapshotSizes(ctx, []string{p.ID}); err != nil || len(got) != 0 {
+			t.Errorf("sizes after delete: %+v %v", got, err)
 		}
 		if all, err := tx.ListOrphanedTimelines(ctx, now.Add(time.Hour), 10); err != nil || len(all) != 0 {
 			t.Errorf("orphans with a child: %+v %v", all, err)

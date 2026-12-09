@@ -218,6 +218,9 @@ type TimelineInfo struct {
 	LastRecordLsn      pgident.Lsn         `json:"last_record_lsn"`
 	MinReadableLsn     pgident.Lsn         `json:"min_readable_lsn"`
 	PgVersion          int                 `json:"pg_version"`
+	// CurrentLogicalSizeNonIncremental is set only when the request asked
+	// for include-non-incremental-logical-size.
+	CurrentLogicalSizeNonIncremental *uint64 `json:"current_logical_size_non_incremental"`
 }
 
 // CreatedTimeline is models::TimelineCreateResponseStorcon
@@ -285,6 +288,25 @@ func (c *Client) GetTimeline(ctx context.Context, tenant pgident.TenantID, timel
 		return nil, err
 	}
 	return &info, nil
+}
+
+// GetTimelineLogicalSize reads a timeline with
+// include-non-incremental-logical-size=true, which makes the pageserver
+// compute the logical size at last_record_lsn from scratch
+// (pageserver/src/http/routes.rs timeline_detail_handler and
+// build_timeline_info; Timeline::get_current_logical_size_non_incremental
+// in pageserver/src/pgdatadir_mapping.rs). The query passes through
+// storcon unchanged to shard zero.
+func (c *Client) GetTimelineLogicalSize(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) (uint64, error) {
+	var info TimelineInfo
+	if err := c.do(ctx, http.MethodGet, timelinePath(tenant, timeline)+"?include-non-incremental-logical-size=true",
+		ScopePageServerAPI, nil, &info); err != nil {
+		return 0, err
+	}
+	if info.CurrentLogicalSizeNonIncremental == nil {
+		return 0, fmt.Errorf("storcon: timeline %s: no current_logical_size_non_incremental in the answer", timeline)
+	}
+	return *info.CurrentLogicalSizeNonIncremental, nil
 }
 
 // DeleteTimeline deletes a timeline. It fails while the timeline has

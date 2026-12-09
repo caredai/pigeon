@@ -294,7 +294,11 @@ CREATE TABLE snapshots (
     delete_operation_id uuid        UNIQUE REFERENCES operations (id) ON DELETE CASCADE,
     created_at          timestamptz NOT NULL,
     updated_at          timestamptz NOT NULL,
-    deleted_at          timestamptz
+    deleted_at          timestamptz,
+    -- The logical size of its timeline, read by create_snapshot before it
+    -- archives the timeline; reported as snapshot_storage_bytes. NULL
+    -- while unknown (not read yet, or storage did not answer).
+    logical_size        bigint      CHECK (logical_size >= 0)
 );
 
 CREATE INDEX snapshots_project_idx ON snapshots (project_id) WHERE deleted_at IS NULL;

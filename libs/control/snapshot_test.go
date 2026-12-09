@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/control/controltest"
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/pgident"
 )
@@ -74,6 +75,9 @@ func TestSnapshotLifecycle(t *testing.T) {
 	}
 	if tl, _ := e.store.Timeline(sn.TimelineID); !tl.Archived {
 		t.Fatalf("snapshot timeline not recorded archived: %+v", tl)
+	}
+	if sn.LogicalSize == nil || *sn.LogicalSize != controltest.DefaultLogicalSize {
+		t.Fatalf("snapshot size %v", sn.LogicalSize)
 	}
 	// At an LSN, with a name.
 	at := e.snapshot(t, control.CreateSnapshotInput{BranchID: main.ID, Name: "before-migration", Lsn: 0x800000})
@@ -147,6 +151,36 @@ func TestSnapshotLifecycle(t *testing.T) {
 	}
 	if _, err := e.svc.DeleteSnapshot(ctx, noIdem, pid, at.ID); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("second delete: %v", err)
+	}
+}
+
+// TestSnapshotSize: create_snapshot reads the timeline's logical size
+// before it archives the timeline, once; a failed read leaves the size
+// unknown and the snapshot ready.
+func TestSnapshotSize(t *testing.T) {
+	e := newRestoreEnv(t)
+	main := e.res.Branch
+	e.st.LogicalSize = func(pgident.TimelineID) int64 { return 5 << 30 }
+	sn := e.snapshot(t, control.CreateSnapshotInput{BranchID: main.ID})
+	if sn.LogicalSize == nil || *sn.LogicalSize != 5<<30 {
+		t.Fatalf("size %v", sn.LogicalSize)
+	}
+	calls := e.st.Calls()
+	read, archived := slices.Index(calls, "TimelineLogicalSize"), slices.Index(calls, "SetTimelineArchived")
+	if read < 0 || archived < read || slices.Contains(calls[read+1:], "TimelineLogicalSize") {
+		t.Fatalf("storage calls %v", calls)
+	}
+
+	// Storage cannot answer: the snapshot completes with its size unknown.
+	e.st.Err = func(method string) error {
+		if method == "TimelineLogicalSize" {
+			return errors.New("pageserver busy")
+		}
+		return nil
+	}
+	sn = e.snapshot(t, control.CreateSnapshotInput{BranchID: main.ID})
+	if sn.State != core.SnapshotReady || sn.LogicalSize != nil || !e.st.Archived(sn.TimelineID) {
+		t.Fatalf("snapshot %+v archived=%v", sn, e.st.Archived(sn.TimelineID))
 	}
 }
 

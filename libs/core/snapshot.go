@@ -85,6 +85,19 @@ type Snapshot struct {
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 	DeletedAt         *time.Time
+	// LogicalSize is the logical size of its timeline in bytes, read by
+	// create_snapshot before it archives the timeline: the full size of
+	// the data the snapshot holds, reported as snapshot storage. Nil while
+	// unknown (not read yet, or storage did not answer).
+	LogicalSize *int64
+}
+
+// SnapshotSize is a live snapshot's known logical size, for metering.
+type SnapshotSize struct {
+	ProjectID  string
+	SnapshotID string
+	TimelineID pgident.TimelineID
+	Bytes      int64
 }
 
 // SnapshotName is the name a snapshot gets when none is given: the source

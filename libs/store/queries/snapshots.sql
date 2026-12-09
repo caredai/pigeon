@@ -48,6 +48,19 @@ WHERE s.expires_at <= @now AND s.deleted_at IS NULL
 ORDER BY s.expires_at, s.id
 LIMIT @batch;
 
+-- name: SetSnapshotLogicalSize :execrows
+UPDATE snapshots SET logical_size = @logical_size WHERE id = @id;
+
+-- Snapshot storage for the usage aggregator: live snapshots with a known
+-- size, of those of the given projects that are live, on timelines not
+-- deleted.
+-- name: ListSnapshotSizes :many
+SELECT s.project_id, s.id, s.timeline_id, s.logical_size::bigint AS logical_size FROM snapshots s
+JOIN projects p ON p.id = s.project_id AND p.deleted_at IS NULL
+JOIN timelines t ON t.timeline_id = s.timeline_id AND t.deleted_at IS NULL
+WHERE s.project_id = ANY(@project_ids::uuid[]) AND s.deleted_at IS NULL AND s.logical_size IS NOT NULL
+ORDER BY s.project_id, s.id;
+
 -- name: ListBackupSchedules :many
 SELECT * FROM backup_schedules WHERE branch_id = @branch_id;
 

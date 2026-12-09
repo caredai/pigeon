@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -266,6 +267,22 @@ func (s *Storage) DetachAncestor(ctx context.Context, tenant pgident.TenantID, t
 		return fmt.Errorf("%w: timeline %s has no ancestor: %w", core.ErrStorageRejected, timeline, err)
 	}
 	return mapErr(err)
+}
+
+// TimelineLogicalSize implements core.Storage with the pageserver's
+// timeline detail and include-non-incremental-logical-size=true (GET
+// /v1/tenant/:t/timeline/:tl through storcon). The tenant is unsharded, so
+// shard zero holds every relation. 404 wraps core.ErrNotFound; everything
+// else is left retryable.
+func (s *Storage) TimelineLogicalSize(ctx context.Context, tenant pgident.TenantID, timeline pgident.TimelineID) (int64, error) {
+	n, err := s.Client.GetTimelineLogicalSize(ctx, tenant, timeline)
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	if n > math.MaxInt64 {
+		return 0, fmt.Errorf("storcon: timeline %s: logical size %d out of range", timeline, n)
+	}
+	return int64(n), nil
 }
 
 // SetTimelineArchived implements core.TimelineArchiver with PUT

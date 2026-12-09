@@ -438,6 +438,42 @@ func TestStorageReadableLsns(t *testing.T) {
 	}
 }
 
+func TestStorageTimelineLogicalSize(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status  int
+		resp    string
+		want    int64
+		wantErr error
+		anyErr  bool
+	}{
+		"ok":      {200, `{"timeline_id":"` + timeline.String() + `","current_logical_size":1,"current_logical_size_non_incremental":123456789,"last_record_lsn":"0/2000028","pg_version":19}`, 123456789, nil, false},
+		"missing": {200, `{"timeline_id":"` + timeline.String() + `","current_logical_size":1,"current_logical_size_non_incremental":null}`, 0, nil, true},
+		"404":     {404, `{"msg":"timeline not found"}`, 0, core.ErrNotFound, true},
+		"500":     {500, `{"msg":"get local timeline info"}`, 0, nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, rec := server(t, tc.status, tc.resp)
+			got, err := NewStorage(c).TimelineLogicalSize(context.Background(), tenant, timeline)
+			if rec.method != "GET" || rec.path != timelinePath(tenant, timeline) ||
+				rec.query != "include-non-incremental-logical-size=true" {
+				t.Fatalf("%+v", rec)
+			}
+			if tc.anyErr {
+				if err == nil || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) {
+					t.Fatalf("err %v, want %v", err, tc.wantErr)
+				}
+				if tc.wantErr == nil && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrStorageRejected)) {
+					t.Fatalf("err %v should be retryable", err)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("%d %v", got, err)
+			}
+		})
+	}
+}
+
 func TestStorageDeleteTimelineWithChildren(t *testing.T) {
 	// storcon wraps the pageserver's 412 in a 500 (service.rs
 	// tenant_timeline_delete); a direct 412 means the same.

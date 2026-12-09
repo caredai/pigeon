@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/pgident"
@@ -12,10 +13,11 @@ import (
 // handleCreateSnapshot runs a create_snapshot Operation: it creates the
 // snapshot's timeline in storage as a child of the source branch's
 // timeline at the snapshot's LSN (the head when none was given), records
-// the LSN storage chose, then archives the timeline. If storage refuses the
-// timeline (for example an LSN outside the history window), the timeline is
-// marked deleted, so the snapshot reads as failed, and the Operation fails.
-// A refused archive is only logged: the snapshot is complete without it.
+// the LSN storage chose, records the timeline's logical size, then
+// archives the timeline. If storage refuses the timeline (for example an
+// LSN outside the history window), the timeline is marked deleted, so the
+// snapshot reads as failed, and the Operation fails. A refused archive or
+// an unknown size is only logged: the snapshot is complete without it.
 func (s *StorageOps) handleCreateSnapshot(ctx context.Context, op core.Operation) error {
 	var (
 		p  core.Project
@@ -72,6 +74,11 @@ func (s *StorageOps) handleCreateSnapshot(ctx context.Context, op core.Operation
 		tl.AncestorLsn = got.AncestorLsn
 	}
 	if !tl.Archived {
+		if sn.LogicalSize == nil {
+			if err := s.recordSnapshotSize(ctx, p, sn, tl.ID); err != nil {
+				return err
+			}
+		}
 		if err := s.archiveSnapshotTimeline(ctx, p, tl.ID); err != nil {
 			return err
 		}
@@ -79,6 +86,37 @@ func (s *StorageOps) handleCreateSnapshot(ctx context.Context, op core.Operation
 	s.cfg.Log.InfoContext(ctx, "snapshot created", "project_id", p.ID, "snapshot_id", sn.ID,
 		"branch_id", sn.SourceBranchID, "timeline_id", tl.ID.String(), "lsn", tl.AncestorLsn.String())
 	return nil
+}
+
+// snapshotSizeTimeout bounds the logical size read of create_snapshot,
+// well inside the job timeout: the pageserver computes it by reading the
+// size of every relation.
+const snapshotSizeTimeout = 2 * time.Minute
+
+// recordSnapshotSize reads the logical size of a snapshot's timeline and
+// records it on the snapshot, for snapshot_storage_bytes. It runs before
+// the timeline is archived, since the pageserver soon offloads an archived
+// timeline and can no longer compute its size. A failed read leaves the
+// size unknown and is only logged: the snapshot is complete without it.
+// Only a failure to record the size is returned.
+func (s *StorageOps) recordSnapshotSize(ctx context.Context, p core.Project, sn core.Snapshot, id pgident.TimelineID) error {
+	rctx, cancel := context.WithTimeout(ctx, snapshotSizeTimeout)
+	size, err := s.storage.TimelineLogicalSize(rctx, p.TenantID, id)
+	cancel()
+	if err == nil && size < 0 {
+		err = fmt.Errorf("negative logical size %d", size)
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		s.cfg.Log.WarnContext(ctx, "snapshot size unknown", "project_id", p.ID, "snapshot_id", sn.ID,
+			"timeline_id", id.String(), "err", err)
+		return nil
+	}
+	return s.store.InTx(ctx, func(tx core.Tx) error {
+		return tx.SetSnapshotLogicalSize(ctx, sn.ID, size)
+	})
 }
 
 // archiveSnapshotTimeline archives a snapshot's timeline in storage and

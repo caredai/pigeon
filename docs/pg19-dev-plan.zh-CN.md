@@ -17,8 +17,8 @@
 
 | 仓库 | Origin / 上游 | 角色 | 当前状态 | 工作分支 |
 | :--- | :--- | :--- | :--- | :--- |
-| `neon-postgres` | `caredai/neon-postgres` ← `neondatabase/postgres` + postgresql.org | 带 Neon 补丁的 PostgreSQL 内核 | `main` 在 `0061a6b2d20`；已推送的最新分支是 `REL_18_STABLE_neon`（18.2）。已添加 `upstream-pg` 和 `neon-upstream` 两个 remote，并抓取了上游 `REL_19_STABLE` 和 `REL_19_*` 系列 tag。`REL_19_STABLE_neon` 已在本地基于 `REL_19_0`（`5c839a2a08b`）建立，截至 2026-12-07 已合入台账 A、B 两组，尚未推送 | `REL_19_STABLE_neon` |
-| `neon` | `caredai/neon` ← `neondatabase/neon`（冻结在 `fa504217c`） | pageserver、safekeeper、proxy、`compute_ctl`、`pgxn/*`、Compute 镜像 | `main` 支持 v14–v17；`trim/v17-only` 分支（N1，2026-12-07，未推送）只支持 v17。只初始化了 v17 子模块，来源是同级目录 `../neon-postgres` | `main`（专题分支命名为 `<topic>/v19`） |
+| `neon-postgres` | `caredai/neon-postgres` ← `neondatabase/postgres` + postgresql.org | 带 Neon 补丁的 PostgreSQL 内核 | `main` 只列出活跃分支。我们的主线是 `REL_19_STABLE_neon`（基于 `REL_19_0`，`5c839a2a08b`，台账各组均已合入），已于 2026-12-08 连同 tag `REL_19_0_neon` 推送；它的 `check-world` CI 跑在免费 runner 上。`REL_17_STABLE_neon` 是 v17 基线。已添加 `upstream-pg` 和 `neon-upstream` 两个 remote | `REL_19_STABLE_neon` |
+| `neon` | `caredai/neon` ← `neondatabase/neon`（冻结在 `fa504217c`） | pageserver、safekeeper、proxy、`compute_ctl`、`pgxn/*`、Compute 镜像 | `main` 是我们的主线（2026-12-08）：N1–N10、X 和 Q 的工作都在上面，只构建 v17 和 v19，`pigeon-ci` workflow 跑在免费 runner 上。上游 `neondatabase/neon` 已不再更新。子模块来自同级目录 `../neon-postgres` | `main`（专题分支命名为 `<topic>/v19`） |
 | `neon-autoscaling` | `caredai/neon-autoscaling` ← `neondatabase/autoscaling` | NeonVM、autoscaler-agent、调度器插件 | `main` 在 `a4bce09e`（2025-09-23）；上游有更新的提交（2025-12-16） | `main` |
 | `pg_graphql` | `caredai/pg_graphql` ← `supabase/pg_graphql` | GraphQL 扩展 | `master` 同上游 v1.6.3，最多支持 PG 18；PG 19 支持在上游 PR #667 中，尚未合并 | `pg19` |
 | `pg_jsonschema` | `caredai/pg_jsonschema` ← `supabase/pg_jsonschema` | JSON Schema 扩展 | `master` 同上游，最多支持 PG 18；PG 19 支持在上游 PR #111 中，尚未合并 | `pg19` |
@@ -152,6 +152,8 @@
 | PG 内核专业能力不足 | P/N4/N6 的评审等待超过 3 天 | 引入外部 PostgreSQL 顾问，只负责评审；N4 的双人签字不能省 |
 
 ## 7. 近期行动
+
+下面各条记录的是任务完成当时的状态。其中写着“未推送”或“未合并”的，后来都已变化：2026-12-08 `neon` 的各 topic 分支已全部合入其 `main`，`REL_19_STABLE_neon` 和 tag `REL_19_0_neon` 也已推送。
 
 1. **P1**：~~抓取上游 `REL_19_STABLE`~~ 已于 2026-12-07 完成（增量约 66 MB）。`REL_19_STABLE_neon` 已在本地基于 `REL_19_0` 建立。已于 2026-12-08 连同 `REL_19_0_neon` tag 推送到 `caredai/neon-postgres`，并设为禁止 force push 和删除的保护分支。`neon` 的 `wal/v19`、`image/v19` 和 `default/v19` 也已推送；它们都带有 Q1 的触发器移除，推送没有让任何 workflow 排队。
    - **P2** 已于 2026-12-07 完成：台账是 `REL_19_STABLE_neon` 上的 `PATCHES.md`。103 个提交中，port 72 个、squash 15 个、drop 15 个、defer 1 个（C 组前移时丢弃 2 个后为 70 / 15 / 17 / 1）。

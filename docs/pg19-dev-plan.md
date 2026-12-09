@@ -17,8 +17,8 @@ State as of 2026-12-07. All repos are expected as sibling checkouts in the paren
 
 | Repo | Origin / upstream | Role | Current state | Working branch |
 | :--- | :--- | :--- | :--- | :--- |
-| `neon-postgres` | `caredai/neon-postgres` ← `neondatabase/postgres` + postgresql.org | Neon-patched PostgreSQL core | `main` at `0061a6b2d20`. The newest pushed branch is `REL_18_STABLE_neon` (18.2). Remotes `upstream-pg` and `neon-upstream` are added, and upstream `REL_19_STABLE` plus the `REL_19_*` tags are fetched. `REL_19_STABLE_neon` exists locally, based on `REL_19_0` (`5c839a2a08b`), with ledger groups A and B merged as of 2026-12-07. It is not pushed yet | `REL_19_STABLE_neon` |
-| `neon` | `caredai/neon` ← `neondatabase/neon` (frozen at `fa504217c`) | pageserver, safekeeper, proxy, `compute_ctl`, `pgxn/*`, compute image | `main` supports v14–v17. Branch `trim/v17-only` (N1, 2026-12-07, not pushed) supports only v17. Only the v17 submodule is initialized, from the sibling `../neon-postgres` | `main` (topic branches `<topic>/v19`) |
+| `neon-postgres` | `caredai/neon-postgres` ← `neondatabase/postgres` + postgresql.org | Neon-patched PostgreSQL core | `main` only lists the active branches. Our main line is `REL_19_STABLE_neon` (based on `REL_19_0`, `5c839a2a08b`, all ledger groups merged), pushed with the tag `REL_19_0_neon` on 2026-12-08; its `check-world` CI runs on free runners. `REL_17_STABLE_neon` is the v17 baseline. Remotes `upstream-pg` and `neon-upstream` are added | `REL_19_STABLE_neon` |
+| `neon` | `caredai/neon` ← `neondatabase/neon` (frozen at `fa504217c`) | pageserver, safekeeper, proxy, `compute_ctl`, `pgxn/*`, compute image | `main` is our main line (2026-12-08): it holds the N1–N10, X and Q work, builds v17 and v19 only, and runs the `pigeon-ci` workflow on free runners. Upstream no longer updates `neondatabase/neon`. The submodules come from the sibling `../neon-postgres` | `main` (topic branches `<topic>/v19`) |
 | `neon-autoscaling` | `caredai/neon-autoscaling` ← `neondatabase/autoscaling` | NeonVM, autoscaler-agent, scheduler plugin | `main` at `a4bce09e` (2025-09-23); upstream has newer commits (2025-12-16) | `main` |
 | `pg_graphql` | `caredai/pg_graphql` ← `supabase/pg_graphql` | GraphQL extension | `master` = upstream v1.6.3 (PG ≤ 18). PG 19 support is in upstream PR #667, not yet merged | `pg19` |
 | `pg_jsonschema` | `caredai/pg_jsonschema` ← `supabase/pg_jsonschema` | JSON Schema extension | `master` = upstream (PG ≤ 18). PG 19 support is in upstream PR #111, not yet merged | `pg19` |
@@ -152,6 +152,8 @@ Risks specific to execution (the technical risks are in postgres-fork §4.4):
 | Not enough PG-internals expertise | Review latency on P/N4/N6 > 3 days | Bring in an external PostgreSQL contractor for review only. Never skip the two-person N4 sign-off |
 
 ## 7. Immediate Next Actions
+
+The entries below record each task as it was done. Where one says "not pushed" or "not merged", that has since changed: on 2026-12-08 all the `neon` topic branches were merged into its `main`, and `REL_19_STABLE_neon` and the tag `REL_19_0_neon` were pushed.
 
 1. **P1**: ~~fetch upstream `REL_19_STABLE`~~ done on 2026-12-07 (about 66 MB incremental). `REL_19_STABLE_neon` exists locally at `REL_19_0`. Pushed to `caredai/neon-postgres` on 2026-12-08 with the `REL_19_0_neon` tag, and protected against force pushes and deletion. The `neon` branches `wal/v19`, `image/v19` and `default/v19` are pushed too; they carry the Q1 trigger removal, so the push queued no workflow.
    - **P2** done on 2026-12-07: the ledger is `PATCHES.md` on `REL_19_STABLE_neon`. Of the 103 commits: 72 port, 15 squash, 15 drop, 1 defer (70 / 15 / 17 / 1 after the group C port dropped two).

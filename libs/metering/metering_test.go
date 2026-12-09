@@ -350,3 +350,30 @@ func TestMaintenanceScheduledMessage(t *testing.T) {
 		t.Fatalf("envelope %s", m.Body)
 	}
 }
+
+func TestMaintenanceCancelledMessage(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	start := time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC)
+	m, err := metering.MaintenanceCancelledMessage("p1", start, meteringv1.MaintenanceCancelled_REASON_NOT_NEEDED, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Type != metering.TypeMaintenanceCancelled || m.ID == "" || !m.CreatedAt.Equal(now) {
+		t.Fatalf("message %+v", m)
+	}
+	var e struct {
+		Type string          `json:"type"`
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(m.Body, &e); err != nil {
+		t.Fatal(err)
+	}
+	d := &meteringv1.MaintenanceCancelled{}
+	if err := protojson.Unmarshal(e.Data, d); err != nil {
+		t.Fatal(err)
+	}
+	if e.Type != metering.TypeMaintenanceCancelled || d.GetProjectId() != "p1" || !d.GetScheduledFor().AsTime().Equal(start) ||
+		d.GetReason() != meteringv1.MaintenanceCancelled_REASON_NOT_NEEDED {
+		t.Fatalf("payload %s", m.Body)
+	}
+}

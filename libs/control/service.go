@@ -59,6 +59,10 @@ type Config struct {
 	// is written; its error rolls the transaction back. The job runner
 	// reports the later status changes (jobs.Config.OnOperationStatus).
 	OnOperationCreated func(ctx context.Context, tx core.Tx, op core.Operation) error
+	// OnMaintenanceCancelled, if set, is told in the same transaction when
+	// UpdateProject withdraws a maintenance schedule by changing the
+	// window.
+	OnMaintenanceCancelled MaintenanceCancelHook
 }
 
 // DefaultIdempotencyTTL keeps idempotency records for a day.

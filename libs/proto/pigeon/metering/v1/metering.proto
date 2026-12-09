@@ -75,3 +75,29 @@ message MaintenanceScheduled {
   google.protobuf.Timestamp end_time = 3;
   repeated string endpoint_ids = 4;
 }
+
+// MaintenanceCancelled is the data of a maintenance.cancelled webhook
+// (architecture §4.4): a schedule announced by maintenance.scheduled was
+// withdrawn before its restarts were scheduled. A schedule that ran is
+// not reported this way; its restarts are restart_compute Operations. A
+// rescheduled window is a cancellation followed by a new
+// maintenance.scheduled. The webhook-id is a UUIDv7.
+message MaintenanceCancelled {
+  string project_id = 1;
+  // The window start of the withdrawn schedule.
+  google.protobuf.Timestamp scheduled_for = 2;
+  Reason reason = 3;
+
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    // No compute needs the restart any more: each was restarted or
+    // suspended for another reason, or the project's computes changed.
+    REASON_NOT_NEEDED = 1;
+    // The project's maintenance window changed (UpdateProject) or no
+    // longer contains the scheduled start.
+    REASON_WINDOW_CHANGED = 2;
+    // The window passed without the maintenance sweep running in it; a
+    // new schedule follows.
+    REASON_WINDOW_MISSED = 3;
+  }
+}

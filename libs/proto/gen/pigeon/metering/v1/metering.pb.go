@@ -83,6 +83,59 @@ func (x Metric) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
+type MaintenanceCancelled_Reason int32
+
+const (
+	MaintenanceCancelled_REASON_UNSPECIFIED MaintenanceCancelled_Reason = 0
+	// No compute needs the restart any more: each was restarted or
+	// suspended for another reason, or the project's computes changed.
+	MaintenanceCancelled_REASON_NOT_NEEDED MaintenanceCancelled_Reason = 1
+	// The project's maintenance window changed (UpdateProject) or no
+	// longer contains the scheduled start.
+	MaintenanceCancelled_REASON_WINDOW_CHANGED MaintenanceCancelled_Reason = 2
+	// The window passed without the maintenance sweep running in it; a
+	// new schedule follows.
+	MaintenanceCancelled_REASON_WINDOW_MISSED MaintenanceCancelled_Reason = 3
+)
+
+// Enum value maps for MaintenanceCancelled_Reason.
+var (
+	MaintenanceCancelled_Reason_name = map[int32]string{
+		0: "REASON_UNSPECIFIED",
+		1: "REASON_NOT_NEEDED",
+		2: "REASON_WINDOW_CHANGED",
+		3: "REASON_WINDOW_MISSED",
+	}
+	MaintenanceCancelled_Reason_value = map[string]int32{
+		"REASON_UNSPECIFIED":    0,
+		"REASON_NOT_NEEDED":     1,
+		"REASON_WINDOW_CHANGED": 2,
+		"REASON_WINDOW_MISSED":  3,
+	}
+)
+
+func (x MaintenanceCancelled_Reason) Enum() *MaintenanceCancelled_Reason {
+	p := new(MaintenanceCancelled_Reason)
+	*p = x
+	return p
+}
+
+func (x MaintenanceCancelled_Reason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MaintenanceCancelled_Reason) Descriptor() protoreflect.EnumDescriptor {
+	return file_pigeon_metering_v1_metering_proto_enumTypes[1].Descriptor()
+}
+
+func (MaintenanceCancelled_Reason) Type() protoreflect.EnumType {
+	return &file_pigeon_metering_v1_metering_proto_enumTypes[1]
+}
+
+func (x MaintenanceCancelled_Reason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
 // A UsageBatch is one aggregation run's usage of one project.
 type UsageBatch struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
@@ -655,6 +708,148 @@ func (b0 MaintenanceScheduled_builder) Build() *MaintenanceScheduled {
 	return m0
 }
 
+// MaintenanceCancelled is the data of a maintenance.cancelled webhook
+// (architecture §4.4): a schedule announced by maintenance.scheduled was
+// withdrawn before its restarts were scheduled. A schedule that ran is
+// not reported this way; its restarts are restart_compute Operations. A
+// rescheduled window is a cancellation followed by a new
+// maintenance.scheduled. The webhook-id is a UUIDv7.
+type MaintenanceCancelled struct {
+	state                   protoimpl.MessageState      `protogen:"opaque.v1"`
+	xxx_hidden_ProjectId    *string                     `protobuf:"bytes,1,opt,name=project_id,json=projectId"`
+	xxx_hidden_ScheduledFor *timestamppb.Timestamp      `protobuf:"bytes,2,opt,name=scheduled_for,json=scheduledFor"`
+	xxx_hidden_Reason       MaintenanceCancelled_Reason `protobuf:"varint,3,opt,name=reason,enum=pigeon.metering.v1.MaintenanceCancelled_Reason"`
+	XXX_raceDetectHookData  protoimpl.RaceDetectHookData
+	XXX_presence            [1]uint32
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *MaintenanceCancelled) Reset() {
+	*x = MaintenanceCancelled{}
+	mi := &file_pigeon_metering_v1_metering_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MaintenanceCancelled) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MaintenanceCancelled) ProtoMessage() {}
+
+func (x *MaintenanceCancelled) ProtoReflect() protoreflect.Message {
+	mi := &file_pigeon_metering_v1_metering_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *MaintenanceCancelled) GetProjectId() string {
+	if x != nil {
+		if x.xxx_hidden_ProjectId != nil {
+			return *x.xxx_hidden_ProjectId
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *MaintenanceCancelled) GetScheduledFor() *timestamppb.Timestamp {
+	if x != nil {
+		return x.xxx_hidden_ScheduledFor
+	}
+	return nil
+}
+
+func (x *MaintenanceCancelled) GetReason() MaintenanceCancelled_Reason {
+	if x != nil {
+		if protoimpl.X.Present(&(x.XXX_presence[0]), 2) {
+			return x.xxx_hidden_Reason
+		}
+	}
+	return MaintenanceCancelled_REASON_UNSPECIFIED
+}
+
+func (x *MaintenanceCancelled) SetProjectId(v string) {
+	x.xxx_hidden_ProjectId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
+}
+
+func (x *MaintenanceCancelled) SetScheduledFor(v *timestamppb.Timestamp) {
+	x.xxx_hidden_ScheduledFor = v
+}
+
+func (x *MaintenanceCancelled) SetReason(v MaintenanceCancelled_Reason) {
+	x.xxx_hidden_Reason = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 3)
+}
+
+func (x *MaintenanceCancelled) HasProjectId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *MaintenanceCancelled) HasScheduledFor() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_ScheduledFor != nil
+}
+
+func (x *MaintenanceCancelled) HasReason() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
+func (x *MaintenanceCancelled) ClearProjectId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_ProjectId = nil
+}
+
+func (x *MaintenanceCancelled) ClearScheduledFor() {
+	x.xxx_hidden_ScheduledFor = nil
+}
+
+func (x *MaintenanceCancelled) ClearReason() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_Reason = MaintenanceCancelled_REASON_UNSPECIFIED
+}
+
+type MaintenanceCancelled_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	ProjectId *string
+	// The window start of the withdrawn schedule.
+	ScheduledFor *timestamppb.Timestamp
+	Reason       *MaintenanceCancelled_Reason
+}
+
+func (b0 MaintenanceCancelled_builder) Build() *MaintenanceCancelled {
+	m0 := &MaintenanceCancelled{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.ProjectId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 3)
+		x.xxx_hidden_ProjectId = b.ProjectId
+	}
+	x.xxx_hidden_ScheduledFor = b.ScheduledFor
+	if b.Reason != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 3)
+		x.xxx_hidden_Reason = *b.Reason
+	}
+	return m0
+}
+
 var File_pigeon_metering_v1_metering_proto protoreflect.FileDescriptor
 
 const file_pigeon_metering_v1_metering_proto_rawDesc = "" +
@@ -685,7 +880,17 @@ const file_pigeon_metering_v1_metering_proto_rawDesc = "" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12?\n" +
 	"\rscheduled_for\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\fscheduledFor\x125\n" +
 	"\bend_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12!\n" +
-	"\fendpoint_ids\x18\x04 \x03(\tR\vendpointIds*\xb8\x01\n" +
+	"\fendpoint_ids\x18\x04 \x03(\tR\vendpointIds\"\xad\x02\n" +
+	"\x14MaintenanceCancelled\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12?\n" +
+	"\rscheduled_for\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\fscheduledFor\x12G\n" +
+	"\x06reason\x18\x03 \x01(\x0e2/.pigeon.metering.v1.MaintenanceCancelled.ReasonR\x06reason\"l\n" +
+	"\x06Reason\x12\x16\n" +
+	"\x12REASON_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11REASON_NOT_NEEDED\x10\x01\x12\x19\n" +
+	"\x15REASON_WINDOW_CHANGED\x10\x02\x12\x18\n" +
+	"\x14REASON_WINDOW_MISSED\x10\x03*\xb8\x01\n" +
 	"\x06Metric\x12\x16\n" +
 	"\x12METRIC_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19METRIC_COMPUTE_CU_SECONDS\x10\x01\x12\x1d\n" +
@@ -695,28 +900,32 @@ const file_pigeon_metering_v1_metering_proto_rawDesc = "" +
 	"\x1aMETRIC_DATA_TRANSFER_BYTES\x10\x05B\xd9\x01\n" +
 	"\x16com.pigeon.metering.v1B\rMeteringProtoP\x01ZFgithub.com/caredai/pigeon/libs/proto/gen/pigeon/metering/v1;meteringv1\xa2\x02\x03PMX\xaa\x02\x12Pigeon.Metering.V1\xca\x02\x12Pigeon\\Metering\\V1\xe2\x02\x1ePigeon\\Metering\\V1\\GPBMetadata\xea\x02\x14Pigeon::Metering::V1b\beditionsp\xe8\a"
 
-var file_pigeon_metering_v1_metering_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_pigeon_metering_v1_metering_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_pigeon_metering_v1_metering_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_pigeon_metering_v1_metering_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_pigeon_metering_v1_metering_proto_goTypes = []any{
-	(Metric)(0),                   // 0: pigeon.metering.v1.Metric
-	(*UsageBatch)(nil),            // 1: pigeon.metering.v1.UsageBatch
-	(*UsageEvent)(nil),            // 2: pigeon.metering.v1.UsageEvent
-	(*MaintenanceScheduled)(nil),  // 3: pigeon.metering.v1.MaintenanceScheduled
-	(*timestamppb.Timestamp)(nil), // 4: google.protobuf.Timestamp
+	(Metric)(0),                      // 0: pigeon.metering.v1.Metric
+	(MaintenanceCancelled_Reason)(0), // 1: pigeon.metering.v1.MaintenanceCancelled.Reason
+	(*UsageBatch)(nil),               // 2: pigeon.metering.v1.UsageBatch
+	(*UsageEvent)(nil),               // 3: pigeon.metering.v1.UsageEvent
+	(*MaintenanceScheduled)(nil),     // 4: pigeon.metering.v1.MaintenanceScheduled
+	(*MaintenanceCancelled)(nil),     // 5: pigeon.metering.v1.MaintenanceCancelled
+	(*timestamppb.Timestamp)(nil),    // 6: google.protobuf.Timestamp
 }
 var file_pigeon_metering_v1_metering_proto_depIdxs = []int32{
-	4, // 0: pigeon.metering.v1.UsageBatch.create_time:type_name -> google.protobuf.Timestamp
-	2, // 1: pigeon.metering.v1.UsageBatch.events:type_name -> pigeon.metering.v1.UsageEvent
+	6, // 0: pigeon.metering.v1.UsageBatch.create_time:type_name -> google.protobuf.Timestamp
+	3, // 1: pigeon.metering.v1.UsageBatch.events:type_name -> pigeon.metering.v1.UsageEvent
 	0, // 2: pigeon.metering.v1.UsageEvent.metric:type_name -> pigeon.metering.v1.Metric
-	4, // 3: pigeon.metering.v1.UsageEvent.start_time:type_name -> google.protobuf.Timestamp
-	4, // 4: pigeon.metering.v1.UsageEvent.end_time:type_name -> google.protobuf.Timestamp
-	4, // 5: pigeon.metering.v1.MaintenanceScheduled.scheduled_for:type_name -> google.protobuf.Timestamp
-	4, // 6: pigeon.metering.v1.MaintenanceScheduled.end_time:type_name -> google.protobuf.Timestamp
-	7, // [7:7] is the sub-list for method output_type
-	7, // [7:7] is the sub-list for method input_type
-	7, // [7:7] is the sub-list for extension type_name
-	7, // [7:7] is the sub-list for extension extendee
-	0, // [0:7] is the sub-list for field type_name
+	6, // 3: pigeon.metering.v1.UsageEvent.start_time:type_name -> google.protobuf.Timestamp
+	6, // 4: pigeon.metering.v1.UsageEvent.end_time:type_name -> google.protobuf.Timestamp
+	6, // 5: pigeon.metering.v1.MaintenanceScheduled.scheduled_for:type_name -> google.protobuf.Timestamp
+	6, // 6: pigeon.metering.v1.MaintenanceScheduled.end_time:type_name -> google.protobuf.Timestamp
+	6, // 7: pigeon.metering.v1.MaintenanceCancelled.scheduled_for:type_name -> google.protobuf.Timestamp
+	1, // 8: pigeon.metering.v1.MaintenanceCancelled.reason:type_name -> pigeon.metering.v1.MaintenanceCancelled.Reason
+	9, // [9:9] is the sub-list for method output_type
+	9, // [9:9] is the sub-list for method input_type
+	9, // [9:9] is the sub-list for extension type_name
+	9, // [9:9] is the sub-list for extension extendee
+	0, // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_pigeon_metering_v1_metering_proto_init() }
@@ -729,8 +938,8 @@ func file_pigeon_metering_v1_metering_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pigeon_metering_v1_metering_proto_rawDesc), len(file_pigeon_metering_v1_metering_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   3,
+			NumEnums:      2,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -47,6 +47,48 @@ type MaintenanceScheduled struct {
 // an error rolls the schedule back.
 type MaintenanceHook func(ctx context.Context, tx core.Tx, n MaintenanceScheduled) error
 
+// MaintenanceCancelReason says why a maintenance schedule was withdrawn.
+type MaintenanceCancelReason int
+
+// Reasons of MaintenanceCancelled.
+const (
+	// MaintenanceNotNeeded: no compute is due any more.
+	MaintenanceNotNeeded MaintenanceCancelReason = iota + 1
+	// MaintenanceWindowChanged: the project's window changed, or no
+	// longer contains the scheduled start.
+	MaintenanceWindowChanged
+	// MaintenanceWindowMissed: the window passed without a sweep in it.
+	MaintenanceWindowMissed
+)
+
+// MaintenanceCancelled is the notice that the maintenance a project had
+// scheduled for ScheduledFor was withdrawn before it ran.
+type MaintenanceCancelled struct {
+	ProjectID    string
+	ScheduledFor time.Time
+	Reason       MaintenanceCancelReason
+}
+
+// MaintenanceCancelHook is called in the transaction that withdraws a
+// maintenance schedule; an error rolls the change back.
+type MaintenanceCancelHook func(ctx context.Context, tx core.Tx, n MaintenanceCancelled) error
+
+// cancelMaintenance clears p's schedule and reports it to hook, if set.
+func cancelMaintenance(ctx context.Context, tx core.Tx, hook MaintenanceCancelHook, p *core.Project, reason MaintenanceCancelReason) error {
+	start := p.MaintenanceScheduledFor
+	if start == nil {
+		return nil
+	}
+	if err := tx.SetMaintenanceScheduledFor(ctx, p.ID, nil); err != nil {
+		return err
+	}
+	p.MaintenanceScheduledFor = nil
+	if hook == nil {
+		return nil
+	}
+	return hook(ctx, tx, MaintenanceCancelled{ProjectID: p.ID, ScheduledFor: *start, Reason: reason})
+}
+
 // Maintain runs the maintenance sweep over the projects that have
 // maintenance scheduled or a compute that may need it, and returns how
 // many schedules it set and restarts it scheduled. It does nothing without
@@ -145,7 +187,7 @@ func (s *Sweeper) maintainProject(ctx context.Context, projectID string, at time
 			switch {
 			case len(due) == 0:
 				s.cfg.Log.Info("maintenance no longer needed", "project_id", p.ID, "scheduled_for", start)
-				return tx.SetMaintenanceScheduledFor(ctx, p.ID, nil)
+				return cancelMaintenance(ctx, tx, s.cfg.OnMaintenanceCancelled, &p, MaintenanceNotNeeded)
 			case at.Before(start) && ok:
 				return nil
 			case ok && at.Before(end):
@@ -153,8 +195,12 @@ func (s *Sweeper) maintainProject(ctx context.Context, projectID string, at time
 			}
 			// The window passed without the sweep in it, or it changed:
 			// schedule again, with new notice.
-			s.cfg.Log.Warn("maintenance window missed; rescheduling", "project_id", p.ID, "scheduled_for", start)
-			if err := tx.SetMaintenanceScheduledFor(ctx, p.ID, nil); err != nil {
+			reason := MaintenanceWindowMissed
+			if !ok {
+				reason = MaintenanceWindowChanged
+			}
+			s.cfg.Log.Warn("maintenance window missed or changed; rescheduling", "project_id", p.ID, "scheduled_for", start)
+			if err := cancelMaintenance(ctx, tx, s.cfg.OnMaintenanceCancelled, &p, reason); err != nil {
 				return err
 			}
 		}

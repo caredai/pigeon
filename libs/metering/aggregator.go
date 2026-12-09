@@ -180,6 +180,25 @@ func MaintenanceScheduledMessage(projectID string, start, end time.Time, endpoin
 	return core.WebhookMessage{ID: id, Type: TypeMaintenanceScheduled, Body: body, CreatedAt: now}, nil
 }
 
+// TypeMaintenanceCancelled is the webhook type of a withdrawn
+// maintenance schedule.
+const TypeMaintenanceCancelled = "maintenance.cancelled"
+
+// MaintenanceCancelledMessage is the notice that the maintenance of a
+// project scheduled for scheduledFor was withdrawn, for reason.
+func MaintenanceCancelledMessage(projectID string, scheduledFor time.Time, reason meteringv1.MaintenanceCancelled_Reason, now time.Time) (core.WebhookMessage, error) {
+	id := uuid.NewV7().String()
+	m := &meteringv1.MaintenanceCancelled{}
+	m.SetProjectId(projectID)
+	m.SetScheduledFor(timestamppb.New(scheduledFor))
+	m.SetReason(reason)
+	body, err := Envelope(TypeMaintenanceCancelled, now, m)
+	if err != nil {
+		return core.WebhookMessage{}, err
+	}
+	return core.WebhookMessage{ID: id, Type: TypeMaintenanceCancelled, Body: body, CreatedAt: now}, nil
+}
+
 // Envelope is the Standard Webhooks payload {"type", "timestamp", "data"}
 // with data in protobuf JSON.
 func Envelope(typ string, at time.Time, data proto.Message) ([]byte, error) {

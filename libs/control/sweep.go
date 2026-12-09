@@ -59,6 +59,9 @@ type SweeperConfig struct {
 	// OnMaintenanceScheduled, if set, is called in the transaction that
 	// schedules maintenance for a project, to send the notice.
 	OnMaintenanceScheduled MaintenanceHook
+	// OnMaintenanceCancelled, if set, is told in the same transaction
+	// when the sweep withdraws a schedule.
+	OnMaintenanceCancelled MaintenanceCancelHook
 	// Log defaults to slog.Default().
 	Log *slog.Logger
 	// Now defaults to the wall clock; tests override it.

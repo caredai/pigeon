@@ -141,3 +141,24 @@ func TestMaintenanceWebhook(t *testing.T) {
 		t.Fatalf("messages %+v", tx.msgs)
 	}
 }
+
+func TestMaintenanceCancelWebhook(t *testing.T) {
+	if maintenanceCancelWebhook(MeteringConfig{}) != nil {
+		t.Fatal("hook without a receiver")
+	}
+	hook := maintenanceCancelWebhook(MeteringConfig{WebhookURL: "https://hooks.example"})
+	tx := &webhookTx{}
+	start := time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC)
+	for _, r := range []control.MaintenanceCancelReason{control.MaintenanceNotNeeded, control.MaintenanceWindowChanged, control.MaintenanceWindowMissed} {
+		if err := hook(context.Background(), tx, control.MaintenanceCancelled{ProjectID: "p1", ScheduledFor: start, Reason: r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, want := range []string{"REASON_NOT_NEEDED", "REASON_WINDOW_CHANGED", "REASON_WINDOW_MISSED"} {
+		m := tx.msgs[i]
+		if m.Type != metering.TypeMaintenanceCancelled || !bytes.Contains(m.Body, []byte(`"reason":"`+want+`"`)) ||
+			!bytes.Contains(m.Body, []byte(`"scheduledFor":"2026-12-12T03:00:00Z"`)) {
+			t.Fatalf("message %d: %s", i, m.Body)
+		}
+	}
+}

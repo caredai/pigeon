@@ -302,11 +302,8 @@ func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in Update
 		}
 		if in.MaintenanceWindow != nil && !in.MaintenanceWindow.Equal(p.MaintenanceWindow) {
 			p.MaintenanceWindow = in.MaintenanceWindow
-			if p.MaintenanceScheduledFor != nil {
-				if err := tx.SetMaintenanceScheduledFor(ctx, p.ID, nil); err != nil {
-					return ProjectResult{}, err
-				}
-				p.MaintenanceScheduledFor = nil
+			if err := cancelMaintenance(ctx, tx, s.cfg.OnMaintenanceCancelled, &p, MaintenanceWindowChanged); err != nil {
+				return ProjectResult{}, err
 			}
 		}
 		if err := p.Limits.CheckHistoryRetention(p.HistoryRetention); err != nil {

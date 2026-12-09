@@ -9,12 +9,27 @@ import (
 
 	"github.com/caredai/pigeon/libs/computeplan"
 	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/control/controltest"
 	"github.com/caredai/pigeon/libs/core"
 )
 
 type maintenanceEnv struct {
 	*sweepEnv
 	notices []control.MaintenanceScheduled
+	cancels []control.MaintenanceCancelled
+}
+
+// cancelled checks the withdrawal notices so far.
+func (m *maintenanceEnv) cancelled(t *testing.T, want ...control.MaintenanceCancelled) {
+	t.Helper()
+	if len(m.cancels) != len(want) {
+		t.Fatalf("cancellations %+v, want %+v", m.cancels, want)
+	}
+	for i, w := range want {
+		if c := m.cancels[i]; c.ProjectID != w.ProjectID || !c.ScheduledFor.Equal(w.ScheduledFor) || c.Reason != w.Reason {
+			t.Fatalf("cancellation %d: %+v, want %+v", i, c, w)
+		}
+	}
 }
 
 const (
@@ -44,6 +59,14 @@ func newMaintenanceEnv(t *testing.T) *maintenanceEnv {
 				t.Errorf("hook sees %+v %v", p.MaintenanceScheduledFor, err)
 			}
 			m.notices = append(m.notices, n)
+			return nil
+		},
+		OnMaintenanceCancelled: func(_ context.Context, tx core.Tx, n control.MaintenanceCancelled) error {
+			// The hook runs in the transaction that clears the schedule.
+			if p, err := tx.GetProject(context.Background(), n.ProjectID); err != nil || p.MaintenanceScheduledFor != nil {
+				t.Errorf("cancel hook sees %+v %v", p.MaintenanceScheduledFor, err)
+			}
+			m.cancels = append(m.cancels, n)
 			return nil
 		},
 	})
@@ -183,6 +206,8 @@ func TestMaintenanceRestartsInWindow(t *testing.T) {
 	if m.scheduled(t, pid) != nil || m.scheduled(t, recent) == nil {
 		t.Fatalf("scheduled: %v %v", m.scheduled(t, pid), m.scheduled(t, recent))
 	}
+	// A schedule that ran is not a withdrawal.
+	m.cancelled(t)
 }
 
 func noticeEqual(a, b control.MaintenanceScheduled) bool {
@@ -222,6 +247,8 @@ func TestMaintenanceMissedWindow(t *testing.T) {
 	if len(m.notices) != 2 || !m.notices[1].Start.Equal(next) {
 		t.Fatalf("notices %+v", m.notices)
 	}
+	missed := control.MaintenanceCancelled{ProjectID: pid, ScheduledFor: at("2026-12-12T03:00:00Z"), Reason: control.MaintenanceWindowMissed}
+	m.cancelled(t, missed)
 	if got := m.unfinished(pid); got[core.ActionRestartCompute] != 0 {
 		t.Fatalf("restarted outside the window: %v", got)
 	}
@@ -233,6 +260,7 @@ func TestMaintenanceMissedWindow(t *testing.T) {
 	if got := m.scheduled(t, pid); got != nil {
 		t.Fatalf("still scheduled for %v", got)
 	}
+	m.cancelled(t, missed, control.MaintenanceCancelled{ProjectID: pid, ScheduledFor: next, Reason: control.MaintenanceNotNeeded})
 }
 
 func TestMaintenanceRestartedForAnotherReason(t *testing.T) {
@@ -259,6 +287,7 @@ func TestMaintenanceRestartedForAnotherReason(t *testing.T) {
 	if len(m.notices) != 1 {
 		t.Fatalf("notices %+v", m.notices)
 	}
+	m.cancelled(t, control.MaintenanceCancelled{ProjectID: pid, ScheduledFor: at("2026-12-12T03:00:00Z"), Reason: control.MaintenanceNotNeeded})
 }
 
 func TestMaintenanceWaitsForLocks(t *testing.T) {
@@ -300,11 +329,24 @@ func TestMaintenanceWindowUpdate(t *testing.T) {
 	if err != nil || up.Project.MaintenanceScheduledFor == nil || !slices.Equal(up.Project.MaintenanceWindow.Weekdays, []int{6, 7}) {
 		t.Fatalf("same window: %+v %v", up.Project, err)
 	}
-	// Another window clears it; the next sweep gives new notice.
+	// Another window clears it, with a notice; the next sweep gives new
+	// notice.
+	var cancels []control.MaintenanceCancelled
+	svc := control.New(m.store, m.jobs, control.Config{
+		RegionID: "local", RoleSecret: controltest.RoleSecret(),
+		OnMaintenanceCancelled: func(_ context.Context, _ core.Tx, n control.MaintenanceCancelled) error {
+			cancels = append(cancels, n)
+			return nil
+		},
+	})
 	mon := core.MaintenanceWindow{Weekdays: []int{1}, Start: 22 * time.Hour, End: 23*time.Hour + 30*time.Minute}
-	up, err = m.svc.UpdateProject(ctx, noIdem, control.UpdateProjectInput{ProjectID: pid, MaintenanceWindow: &mon})
+	up, err = svc.UpdateProject(ctx, noIdem, control.UpdateProjectInput{ProjectID: pid, MaintenanceWindow: &mon})
 	if err != nil || up.Project.MaintenanceScheduledFor != nil || m.scheduled(t, pid) != nil {
 		t.Fatalf("new window: %+v %v", up.Project, err)
+	}
+	if len(cancels) != 1 || cancels[0].ProjectID != pid || !cancels[0].ScheduledFor.Equal(at("2026-12-12T03:00:00Z")) ||
+		cancels[0].Reason != control.MaintenanceWindowChanged {
+		t.Fatalf("cancellations %+v", cancels)
 	}
 	m.sweep(t, 1)
 	if got := m.scheduled(t, pid); got == nil || !got.Equal(at("2026-12-14T22:00:00Z")) {

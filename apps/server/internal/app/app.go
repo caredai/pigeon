@@ -38,6 +38,7 @@ import (
 	"github.com/caredai/pigeon/libs/neon/schemaload"
 	"github.com/caredai/pigeon/libs/neon/storcon"
 	"github.com/caredai/pigeon/libs/pgident"
+	meteringv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/metering/v1"
 	"github.com/caredai/pigeon/libs/runtime/docker"
 	"github.com/caredai/pigeon/libs/runtime/neonvm"
 	"github.com/caredai/pigeon/libs/store"
@@ -351,6 +352,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			MaintenanceAfter:       cfg.MaintenanceAfter,
 			MaintenanceNotice:      cfg.MaintenanceNotice,
 			OnMaintenanceScheduled: maintenanceWebhook(cfg.Metering),
+			OnMaintenanceCancelled: maintenanceCancelWebhook(cfg.Metering),
 			Log:                    log,
 		})
 	}
@@ -519,9 +521,38 @@ func maintenanceWebhook(cfg MeteringConfig) control.MaintenanceHook {
 	}
 }
 
+// maintenanceCancelWebhook queues a maintenance.cancelled webhook in the
+// transaction that withdraws a schedule; nil without a receiver.
+func maintenanceCancelWebhook(cfg MeteringConfig) control.MaintenanceCancelHook {
+	if cfg.WebhookURL == "" {
+		return nil
+	}
+	return func(ctx context.Context, tx core.Tx, n control.MaintenanceCancelled) error {
+		msg, err := metering.MaintenanceCancelledMessage(n.ProjectID, n.ScheduledFor, maintenanceCancelReason(n.Reason), time.Now())
+		if err != nil {
+			return err
+		}
+		return tx.EnqueueWebhookMessages(ctx, []core.WebhookMessage{msg})
+	}
+}
+
+func maintenanceCancelReason(r control.MaintenanceCancelReason) meteringv1.MaintenanceCancelled_Reason {
+	switch r {
+	case control.MaintenanceNotNeeded:
+		return meteringv1.MaintenanceCancelled_REASON_NOT_NEEDED
+	case control.MaintenanceWindowChanged:
+		return meteringv1.MaintenanceCancelled_REASON_WINDOW_CHANGED
+	case control.MaintenanceWindowMissed:
+		return meteringv1.MaintenanceCancelled_REASON_WINDOW_MISSED
+	}
+	return meteringv1.MaintenanceCancelled_REASON_UNSPECIFIED
+}
+
 func serviceConfig(cfg Config, inv *cache.Invalidator, history core.HistoryReader) control.Config {
-	c := control.Config{RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion, RoleSecret: roleSecret,
-		OnOperationCreated: operationWebhook(cfg.Metering)}
+	c := control.Config{
+		RegionID: cfg.RegionID, AllowBaselinePgVersion: cfg.AllowBaselinePgVersion, RoleSecret: roleSecret,
+		OnOperationCreated: operationWebhook(cfg.Metering), OnMaintenanceCancelled: maintenanceCancelWebhook(cfg.Metering),
+	}
 	cfg.TenantTelemetry.serviceConfig(&c)
 	if cfg.DataAPI.enabled() {
 		c.DataAPIURL = strings.TrimSuffix(cfg.DataAPI.URL, "/")

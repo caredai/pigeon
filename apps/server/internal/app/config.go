@@ -12,6 +12,7 @@ import (
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/jobs"
+	"github.com/caredai/pigeon/libs/metering"
 	"github.com/caredai/pigeon/libs/webhooks"
 )
 
@@ -175,6 +176,40 @@ type MeteringConfig struct {
 	SendInterval time.Duration
 	// MaxAttempts is how often a message is tried before it is abandoned.
 	MaxAttempts int
+	// Backup reconciles usage against the sources' object-storage
+	// backups; its zero value does not.
+	Backup UsageBackupConfig
+}
+
+// UsageBackupConfig points the worker's usage_reconcile task at the
+// bucket the proxy (--metric-backup-collection-remote-storage) and the
+// autoscaler-agent (billing.clients.s3) back their pushes up to
+// (metering.Reconciler).
+type UsageBackupConfig struct {
+	// Endpoint and Bucket of the S3-compatible store; an empty Bucket
+	// disables reconciliation. Region defaults to us-east-1 (R2: auto).
+	Endpoint, Bucket, Region string
+	// AccessKeyID and SecretAccessKey, from PIGEON_USAGE_BACKUP_ACCESS_KEY_ID
+	// and PIGEON_USAGE_BACKUP_SECRET_ACCESS_KEY; read access suffices.
+	AccessKeyID, SecretAccessKey string
+	// ProxyPrefix and AutoscalerPrefix are where each source writes; a
+	// source with an empty prefix is not reconciled.
+	ProxyPrefix, AutoscalerPrefix string
+	// Interval is how often the worker reconciles; 0 never.
+	Interval time.Duration
+	// Lookback is how far back each run reads.
+	Lookback time.Duration
+}
+
+func (b *UsageBackupConfig) sources() []metering.BackupSource {
+	var out []metering.BackupSource
+	if b.ProxyPrefix != "" {
+		out = append(out, metering.BackupSource{Source: core.UsageSourceProxy, Prefix: b.ProxyPrefix})
+	}
+	if b.AutoscalerPrefix != "" {
+		out = append(out, metering.BackupSource{Source: core.UsageSourceAutoscaler, Prefix: b.AutoscalerPrefix})
+	}
+	return out
 }
 
 // Cache buses (CacheConfig.Bus).
@@ -471,6 +506,30 @@ func (m *MeteringConfig) validate(role Role) []error {
 		if m.Retention < 0 || m.MaxAttempts < 0 {
 			errs = append(errs, errors.New("metering retention and webhook attempts must not be negative"))
 		}
+		errs = append(errs, m.Backup.validate(m.Retention)...)
+	}
+	return errs
+}
+
+func (b *UsageBackupConfig) validate(retention time.Duration) []error {
+	if b.Bucket == "" || b.Interval == 0 {
+		return nil
+	}
+	var errs []error
+	if u, err := url.Parse(b.Endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		errs = append(errs, fmt.Errorf("usage backup endpoint (--usage-backup-endpoint) %q must be an http(s) URL", b.Endpoint))
+	}
+	if b.AccessKeyID == "" || b.SecretAccessKey == "" {
+		errs = append(errs, errors.New("usage backup credentials (PIGEON_USAGE_BACKUP_ACCESS_KEY_ID, PIGEON_USAGE_BACKUP_SECRET_ACCESS_KEY) are required"))
+	}
+	if len(b.sources()) == 0 {
+		errs = append(errs, errors.New("usage backup bucket needs --usage-backup-proxy-prefix, --usage-backup-autoscaler-prefix or both"))
+	}
+	if b.Interval < jobs.MinPeriodicInterval {
+		errs = append(errs, fmt.Errorf("usage reconcile interval %s must be 0 (off) or at least %s", b.Interval, jobs.MinPeriodicInterval))
+	}
+	if b.Lookback <= b.Interval || (retention > 0 && b.Lookback >= retention) {
+		errs = append(errs, fmt.Errorf("usage reconcile lookback %s must exceed the interval %s and stay under the usage retention %s", b.Lookback, b.Interval, retention))
 	}
 	return errs
 }

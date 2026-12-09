@@ -508,6 +508,20 @@ func meteringTasks(cfg MeteringConfig, store core.Store, computeRuntime core.Com
 	}
 	add("usage_aggregator", cfg.AggregateInterval, agg.Run)
 	add("webhook_sender", cfg.SendInterval, sender.Run)
+	if b := cfg.Backup; b.Bucket != "" && b.Interval > 0 {
+		r, err := metering.NewReconciler(metering.ReconcilerConfig{
+			Store: store,
+			Bucket: &metering.S3Bucket{
+				Endpoint: b.Endpoint, Bucket: b.Bucket, Region: b.Region,
+				AccessKeyID: b.AccessKeyID, SecretAccessKey: b.SecretAccessKey,
+			},
+			Sources: b.sources(), Lookback: b.Lookback, Log: log,
+		})
+		if err != nil {
+			return nil, err
+		}
+		add("usage_reconcile", b.Interval, r.Run)
+	}
 	if computeRuntime != nil && cfg.ComputeUsageInterval > 0 {
 		reporter, err := metering.NewComputeReporter(metering.ComputeReporterConfig{
 			Store: store, Runtime: computeRuntime, Window: cfg.ComputeUsageInterval, Log: log,

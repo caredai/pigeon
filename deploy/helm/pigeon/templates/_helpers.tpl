@@ -194,6 +194,10 @@ what the chart derives, then .Values.config, then .Values.<role>.config.
 {{- if and (eq $role "worker") $keys.webhookSecret }}
 {{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_WEBHOOK_SECRET" "key" $keys.webhookSecret "optional" true) }}
 {{- end }}
+{{- if and (eq $role "worker") $keys.usageBackupAccessKeyId }}
+{{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_USAGE_BACKUP_ACCESS_KEY_ID" "key" $keys.usageBackupAccessKeyId "optional" true) }}
+{{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_USAGE_BACKUP_SECRET_ACCESS_KEY" "key" $keys.usageBackupSecretAccessKey "optional" true) }}
+{{- end }}
 {{- if $keys.secretsKey }}
 {{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_SECRETS_KEY" "key" $keys.secretsKey "optional" true) }}
 {{- end }}

@@ -207,6 +207,30 @@ func TestConfigValidate(t *testing.T) {
 			c.Metering.WebhookURL, c.Metering.WebhookSecret = "https://hooks.example", "whsec_"+strings.Repeat("A", 32)
 			c.Metering.ComputeUsageInterval = time.Millisecond
 		}, "metering interval"},
+		"usage backup without prefixes": {func(c *Config) {
+			c.Metering.WebhookURL, c.Metering.WebhookSecret = "https://hooks.example", "whsec_"+strings.Repeat("A", 32)
+			c.Metering.Retention = 7 * 24 * time.Hour
+			c.Metering.Backup = UsageBackupConfig{
+				Endpoint: "https://s3.example", Bucket: "usage", AccessKeyID: "a", SecretAccessKey: "s",
+				Interval: 15 * time.Minute, Lookback: 3 * time.Hour,
+			}
+		}, "--usage-backup-proxy-prefix"},
+		"usage backup without credentials": {func(c *Config) {
+			c.Metering.WebhookURL, c.Metering.WebhookSecret = "https://hooks.example", "whsec_"+strings.Repeat("A", 32)
+			c.Metering.Retention = 7 * 24 * time.Hour
+			c.Metering.Backup = UsageBackupConfig{
+				Endpoint: "https://s3.example", Bucket: "usage", ProxyPrefix: "proxy",
+				Interval: 15 * time.Minute, Lookback: 3 * time.Hour,
+			}
+		}, "PIGEON_USAGE_BACKUP_ACCESS_KEY_ID"},
+		"usage backup lookback": {func(c *Config) {
+			c.Metering.WebhookURL, c.Metering.WebhookSecret = "https://hooks.example", "whsec_"+strings.Repeat("A", 32)
+			c.Metering.Retention = 7 * 24 * time.Hour
+			c.Metering.Backup = UsageBackupConfig{
+				Endpoint: "https://s3.example", Bucket: "usage", AccessKeyID: "a", SecretAccessKey: "s",
+				AutoscalerPrefix: "billing", Interval: time.Hour, Lookback: time.Hour,
+			}
+		}, "lookback"},
 		"early reaper": {func(c *Config) {
 			c.ReaperInterval, c.ComputeStaleAfter = time.Minute, c.WakeTimeout
 		}, "stale-after"},

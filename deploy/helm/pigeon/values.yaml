@@ -38,6 +38,10 @@ config: {}
   # safekeepers: [neon-safekeeper-zone-a-0.neon-safekeeper.neon.svc.cluster.local:5454]
   # storage-auth: true
   # webhook-url: https://billing.example.com/pigeon/webhooks
+  # usage-backup-endpoint: https://s3.eu-central-1.amazonaws.com
+  # usage-backup-bucket: neon-usage-backups
+  # usage-backup-proxy-prefix: proxy
+  # usage-backup-autoscaler-prefix: autoscaler
   # neonvm-cpu-scaling-mode: SysfsScaling   # arm64 nodes cannot hotplug CPUs
   # remote-ext-base-url: https://pigeon-assets.cared.dev/extensions
   # remote-ext-index-url: https://pigeon-assets.cared.dev/extensions/<BUILD_TAG>/amd64/v19/ext_index.json
@@ -64,6 +68,11 @@ secrets:
     storconHookToken: storcon-hook-token
     # PIGEON_WEBHOOK_SECRET, whsec_<base64> (worker role, --webhook-url). Optional.
     webhookSecret: webhook-secret
+    # PIGEON_USAGE_BACKUP_ACCESS_KEY_ID and PIGEON_USAGE_BACKUP_SECRET_ACCESS_KEY,
+    # read access to the usage backup bucket (worker role,
+    # --usage-backup-bucket). Optional.
+    usageBackupAccessKeyId: usage-backup-access-key-id
+    usageBackupSecretAccessKey: usage-backup-secret-access-key
     # PIGEON_SECRETS_KEY, base64 of 32 random bytes (both roles): seals
     # stored secrets such as the headers of tenant telemetry exports.
     # Optional: without it, exports with headers are refused.

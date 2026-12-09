@@ -141,6 +141,16 @@ func TestDataAPIKubernetes(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].BranchID != "br-a" {
 		t.Fatalf("list: %+v %v", list, err)
 	}
+	// Without its Deployment, the branch's Secret and Service still list
+	// it, so the reaper finds them.
+	if err := fc.Resource(DeploymentGVR).Namespace(ns).Delete(ctx, "data-api-br-a", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	list, err = r.ListDataAPIs(ctx)
+	if err != nil || len(list) != 1 || list[0].BranchID != "br-a" || list[0].ProjectID != "proj" || list[0].ConfigHash != "" ||
+		list[0].Phase != core.ComputePhasePending {
+		t.Fatalf("list without deployment: %+v %v", list, err)
+	}
 	if err := r.StopDataAPI(ctx, "br-a"); err != nil {
 		t.Fatal(err)
 	}

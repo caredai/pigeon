@@ -422,15 +422,38 @@ func (r *DataAPIRuntime) StopDataAPI(ctx context.Context, branchID string) error
 	return nil
 }
 
-// ListDataAPIs implements core.DataAPIRuntime.
+// ListDataAPIs implements core.DataAPIRuntime. A branch whose Secret or
+// Service is left without its Deployment (an apply or a stop that did not
+// finish, or a Deployment deleted by hand) is listed too, as a pending
+// instance without a configuration hash, so the reaper removes what is
+// left and an enabled Data API is applied again.
 func (r *DataAPIRuntime) ListDataAPIs(ctx context.Context) ([]core.DataAPIInstance, error) {
-	list, err := r.deployments.List(ctx, metav1.ListOptions{LabelSelector: LabelDataAPIInstance + "=" + r.cfg.Instance})
+	opts := metav1.ListOptions{LabelSelector: LabelDataAPIInstance + "=" + r.cfg.Instance}
+	list, err := r.deployments.List(ctx, opts)
 	if err != nil {
 		return nil, fmt.Errorf("neonvm: list data apis: %w", err)
 	}
 	out := make([]core.DataAPIInstance, 0, len(list.Items))
+	seen := map[string]bool{}
 	for i := range list.Items {
-		out = append(out, r.instance(&list.Items[i]))
+		inst := r.instance(&list.Items[i])
+		seen[inst.BranchID] = true
+		out = append(out, inst)
+	}
+	for _, ri := range []dynamic.ResourceInterface{r.services, r.secrets} {
+		rest, err := ri.List(ctx, opts)
+		if err != nil {
+			return nil, fmt.Errorf("neonvm: list data api objects: %w", err)
+		}
+		for i := range rest.Items {
+			labels := rest.Items[i].GetLabels()
+			b := labels[LabelBranch]
+			if b == "" || seen[b] || rest.Items[i].GetName() != r.name(b) {
+				continue
+			}
+			seen[b] = true
+			out = append(out, core.DataAPIInstance{ProjectID: labels[LabelProject], BranchID: b, Phase: core.ComputePhasePending})
+		}
 	}
 	slices.SortFunc(out, func(a, b core.DataAPIInstance) int { return strings.Compare(a.BranchID, b.BranchID) })
 	return out, nil

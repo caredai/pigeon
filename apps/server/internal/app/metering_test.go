@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/control/controltest"
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/metering"
 	"github.com/caredai/pigeon/libs/webhooks"
@@ -121,6 +124,38 @@ type webhookTx struct {
 func (tx *webhookTx) EnqueueWebhookMessages(_ context.Context, msgs []core.WebhookMessage) error {
 	tx.msgs = append(tx.msgs, msgs...)
 	return nil
+}
+
+func TestMeteringTasks(t *testing.T) {
+	names := func(rt core.ComputeRuntime, every time.Duration) []string {
+		t.Helper()
+		cfg := MeteringConfig{
+			WebhookURL: "https://hooks.example", WebhookSecret: "whsec_" + strings.Repeat("A", 32),
+			AggregateInterval: time.Minute, SendInterval: time.Second, ComputeUsageInterval: every,
+		}
+		tasks, err := meteringTasks(cfg, controltest.NewStore(), rt, slog.Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, task := range tasks {
+			out = append(out, task.Name)
+		}
+		return out
+	}
+	rt := controltest.NewRuntime()
+	if got := names(rt, time.Minute); !slices.Equal(got, []string{"usage_aggregator", "webhook_sender", "compute_usage"}) {
+		t.Errorf("Docker runtime: %v", got)
+	}
+	// NeonVM (no runtime passed) has the autoscaler-agent; 0 turns it off.
+	for _, got := range [][]string{names(nil, time.Minute), names(rt, 0)} {
+		if slices.Contains(got, "compute_usage") {
+			t.Errorf("unexpected compute_usage: %v", got)
+		}
+	}
+	if tasks, _ := meteringTasks(MeteringConfig{ComputeUsageInterval: time.Minute}, controltest.NewStore(), rt, slog.Default()); len(tasks) != 0 {
+		t.Errorf("tasks without a receiver: %d", len(tasks))
+	}
 }
 
 func TestMaintenanceWebhook(t *testing.T) {

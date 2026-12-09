@@ -151,6 +151,7 @@ API's role passwords).`,
 	f.StringVar(&cfg.Metering.Addr, "metering-addr", "", "address of the unauthenticated usage ingestion endpoints for the pageserver, proxy and autoscaler-agent; reachable by the data plane only (empty: off)")
 	f.StringVar(&cfg.Metering.WebhookURL, "webhook-url", "", "receiver of the outbound Standard Webhooks (usage batches); empty: none")
 	f.DurationVar(&cfg.Metering.AggregateInterval, "usage-aggregate-interval", time.Minute, "how often the worker counts usage into usage.batch webhooks (0: never)")
+	f.DurationVar(&cfg.Metering.ComputeUsageInterval, "compute-usage-interval", time.Minute, "with --runtime docker, which has no autoscaler-agent: how often the worker reports the compute usage of running computes, and the window it reports (0: never)")
 	f.DurationVar(&cfg.Metering.Retention, "usage-retention", 7*24*time.Hour, "how long counted usage samples and finished webhooks are kept")
 	f.DurationVar(&cfg.Metering.SendInterval, "webhook-send-interval", 5*time.Second, "how often the worker delivers due webhooks (0: never)")
 	f.IntVar(&cfg.Metering.MaxAttempts, "webhook-max-attempts", 20, "attempts before a webhook is abandoned")

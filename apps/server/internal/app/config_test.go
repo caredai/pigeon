@@ -203,6 +203,10 @@ func TestConfigValidate(t *testing.T) {
 			c.Metering.WebhookURL, c.Metering.WebhookSecret = "https://hooks.example", "whsec_"+strings.Repeat("A", 32)
 			c.Metering.SendInterval = time.Millisecond
 		}, "metering interval"},
+		"short compute usage": {func(c *Config) {
+			c.Metering.WebhookURL, c.Metering.WebhookSecret = "https://hooks.example", "whsec_"+strings.Repeat("A", 32)
+			c.Metering.ComputeUsageInterval = time.Millisecond
+		}, "metering interval"},
 		"early reaper": {func(c *Config) {
 			c.ReaperInterval, c.ComputeStaleAfter = time.Minute, c.WakeTimeout
 		}, "stale-after"},

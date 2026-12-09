@@ -154,6 +154,11 @@ type MeteringConfig struct {
 	// AggregateInterval is how often the worker counts usage into
 	// usage.batch messages; 0 never.
 	AggregateInterval time.Duration
+	// ComputeUsageInterval is how often the worker reports the compute
+	// usage of running computes on the Docker runtime, which has no
+	// autoscaler-agent, and the length of the reported windows; 0 never.
+	// It is ignored on NeonVM.
+	ComputeUsageInterval time.Duration
 	// Retention keeps counted samples and finished messages.
 	Retention time.Duration
 	// SendInterval is how often the worker delivers due messages.
@@ -418,7 +423,7 @@ func (m *MeteringConfig) validate(role Role) []error {
 		if _, err := webhooks.ParseSecret(m.WebhookSecret); err != nil {
 			errs = append(errs, fmt.Errorf("webhook secret (PIGEON_WEBHOOK_SECRET): %w", err))
 		}
-		for _, d := range []time.Duration{m.AggregateInterval, m.SendInterval} {
+		for _, d := range []time.Duration{m.AggregateInterval, m.SendInterval, m.ComputeUsageInterval} {
 			if d != 0 && d < jobs.MinPeriodicInterval {
 				errs = append(errs, fmt.Errorf("metering interval %s must be 0 (off) or at least %s", d, jobs.MinPeriodicInterval))
 			}

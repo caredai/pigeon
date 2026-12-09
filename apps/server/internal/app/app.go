@@ -314,7 +314,11 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			HTTP:    &http.Client{Timeout: storconTimeout},
 			Tokens:  StorconTokens(signer),
 		}), cfg.EndpointStorage, signer)
-		metered, err := meteringTasks(cfg.Metering, coreStore, log)
+		var usageRuntime core.ComputeRuntime
+		if cfg.Runtime != RuntimeNeonVM {
+			usageRuntime = runtime
+		}
+		metered, err := meteringTasks(cfg.Metering, coreStore, usageRuntime, log)
 		if err != nil {
 			return nil, err
 		}
@@ -460,8 +464,9 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 }
 
 // meteringTasks are the worker's usage aggregator and webhook sender,
-// both only with a webhook receiver.
-func meteringTasks(cfg MeteringConfig, store core.Store, log *slog.Logger) ([]jobs.PeriodicTask, error) {
+// and with a computeRuntime that has no autoscaler-agent (Docker) the
+// compute usage reporter, all only with a webhook receiver.
+func meteringTasks(cfg MeteringConfig, store core.Store, computeRuntime core.ComputeRuntime, log *slog.Logger) ([]jobs.PeriodicTask, error) {
 	if cfg.WebhookURL == "" {
 		return nil, nil
 	}
@@ -494,6 +499,15 @@ func meteringTasks(cfg MeteringConfig, store core.Store, log *slog.Logger) ([]jo
 	}
 	add("usage_aggregator", cfg.AggregateInterval, agg.Run)
 	add("webhook_sender", cfg.SendInterval, sender.Run)
+	if computeRuntime != nil && cfg.ComputeUsageInterval > 0 {
+		reporter, err := metering.NewComputeReporter(metering.ComputeReporterConfig{
+			Store: store, Runtime: computeRuntime, Window: cfg.ComputeUsageInterval, Log: log,
+		})
+		if err != nil {
+			return nil, err
+		}
+		add("compute_usage", cfg.ComputeUsageInterval, reporter.Run)
+	}
 	return tasks, nil
 }
 

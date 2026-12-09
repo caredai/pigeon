@@ -558,6 +558,12 @@ services:
       PIGEON_WEBHOOK_SEND_INTERVAL: 2s
       PIGEON_USAGE_AGGREGATE_INTERVAL: 15s
       PIGEON_COMPUTE_USAGE_INTERVAL: 15s
+      # Tenant metrics export; the webhook-sink doubles as an OTLP/HTTP
+      # receiver at http://webhook-sink:8090/otlp. Under Docker only
+      # compute_ctl's /metrics is scraped: the other exporters run in the
+      # NeonVM image only.
+      PIGEON_TENANT_METRICS_INTERVAL: 15s
+      PIGEON_TENANT_TELEMETRY_ALLOW_INSECURE: "true"
     secrets:
       - signing_key
     volumes:

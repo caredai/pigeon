@@ -18,7 +18,10 @@ import (
 // (the compose stack's webhook-sink service): it verifies each message's
 // Standard Webhooks signature with PIGEON_WEBHOOK_SECRET, keeps the latest
 // ones in memory, and lists them at GET /messages (?type= filters), so the
-// end-to-end test can check what was delivered. It is not for production.
+// end-to-end test can check what was delivered. It also stands in for a
+// project's OTLP/HTTP receiver: pushes to /otlp/v1/{metrics,logs} are
+// kept unverified and listed at GET /otlp/pushes (?tag= filters by the
+// x-pigeon-e2e header). It is not for production.
 func newWebhookSink(env lookupEnv) *cobra.Command {
 	var addr string
 	var keep int
@@ -63,15 +66,27 @@ type webhookSink struct {
 	keep   int
 	now    func() time.Time
 
-	mu   sync.Mutex
-	msgs []sinkMessage
-	seen map[string]bool
+	mu     sync.Mutex
+	msgs   []sinkMessage
+	seen   map[string]bool
+	pushes []otlpPush
+}
+
+// otlpPush is one OTLP/HTTP request as received; Body is the protobuf
+// payload (base64 in JSON).
+type otlpPush struct {
+	Path       string    `json:"path"`
+	Tag        string    `json:"tag"`
+	ReceivedAt time.Time `json:"received_at"`
+	Body       []byte    `json:"body"`
 }
 
 func (s *webhookSink) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /", s.receive)
 	mux.HandleFunc("GET /messages", s.list)
+	mux.HandleFunc("POST /otlp/v1/{signal}", s.receiveOTLP)
+	mux.HandleFunc("GET /otlp/pushes", s.listOTLP)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	return mux
 }
@@ -120,6 +135,36 @@ func (s *webhookSink) list(w http.ResponseWriter, r *http.Request) {
 	for _, m := range s.msgs {
 		if typ == "" || m.Type == typ {
 			out = append(out, m)
+		}
+	}
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (s *webhookSink) receiveOTLP(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	s.pushes = append(s.pushes, otlpPush{Path: r.URL.Path, Tag: r.Header.Get("x-pigeon-e2e"), ReceivedAt: s.now(), Body: body})
+	if n := len(s.pushes) - s.keep; s.keep > 0 && n > 0 {
+		s.pushes = append([]otlpPush(nil), s.pushes[n:]...)
+	}
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/x-protobuf")
+	w.WriteHeader(http.StatusOK)
+}
+
+func (s *webhookSink) listOTLP(w http.ResponseWriter, r *http.Request) {
+	tag := r.URL.Query().Get("tag")
+	s.mu.Lock()
+	out := make([]otlpPush, 0, len(s.pushes))
+	for _, p := range s.pushes {
+		if tag == "" || p.Tag == tag {
+			out = append(out, p)
 		}
 	}
 	s.mu.Unlock()

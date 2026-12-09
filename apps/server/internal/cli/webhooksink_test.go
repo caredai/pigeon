@@ -63,3 +63,24 @@ func TestWebhookSink(t *testing.T) {
 		t.Fatalf("kept %+v", got)
 	}
 }
+
+func TestWebhookSinkOTLP(t *testing.T) {
+	s := &webhookSink{keep: 10, now: time.Now}
+	h := s.handler()
+	req := httptest.NewRequest(http.MethodPost, "/otlp/v1/metrics", strings.NewReader("\x0acompute_ctl_up"))
+	req.Header.Set("x-pigeon-e2e", "p1")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("push: %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/otlp/pushes?tag=p1", nil))
+	var got []otlpPush
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Path != "/otlp/v1/metrics" || !strings.Contains(string(got[0].Body), "compute_ctl_up") {
+		t.Fatalf("pushes %+v", got)
+	}
+}

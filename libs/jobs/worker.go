@@ -44,7 +44,10 @@ func (w *operationWorker) NextRetry(job *river.Job[OperationArgs]) time.Time {
 	return time.Now().Add(w.r.backoff(job.Attempt))
 }
 
-func (w *operationWorker) Timeout(*river.Job[OperationArgs]) time.Duration {
+func (w *operationWorker) Timeout(job *river.Job[OperationArgs]) time.Duration {
+	if d, ok := w.r.cfg.ActionTimeouts[job.Args.Action]; ok && d != 0 {
+		return d
+	}
 	return w.r.cfg.JobTimeout
 }
 

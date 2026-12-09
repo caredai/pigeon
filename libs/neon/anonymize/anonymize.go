@@ -42,12 +42,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/neon/internal/superuser"
@@ -67,9 +71,38 @@ var _ core.Anonymizer = Engine{}
 func (e Engine) connect(ctx context.Context, t core.SchemaLoadTarget) (*pgx.Conn, error) {
 	conn, err := superuser.Connect(ctx, t, e.ConnectTimeout, appName)
 	if err != nil {
-		return nil, fmt.Errorf("anonymize: %w", err)
+		return nil, classify(fmt.Errorf("anonymize: %w", err))
 	}
 	return conn, nil
+}
+
+// classify wraps err with core.ErrTransient when retrying the step on a
+// fresh compute may succeed: the connection failed or broke, the server is
+// shutting down or not accepting connections yet, too many connections,
+// or a serialization failure or deadlock.
+func classify(err error) error {
+	if err == nil || errors.Is(err, core.ErrTransient) || errors.Is(err, context.Canceled) {
+		return err
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch {
+		case strings.HasPrefix(pgErr.Code, "08"), // connection_exception
+			pgErr.Code == "40001", pgErr.Code == "40P01", // serialization_failure, deadlock_detected
+			pgErr.Code == "57P01", pgErr.Code == "57P02", pgErr.Code == "57P03", // admin/crash shutdown, cannot_connect_now
+			pgErr.Code == "53300": // too_many_connections
+			return fmt.Errorf("%w: %w", core.ErrTransient, err)
+		}
+		return err
+	}
+	var connectErr *pgconn.ConnectError
+	var netErr net.Error
+	if errors.As(err, &connectErr) || errors.As(err, &netErr) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) ||
+		pgconn.SafeToRetry(err) {
+		return fmt.Errorf("%w: %w", core.ErrTransient, err)
+	}
+	return err
 }
 
 // SealRole implements core.Anonymizer.
@@ -127,7 +160,7 @@ func (e Engine) Initialize(ctx context.Context, t core.SchemaLoadTarget) error {
 	}
 	if err := run(); err != nil {
 		_ = exec("ROLLBACK")
-		return fmt.Errorf("anonymize: initialize database %s: %w", t.Database, err)
+		return classify(fmt.Errorf("anonymize: initialize database %s: %w", t.Database, err))
 	}
 	return nil
 }
@@ -247,7 +280,7 @@ func (e Engine) Anonymize(ctx context.Context, t core.SchemaLoadTarget, rules []
 	}
 	if err := run(); err != nil {
 		_ = exec("ROLLBACK")
-		return nil, core.AnonymizeStats{}, fmt.Errorf("anonymize: database %s: %w", t.Database, err)
+		return nil, core.AnonymizeStats{}, classify(fmt.Errorf("anonymize: database %s: %w", t.Database, err))
 	}
 	return out, stats, nil
 }

@@ -71,6 +71,12 @@ type ComputeLaunch struct {
 // started for a reason retrying will not fix soon, such as a missing image.
 var ErrComputeUnavailable = errors.New("compute unavailable")
 
+// ErrTransient is wrapped by a data-plane step (an Anonymizer, for
+// example) whose failure a retry may well not see: a lost connection, a
+// compute that is shutting down, a serialization failure. Other errors of
+// such steps are final.
+var ErrTransient = errors.New("transient failure")
+
 // ComputePhase is the runtime's view of a compute, after NeonVM's
 // VirtualMachine phases.
 type ComputePhase string

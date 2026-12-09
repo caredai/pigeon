@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/caredai/pigeon/libs/computeplan"
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/pgident"
 )
@@ -308,7 +309,7 @@ func (c *Computes) anonymizationConfig(ctx context.Context, tx core.Tx, computeI
 	}
 	ep := core.Endpoint{
 		ID: core.AnonymizationRuntimeKey(a.BranchID), ProjectID: a.ProjectID, BranchID: a.BranchID,
-		ComputeID: computeID, Type: core.EndpointReadWrite, State: core.ComputeActive, Bounds: TimeTravelBounds,
+		ComputeID: computeID, Type: core.EndpointReadWrite, State: core.ComputeActive, Bounds: c.maskingBounds(),
 	}
 	out, err := c.loadConfig(ctx, tx, ep)
 	if err != nil {
@@ -316,6 +317,14 @@ func (c *Computes) anonymizationConfig(ctx context.Context, tx core.Tx, computeI
 	}
 	internalConfig(&out, a.RoleVerifier)
 	return out, nil
+}
+
+// maskingBounds is the size of the masking compute.
+func (c *Computes) maskingBounds() computeplan.Bounds {
+	if c.cfg.MaskingBounds == (computeplan.Bounds{}) {
+		return TimeTravelBounds
+	}
+	return c.cfg.MaskingBounds
 }
 
 // anonymizationActive reports whether computeID is the internal compute
@@ -436,6 +445,18 @@ func (c *Computes) handleAnonymization(ctx context.Context, op core.Operation) e
 	}
 	log := c.cfg.Log.With("operation_id", op.ID, "project_id", op.ProjectID, "branch_id", op.BranchID, "action", string(op.Action))
 	fail := func(err error) error { return c.failAnonymization(ctx, op.BranchID, init, err) }
+	// A transient failure of the anonymizer is retried with the Operation,
+	// on a fresh compute; the Operation's last attempt settles the state.
+	failStep := func(err error) error {
+		if !errors.Is(err, core.ErrTransient) {
+			return fail(err)
+		}
+		log.WarnContext(ctx, "anonymization: transient failure; the operation is retried", "err", err)
+		if serr := c.runtime.StopCompute(ctx, core.AnonymizationRuntimeKey(op.BranchID)); serr != nil {
+			return fmt.Errorf("%w (cleanup: %w)", err, serr)
+		}
+		return err
+	}
 
 	dbs := slices.Clone(j.dbs)
 	slices.SortFunc(dbs, func(a, b core.Database) int { return strings.Compare(a.Name, b.Name) })
@@ -470,7 +491,7 @@ func (c *Computes) handleAnonymization(ctx context.Context, op core.Operation) e
 	}); err != nil {
 		return err
 	}
-	insts, err := c.startInternal(ctx, internalLaunch{key: key, projectID: op.ProjectID, branchID: op.BranchID, computeID: computeID})
+	insts, err := c.startInternal(ctx, internalLaunch{key: key, projectID: op.ProjectID, branchID: op.BranchID, computeID: computeID, bounds: c.maskingBounds()})
 	if err != nil {
 		_ = c.runtime.StopCompute(ctx, key)
 		if errors.Is(err, core.ErrComputeUnavailable) {
@@ -489,14 +510,14 @@ func (c *Computes) handleAnonymization(ctx context.Context, op core.Operation) e
 		// Masking initializes too: a database created since the branch
 		// was initialized has no anon yet.
 		if err := c.cfg.Anonymizer.Initialize(ctx, t); err != nil {
-			return fail(err)
+			return failStep(err)
 		}
 		if init {
 			continue
 		}
 		got, st, err := c.cfg.Anonymizer.Anonymize(ctx, t, j.a.Rules, replace)
 		if err != nil {
-			return fail(err)
+			return failStep(err)
 		}
 		rules = append(rules, got...)
 		total.Tables += st.Tables

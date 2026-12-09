@@ -127,6 +127,8 @@ API's role passwords).`,
 	f.StringVar(&cfg.SpecURL, "spec-url", "", "Pigeon's base URL as computes reach it, for the spec pull")
 	f.DurationVar(&cfg.SpecTokenTTL, "spec-token-ttl", 24*time.Hour, "lifetime of a compute's spec-pull token")
 	f.DurationVar(&cfg.WakeTimeout, "wake-timeout", 60*time.Second, "limit on one compute wake-up")
+	f.Float64Var(&cfg.AnonymizationCU, "anonymization-compute-cu", 0, "fixed size of the compute that masks anonymized branches, in CU (0: the Time Travel compute size)")
+	f.DurationVar(&cfg.AnonymizationTimeout, "anonymization-timeout", time.Hour, "limit on one attempt of initializing or masking an anonymized branch")
 	f.DurationVar(&cfg.ResizeTimeout, "resize-timeout", 2*time.Minute, "how long a compute may take to scale into new bounds before it is restarted with them (negative: do not wait)")
 	f.DurationVar(&cfg.ScaleToZeroInterval, "scale-to-zero-interval", 15*time.Second, "how often the worker suspends idle computes (0: never)")
 	f.DurationVar(&cfg.ReaperInterval, "reaper-interval", time.Minute, "how often the worker cleans up after failed computes (0: never)")

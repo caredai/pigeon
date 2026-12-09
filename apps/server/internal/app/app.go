@@ -28,6 +28,7 @@ import (
 	"github.com/caredai/pigeon/apps/server/internal/hook"
 	"github.com/caredai/pigeon/apps/server/internal/telemetry"
 	"github.com/caredai/pigeon/libs/cache"
+	"github.com/caredai/pigeon/libs/computeplan"
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
@@ -292,6 +293,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		Log:           log,
 		WakeTimeout:   cfg.WakeTimeout,
 		ResizeTimeout: cfg.ResizeTimeout,
+		MaskingBounds: computeplan.Bounds{Min: computeplan.CU(cfg.AnonymizationCU), Max: computeplan.CU(cfg.AnonymizationCU)},
 		History:       historyReader(cfg, signer),
 		Archiver:      timelineArchiver(cfg, signer),
 		SchemaDump:    ComputeCtlSchemaDump(signer, hc),
@@ -345,8 +347,12 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			Periodic: slices.Concat(periodicTasks(cfg, func() *control.Sweeper { return sweeper }, func() *jobs.Client { return p.jobs }, log),
 				metered, tenantTasks, dataAPITasks(cfg, computes, func() *control.Service { return svc }, log)),
 			MaxWorkers: cfg.MaxWorkers,
-			Plugins:    riverOtel,
-			Logger:     log,
+			ActionTimeouts: map[core.OperationAction]time.Duration{
+				core.ActionInitAnonymization: cfg.AnonymizationTimeout,
+				core.ActionAnonymizeBranch:   cfg.AnonymizationTimeout,
+			},
+			Plugins: riverOtel,
+			Logger:  log,
 
 			OnOperationStatus: chainOperationHooks(opMetrics.onStatus, operationWebhook(cfg.Metering)),
 		})

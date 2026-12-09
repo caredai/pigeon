@@ -3,6 +3,7 @@ package control_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -486,5 +487,37 @@ func TestAnonymizationNotConfigured(t *testing.T) {
 	h := e.cpu.OperationHandlers()[core.ActionInitAnonymization]
 	if err := h.HandleOperation(context.Background(), br.Operations[1]); !core.IsOperationFailure(err) {
 		t.Fatalf("unconfigured: %v", err)
+	}
+}
+
+func TestAnonymizationTransientFailure(t *testing.T) {
+	e := newAnonEnv(t)
+	ctx := context.Background()
+	res := e.newProject(t)
+	e.store.SetBranchRoles(res.Branch.ID, []core.Role{{Name: "owner", SCRAMVerifier: controltest.FakeVerifier}},
+		[]core.Database{{Name: "alpha", Owner: "owner"}})
+	_, br := e.newAnonBranchOf(t, res.Project.ID)
+	e.setOpStatus(t, br.Operations[0], core.OperationFinished)
+
+	// A lost connection leaves the state as it was for the retry, and no
+	// compute behind.
+	e.anon.initErr = fmt.Errorf("anonymize: initialize database alpha: %w: unexpected EOF", core.ErrTransient)
+	err := e.run(t, br.Operations[1])
+	if err == nil || core.IsOperationFailure(err) || !errors.Is(err, core.ErrTransient) {
+		t.Fatalf("transient init failure: %v", err)
+	}
+	if a := e.state(t, br.Branch.ID); a.State != core.AnonymizationCreated || a.FailedAt != nil {
+		t.Fatalf("after a transient failure %+v", a)
+	}
+	if insts, _ := e.rt.ListComputes(ctx); len(insts) != 0 {
+		t.Errorf("computes left: %+v", insts)
+	}
+	// The retry succeeds.
+	e.anon.initErr = nil
+	if err := e.run(t, br.Operations[1]); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if a := e.state(t, br.Branch.ID); a.State != core.AnonymizationInitialized {
+		t.Fatalf("after the retry %+v", a)
 	}
 }

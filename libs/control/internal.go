@@ -20,6 +20,8 @@ import (
 // internalLaunch is one internal compute to start.
 type internalLaunch struct {
 	key, projectID, branchID, computeID string
+	// bounds default to TimeTravelBounds.
+	bounds computeplan.Bounds
 }
 
 // startInternal starts the computes and waits until all are ready, under
@@ -29,9 +31,12 @@ func (c *Computes) startInternal(ctx context.Context, launches ...internalLaunch
 	defer cancel()
 	insts := make([]core.ComputeInstance, len(launches))
 	for i, l := range launches {
+		if l.bounds == (computeplan.Bounds{}) {
+			l.bounds = TimeTravelBounds
+		}
 		launch := core.ComputeLaunch{
 			EndpointID: l.key, ProjectID: l.projectID, BranchID: l.branchID,
-			ComputeID: l.computeID, Bounds: TimeTravelBounds, SpecURL: c.cfg.SpecURL, Image: c.cfg.Image,
+			ComputeID: l.computeID, Bounds: l.bounds, SpecURL: c.cfg.SpecURL, Image: c.cfg.Image,
 		}
 		if c.cfg.SpecToken != nil {
 			var err error

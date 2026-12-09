@@ -82,6 +82,9 @@ type ComputesConfig struct {
 	// PollInterval is how often a wake-up checks the compute; default
 	// 100 ms. apply_config checks a resize as often.
 	PollInterval time.Duration
+	// MaskingBounds is the fixed size of an anonymized branch's masking
+	// compute; zero means TimeTravelBounds.
+	MaskingBounds computeplan.Bounds
 	// ResizeTimeout bounds how long apply_config waits for a compute to
 	// scale into new bounds (core.ComputeInstance.Resizing). A compute
 	// that is still outside them, for example because its vm-monitor

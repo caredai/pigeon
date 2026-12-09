@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/caredai/pigeon/libs/computeplan"
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
@@ -65,6 +66,12 @@ type Config struct {
 	// ResizeTimeout bounds how long a live resize may take before the
 	// compute is restarted with its new bounds (control.ComputesConfig).
 	ResizeTimeout time.Duration
+	// AnonymizationCU is the fixed size of the compute that masks an
+	// anonymized branch; 0 uses the Time Travel size.
+	AnonymizationCU float64
+	// AnonymizationTimeout bounds one attempt of initializing or masking
+	// an anonymized branch (all of its databases).
+	AnonymizationTimeout time.Duration
 	// ScaleToZeroInterval is how often the worker suspends idle computes;
 	// 0 disables scale-to-zero.
 	ScaleToZeroInterval time.Duration
@@ -429,6 +436,12 @@ func (c *Config) Validate() error {
 	}
 	if c.SnapshotRestoreCooldown < 0 {
 		errs = append(errs, fmt.Errorf("snapshot restore cooldown %s must be 0 (off) or positive", c.SnapshotRestoreCooldown))
+	}
+	if c.AnonymizationCU != 0 && !computeplan.ValidSize(computeplan.CU(c.AnonymizationCU)) {
+		errs = append(errs, fmt.Errorf("anonymization compute size %g CU is not a valid compute size", c.AnonymizationCU))
+	}
+	if c.AnonymizationTimeout < 0 {
+		errs = append(errs, errors.New("anonymization timeout must not be negative"))
 	}
 	switch c.NeonVM.CPUScalingMode {
 	case "", "QmpScaling", "SysfsScaling":

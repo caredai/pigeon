@@ -68,6 +68,9 @@ type Config struct {
 	// JobTimeout bounds one attempt, and one periodic run; a negative
 	// value disables it.
 	JobTimeout time.Duration
+	// ActionTimeouts overrides JobTimeout for the Operations of some
+	// actions, such as masking a large branch.
+	ActionTimeouts map[core.OperationAction]time.Duration
 	// Plugins are River hooks and middleware installed on the client, for
 	// example the OpenTelemetry instrumentation apps/server adds. River
 	// runs them around every insert and every job.

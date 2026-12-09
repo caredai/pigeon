@@ -215,6 +215,9 @@ func branchToProto(b *core.Branch) *branchv1.Branch {
 	}
 	out.SetCreateTime(timestamp(b.CreatedAt))
 	out.SetUpdateTime(timestamp(b.UpdatedAt))
+	if b.SnapshotRestoredAt != nil {
+		out.SetSnapshotRestoreTime(timestamp(*b.SnapshotRestoredAt))
+	}
 	return out
 }
 

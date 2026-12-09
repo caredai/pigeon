@@ -26,6 +26,11 @@ message Branch {
   google.protobuf.Timestamp expire_time = 9;
   google.protobuf.Timestamp create_time = 10;
   google.protobuf.Timestamp update_time = 11;
+  // When the branch last got a snapshot's data (RestoreSnapshot created
+  // it or restored onto it); unset otherwise. Its child branches cannot
+  // be reset from it until the server's snapshot restore cooldown (24 h
+  // by default) has passed.
+  google.protobuf.Timestamp snapshot_restore_time = 12;
 }
 
 enum Kind {

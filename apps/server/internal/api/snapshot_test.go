@@ -104,6 +104,9 @@ func TestSnapshots(t *testing.T) {
 		len(restored.GetOperations()) != 3 || restored.GetOperations()[1].GetAction() != operationv1.Action_ACTION_DETACH_ANCESTOR {
 		t.Errorf("restore to new: %v", restored)
 	}
+	if !restored.GetBranch().HasSnapshotRestoreTime() {
+		t.Errorf("restored branch has no snapshot_restore_time: %v", restored.GetBranch())
+	}
 	c.store.FinishOperations()
 
 	// Restore onto main keeps a backup.

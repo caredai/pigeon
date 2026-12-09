@@ -80,7 +80,7 @@
 - 并发活跃 Compute 准入控制（`max_active_computes`）。
   - 状态 2026-12-08：已在 Phase 1a 完成（`libs/control`，启动路径在项目锁下占用名额）；`ProjectLimits` 校验同样已完成。
 - **Kubernetes 版本风险**：neon-autoscaling 基线曾锁定 1.31，已超出上游社区支持期，生产集群只能依赖托管云厂商的延长支持。Phase 1b 内需定案：等待上游 autoscaling 升级，或在 fork 中按其 `UPDATING-K8S.md` 自行升级（`go.mod`、调度器插件、cluster-autoscaler 补丁），并为升级建立 kind/k3d 回归测试。
-  - 状态 2026-12-08：已定案并完成：在 fork 中升级到 1.37（`caredai/neon-autoscaling` 分支 `k8s/v19`，`b52e6714`；architecture §6、pg19-dev-plan A3）。构建、lint、单元测试以及针对 1.37.0 API server 的 envtest 套件均通过。
+  - 状态 2026-12-08：已定案并完成：在 fork 中升级到 1.37（`caredai/neon-autoscaling` 分支 `k8s/v19`，`b52e6714`；architecture §6、pg19-dev-plan A3）。构建、lint、单元测试以及针对 1.37.0 API server 的 envtest 套件均通过；k3d 回归测试（k3s v1.37.3 上的 kuttl）发现两个依赖回归，修复后结果与 1.31 基线一致。
 - mTLS/JWKS 鉴权；`ProjectLimits` 全量字段校验。
   - 2026-12-08 状态：完成（architecture §5.2 第 2、3 项）。公开 API 可以使用独立监听（`--api-addr`），开启 TLS 与客户端证书校验（`--api-tls-cert-file`、`--api-tls-key-file`、`--api-client-ca-file`；文件变化时重新加载），并在静态 Key 之外接受按外部 JWKS 校验的平台 JWT（`--jwt-jwks-url` 或 `--jwt-jwks-file`；EdDSA、RS256、ES256；`iss`、`aud`、`region_id`、`exp`/`iat` 不超过 `--jwt-max-ttl`；遇到未知 `kid` 时刷新，每 30 秒最多一次；可选的 RFC 8705 证书绑定），静态 Key 优先校验；幂等键按 `iss` + `sub` 隔离。Helm chart 提供这两部分配置（`api.tls`、`api.jwt`）。`ProjectLimits` 的每个字段都在 core 中校验，不依赖服务端设置的规则也写入了 protovalidate。未完成：每个 Region 一个签发者，没有按主体的项目授权，`storage_quota_bytes` 尚未执行（需要第 2 阶段的存储计量），chart 的 TLS 与 JWT 取值尚未在集群上安装验证。
 - `deploy/helm/pigeon` & `deploy/helm/neon`：生产级 Kubernetes Helm Charts（Kubernetes 版本跟随 neon-autoscaling 基线，当前 1.37；含 Valkey 高可用、`neonvm-vxlan-controller` + Multus、`generic-device-plugin`、出站 NAT IP 规划）。

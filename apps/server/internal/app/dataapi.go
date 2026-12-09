@@ -44,6 +44,9 @@ type DataAPIConfig struct {
 	// ReapInterval is how often the worker stops PostgREST instances
 	// whose Data API is gone; 0 never.
 	ReapInterval time.Duration
+	// KeyRefreshInterval is how often the worker fetches the JWKS URLs of
+	// ready Data APIs and refreshes those whose keys changed; 0 never.
+	KeyRefreshInterval time.Duration
 	// AllowInsecureJWKS lets JWKS URLs be fetched over http and from
 	// private addresses: local stacks only.
 	AllowInsecureJWKS bool
@@ -83,6 +86,9 @@ func (d *DataAPIConfig) validate(c *Config) []error {
 	}
 	if c.Role.runsWorkers() && d.ReapInterval != 0 && d.ReapInterval < jobs.MinPeriodicInterval {
 		errs = append(errs, fmt.Errorf("data API reap interval %s must be 0 (off) or at least %s", d.ReapInterval, jobs.MinPeriodicInterval))
+	}
+	if c.Role.runsWorkers() && d.KeyRefreshInterval != 0 && d.KeyRefreshInterval < jobs.MinPeriodicInterval {
+		errs = append(errs, fmt.Errorf("data API key refresh interval %s must be 0 (off) or at least %s", d.KeyRefreshInterval, jobs.MinPeriodicInterval))
 	}
 	return errs
 }
@@ -150,15 +156,26 @@ func dataAPIGateway(cfg Config, computes *control.Computes, log *slog.Logger) (f
 }
 
 // dataAPITasks is the worker's reaper of orphaned PostgREST instances.
-func dataAPITasks(cfg Config, computes *control.Computes, log *slog.Logger) []jobs.PeriodicTask {
-	if !cfg.DataAPI.enabled() || cfg.DataAPI.ReapInterval == 0 {
+func dataAPITasks(cfg Config, computes *control.Computes, svc func() *control.Service, log *slog.Logger) []jobs.PeriodicTask {
+	if !cfg.DataAPI.enabled() {
 		return nil
 	}
-	return []jobs.PeriodicTask{{Name: "data_api_reaper", Interval: cfg.DataAPI.ReapInterval, Run: func(ctx context.Context) error {
-		n, err := computes.ReapDataAPIs(ctx)
-		if n > 0 {
-			log.Info("periodic sweep", "task", "data_api_reaper", "count", n)
+	var tasks []jobs.PeriodicTask
+	add := func(name string, every time.Duration, run func(context.Context) (int, error)) {
+		if every == 0 {
+			return
 		}
-		return err
-	}}}
+		tasks = append(tasks, jobs.PeriodicTask{Name: name, Interval: every, Run: func(ctx context.Context) error {
+			n, err := run(ctx)
+			if n > 0 {
+				log.Info("periodic sweep", "task", name, "count", n)
+			}
+			return err
+		}})
+	}
+	add("data_api_reaper", cfg.DataAPI.ReapInterval, computes.ReapDataAPIs)
+	add("data_api_key_refresh", cfg.DataAPI.KeyRefreshInterval, func(ctx context.Context) (int, error) {
+		return computes.RefreshDataAPIKeys(ctx, svc())
+	})
+	return tasks
 }

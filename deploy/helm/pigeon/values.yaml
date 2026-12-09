@@ -255,6 +255,10 @@ dataAPI:
   # How often the worker stops PostgREST Deployments whose Data API is
   # gone (--data-api-reap-interval); "0s" never.
   reapInterval: 5m
+  # How often the worker fetches the JWKS URLs of ready Data APIs and
+  # restarts PostgREST when the keys changed
+  # (--data-api-key-refresh-interval); "0s" never.
+  keyRefreshInterval: 10m
 
 networkPolicy:
   # One NetworkPolicy for the api pods. Every port they serve must be

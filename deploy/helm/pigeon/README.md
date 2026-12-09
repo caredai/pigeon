@@ -216,7 +216,8 @@ through the Neon proxy at `dataAPI.proxyAddr`, so its pods need egress to the
 proxy, and the api pods serve the gateway under the path of `dataAPI.url` on
 their HTTP port, so they need egress to the PostgREST Services on 3000 and
 3001. The worker stops Deployments whose Data API is gone every
-`dataAPI.reapInterval` (default `5m`).
+`dataAPI.reapInterval` (default `5m`), and restarts PostgREST with the keys a
+JWKS URL now serves every `dataAPI.keyRefreshInterval` (default `10m`).
 
 ## Metrics
 

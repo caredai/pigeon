@@ -105,6 +105,7 @@ what the chart derives, then .Values.config, then .Values.<role>.config.
 {{- end -}}
 {{- if eq $role "worker" -}}
 {{- $_ := set $flags "data-api-reap-interval" $da.reapInterval -}}
+{{- $_ := set $flags "data-api-key-refresh-interval" $da.keyRefreshInterval -}}
 {{- end -}}
 {{- end -}}
 {{- if eq $role "api" -}}

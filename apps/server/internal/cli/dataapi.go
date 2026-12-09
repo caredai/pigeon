@@ -18,5 +18,6 @@ func addDataAPIFlags(f *pflag.FlagSet, cfg *app.Config) {
 	f.StringVar(&d.ProxySSLMode, "data-api-proxy-sslmode", "require", "libpq sslmode of PostgREST towards the proxy")
 	f.StringVar(&d.Namespace, "data-api-namespace", "", "namespace of the PostgREST Deployments with --runtime neonvm (empty: --neonvm-namespace)")
 	f.DurationVar(&d.ReapInterval, "data-api-reap-interval", 5*time.Minute, "how often the worker stops PostgREST instances whose Data API is gone (0: never)")
+	f.DurationVar(&d.KeyRefreshInterval, "data-api-key-refresh-interval", 10*time.Minute, "how often the worker fetches the JWKS URLs of ready Data APIs and restarts PostgREST with the keys that changed (0: never)")
 	f.BoolVar(&d.AllowInsecureJWKS, "data-api-allow-insecure-jwks", false, "fetch JWKS URLs over http and from private addresses (local stacks only)")
 }

@@ -335,7 +335,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			Schema:   cfg.RiverSchema,
 			Handlers: handlers,
 			Periodic: slices.Concat(periodicTasks(cfg, func() *control.Sweeper { return sweeper }, func() *jobs.Client { return p.jobs }, log),
-				metered, tenantTasks, dataAPITasks(cfg, computes, log)),
+				metered, tenantTasks, dataAPITasks(cfg, computes, func() *control.Service { return svc }, log)),
 			MaxWorkers: cfg.MaxWorkers,
 			Plugins:    riverOtel,
 			Logger:     log,

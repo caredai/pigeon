@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/caredai/pigeon/libs/control"
@@ -22,6 +23,8 @@ type dataAPIEnv struct {
 	drt   *controltest.DataAPIRuntime
 	admin *controltest.DataAPIAdmin
 	ready *httptest.Server
+	// jwks is what the identity provider's URL serves.
+	jwks *atomic.Pointer[string]
 }
 
 func newDataAPIEnv(t *testing.T) *dataAPIEnv {
@@ -34,6 +37,9 @@ func newDataAPIEnv(t *testing.T) *dataAPIEnv {
 	t.Cleanup(ready.Close)
 	u, _ := url.Parse(ready.URL)
 	drt := controltest.NewDataAPIRuntime("postgrest-1:3000", u.Host)
+	jwks := &atomic.Pointer[string]{}
+	served := testJWKS
+	jwks.Store(&served)
 	admin := &controltest.DataAPIAdmin{}
 	e := newComputeEnv(t, func(c *control.ComputesConfig) {
 		c.DataAPI = control.DataAPIConfig{
@@ -42,14 +48,14 @@ func newDataAPIEnv(t *testing.T) *dataAPIEnv {
 				if u != "https://idp.example/jwks.json" {
 					return nil, errors.New("unknown url")
 				}
-				return []byte(testJWKS), nil
+				return []byte(*jwks.Load()), nil
 			},
 		}
 	})
 	e.svc = control.New(e.store, e.jobs, control.Config{
 		RegionID: "local", RoleSecret: controltest.RoleSecret(), Secrets: fakeBox{}, DataAPIURL: "https://api.example/data-api",
 	})
-	return &dataAPIEnv{computeEnv: e, drt: drt, admin: admin, ready: ready}
+	return &dataAPIEnv{computeEnv: e, drt: drt, admin: admin, ready: ready, jwks: jwks}
 }
 
 func (e *dataAPIEnv) apply(t *testing.T, res control.DataAPIResult) error {
@@ -405,4 +411,75 @@ func TestDataAPIStopsWithItsBranchAndProject(t *testing.T) {
 	if n := runDataAPIOps(pr.Operations); n != 1 || !running(p.Branch.ID) {
 		t.Fatalf("project recover: %d apply_data_api, running %v", n, running(p.Branch.ID))
 	}
+}
+
+func TestDataAPIKeyRotation(t *testing.T) {
+	e := newDataAPIEnv(t)
+	ctx := context.Background()
+	p := e.newProject(t)
+	pid, bid := p.Project.ID, p.Branch.ID
+	res, err := e.svc.EnableDataAPI(ctx, noIdem, control.EnableDataAPIInput{
+		ProjectID: pid, BranchID: bid, JWKSURLs: []string{"https://idp.example/jwks.json"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Before the apply finishes nothing is checked.
+	if n, err := e.cpu.RefreshDataAPIKeys(ctx, e.svc); err != nil || n != 0 {
+		t.Fatalf("while provisioning: %d %v", n, err)
+	}
+	if err := e.apply(t, res); err != nil {
+		t.Fatal(err)
+	}
+	// Same keys: nothing to do.
+	if n, err := e.cpu.RefreshDataAPIKeys(ctx, e.svc); err != nil || n != 0 {
+		t.Fatalf("unchanged keys: %d %v", n, err)
+	}
+	// The provider rotates: one apply_data_api, which runs the new keys.
+	rotated := `{"keys":[{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","kid":"k1"},` +
+		`{"kty":"OKP","crv":"Ed25519","x":"GgVPLbTJ7-bpPgdEOyfsJCkC0tbMdnI9OyAzCX6xWy8","kid":"k2"}]}`
+	e.jwks.Store(&rotated)
+	if n, err := e.cpu.RefreshDataAPIKeys(ctx, e.svc); err != nil || n != 1 {
+		t.Fatalf("rotated keys: %d %v", n, err)
+	}
+	pending := lastOps(t, e, pid, core.ActionApplyDataAPI)
+	// While that Operation holds the branch, the next run waits.
+	if n, err := e.cpu.RefreshDataAPIKeys(ctx, e.svc); err != nil || n != 0 {
+		t.Fatalf("while locked: %d %v", n, err)
+	}
+	if err := e.apply(t, control.DataAPIResult{Operations: pending}); err != nil {
+		t.Fatal(err)
+	}
+	launches := e.drt.Launches()
+	if last := launches[len(launches)-1]; !strings.Contains(last.Secrets["jwt-secret"], `"k2"`) {
+		t.Fatalf("jwt-secret %s", last.Secrets["jwt-secret"])
+	}
+	if n, err := e.cpu.RefreshDataAPIKeys(ctx, e.svc); err != nil || n != 0 {
+		t.Fatalf("after the refresh: %d %v", n, err)
+	}
+	// A failing provider keeps the running keys.
+	bad := `not json`
+	e.jwks.Store(&bad)
+	if n, err := e.cpu.RefreshDataAPIKeys(ctx, e.svc); err != nil || n != 0 {
+		t.Fatalf("failing provider: %d %v", n, err)
+	}
+}
+
+// lastOps returns the one unfinished Operation of action in the project.
+func lastOps(t *testing.T, e *dataAPIEnv, projectID string, action core.OperationAction) []core.Operation {
+	t.Helper()
+	ops, err := e.svc.ListOperations(context.Background(), control.ListOperationsParams{ProjectID: projectID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []core.Operation
+	for _, op := range ops {
+		if op.Action == action && !op.Status.IsTerminal() {
+			out = append(out, op)
+		}
+	}
+	if len(out) != 1 {
+		t.Fatalf("unfinished %s: %+v", action, out)
+	}
+	return out
 }

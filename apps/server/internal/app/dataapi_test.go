@@ -26,6 +26,7 @@ func TestDataAPIConfig(t *testing.T) {
 		"api path":        {func(c *Config) { on(c); c.DataAPI.URL = "https://api.example.com/v1/data" }, "collides"},
 		"bad sslmode":     {func(c *Config) { on(c); c.DataAPI.ProxySSLMode = "always" }, "sslmode"},
 		"reaper too fast": {func(c *Config) { on(c); c.DataAPI.ReapInterval = time.Millisecond }, "reap interval"},
+		"keys too fast":   {func(c *Config) { on(c); c.DataAPI.KeyRefreshInterval = time.Millisecond }, "key refresh interval"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := validConfig(t, RoleAll)

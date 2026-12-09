@@ -855,3 +855,64 @@ func (c *Computes) ReapDataAPIs(ctx context.Context) (int, error) {
 	}
 	return n, errors.Join(errs...)
 }
+
+// RefreshDataAPIKeys fetches the JWKS URLs of every ready Data API whose
+// PostgREST runs, and schedules apply_data_api (as RefreshDataAPI does)
+// for each one whose running configuration no longer matches: the
+// identity provider rotated its keys, or the PostgREST configuration
+// changed otherwise. A Data API with only an inline key set is left
+// alone. A failed fetch keeps the running keys, and a branch another
+// Operation holds waits for the next run. It returns how many it
+// scheduled.
+func (c *Computes) RefreshDataAPIKeys(ctx context.Context, svc *Service) (int, error) {
+	rt := c.cfg.DataAPI.Runtime
+	if rt == nil || c.cfg.DataAPI.Secrets == nil {
+		return 0, nil
+	}
+	insts, err := rt.ListDataAPIs(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	for _, inst := range insts {
+		stale, st, err := c.dataAPIKeysStale(ctx, inst)
+		if err != nil {
+			c.cfg.Log.WarnContext(ctx, "data api keys not checked", "branch_id", inst.BranchID, "err", err)
+			continue
+		}
+		if !stale {
+			continue
+		}
+		_, err = svc.RefreshDataAPI(ctx, Idempotency{}, st.api.ProjectID, st.api.BranchID)
+		switch {
+		case errors.Is(err, ErrLocked), isNotFound(err):
+			continue
+		case err != nil:
+			errs = append(errs, fmt.Errorf("refresh data api of branch %s: %w", inst.BranchID, err))
+			continue
+		}
+		c.cfg.Log.InfoContext(ctx, "data api keys changed; refreshing", "branch_id", inst.BranchID, "project_id", st.api.ProjectID)
+		n++
+	}
+	return n, errors.Join(errs...)
+}
+
+// dataAPIKeysStale reports whether inst runs another configuration than
+// its ready Data API would get now.
+func (c *Computes) dataAPIKeysStale(ctx context.Context, inst core.DataAPIInstance) (bool, dataAPIState, error) {
+	st, err := c.dataAPIState(ctx, inst.BranchID)
+	if err != nil || st.gone || st.api.Status != core.DataAPIReady || len(st.api.JWKSURLs) == 0 || st.endpoint == nil {
+		return false, st, err
+	}
+	authPw, err := c.openDataAPIPassword(&st.api, core.DataAPIAuthenticatorRole, st.api.SealedAuthenticatorPassword)
+	if err != nil {
+		return false, st, err
+	}
+	jwks, err := c.dataAPIJWKS(ctx, &st.api)
+	if err != nil {
+		return false, st, err
+	}
+	l := c.postgrestLaunch(&st.api, st.endpoint.ID, authPw, jwks)
+	return l.Hash() != inst.ConfigHash, st, nil
+}

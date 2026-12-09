@@ -97,6 +97,7 @@ func TestCoreStoreAnonymizations(t *testing.T) {
 
 	started := now.Add(time.Minute)
 	a.State, a.ComputeID, a.RoleVerifier, a.StartedAt, a.UpdatedAt = core.AnonymizationAnonymizing, "compute-anon", "SCRAM-SHA-256$x", &started, started
+	a.MaskedLsn = 0x2000028
 	if err := in(func(tx core.Tx) error { return tx.UpdateAnonymization(ctx, &a) }); err != nil {
 		t.Fatal(err)
 	}

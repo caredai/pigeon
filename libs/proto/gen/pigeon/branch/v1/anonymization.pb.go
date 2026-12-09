@@ -357,6 +357,7 @@ type AnonymizationStatus struct {
 	xxx_hidden_RulesPending   bool                      `protobuf:"varint,9,opt,name=rules_pending,json=rulesPending"`
 	xxx_hidden_CreateTime     *timestamppb.Timestamp    `protobuf:"bytes,10,opt,name=create_time,json=createTime"`
 	xxx_hidden_UpdateTime     *timestamppb.Timestamp    `protobuf:"bytes,11,opt,name=update_time,json=updateTime"`
+	xxx_hidden_MaskedLsn      *string                   `protobuf:"bytes,12,opt,name=masked_lsn,json=maskedLsn"`
 	XXX_raceDetectHookData    protoimpl.RaceDetectHookData
 	XXX_presence              [1]uint32
 	unknownFields             protoimpl.UnknownFields
@@ -479,29 +480,39 @@ func (x *AnonymizationStatus) GetUpdateTime() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *AnonymizationStatus) GetMaskedLsn() string {
+	if x != nil {
+		if x.xxx_hidden_MaskedLsn != nil {
+			return *x.xxx_hidden_MaskedLsn
+		}
+		return ""
+	}
+	return ""
+}
+
 func (x *AnonymizationStatus) SetBranchId(v string) {
 	x.xxx_hidden_BranchId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 12)
 }
 
 func (x *AnonymizationStatus) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 12)
 }
 
 func (x *AnonymizationStatus) SetSourceBranchId(v string) {
 	x.xxx_hidden_SourceBranchId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 12)
 }
 
 func (x *AnonymizationStatus) SetState(v AnonymizationStatus_State) {
 	x.xxx_hidden_State = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 12)
 }
 
 func (x *AnonymizationStatus) SetStatusMessage(v string) {
 	x.xxx_hidden_StatusMessage = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 12)
 }
 
 func (x *AnonymizationStatus) SetFailedTime(v *timestamppb.Timestamp) {
@@ -518,7 +529,7 @@ func (x *AnonymizationStatus) SetAnonymizedTime(v *timestamppb.Timestamp) {
 
 func (x *AnonymizationStatus) SetRulesPending(v bool) {
 	x.xxx_hidden_RulesPending = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 8, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 8, 12)
 }
 
 func (x *AnonymizationStatus) SetCreateTime(v *timestamppb.Timestamp) {
@@ -527,6 +538,11 @@ func (x *AnonymizationStatus) SetCreateTime(v *timestamppb.Timestamp) {
 
 func (x *AnonymizationStatus) SetUpdateTime(v *timestamppb.Timestamp) {
 	x.xxx_hidden_UpdateTime = v
+}
+
+func (x *AnonymizationStatus) SetMaskedLsn(v string) {
+	x.xxx_hidden_MaskedLsn = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 11, 12)
 }
 
 func (x *AnonymizationStatus) HasBranchId() bool {
@@ -606,6 +622,13 @@ func (x *AnonymizationStatus) HasUpdateTime() bool {
 	return x.xxx_hidden_UpdateTime != nil
 }
 
+func (x *AnonymizationStatus) HasMaskedLsn() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 11)
+}
+
 func (x *AnonymizationStatus) ClearBranchId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_BranchId = nil
@@ -656,6 +679,11 @@ func (x *AnonymizationStatus) ClearUpdateTime() {
 	x.xxx_hidden_UpdateTime = nil
 }
 
+func (x *AnonymizationStatus) ClearMaskedLsn() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 11)
+	x.xxx_hidden_MaskedLsn = nil
+}
+
 type AnonymizationStatus_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -675,6 +703,11 @@ type AnonymizationStatus_builder struct {
 	RulesPending *bool
 	CreateTime   *timestamppb.Timestamp
 	UpdateTime   *timestamppb.Timestamp
+	// Where the last successful masking run ended ("X/Y"): children,
+	// restores and Time Travel may use the branch at this LSN or later,
+	// never before (its earlier history holds the unmasked data). Empty
+	// before the first run.
+	MaskedLsn *string
 }
 
 func (b0 AnonymizationStatus_builder) Build() *AnonymizationStatus {
@@ -682,34 +715,38 @@ func (b0 AnonymizationStatus_builder) Build() *AnonymizationStatus {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.BranchId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 12)
 		x.xxx_hidden_BranchId = b.BranchId
 	}
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 12)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	if b.SourceBranchId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 12)
 		x.xxx_hidden_SourceBranchId = b.SourceBranchId
 	}
 	if b.State != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 12)
 		x.xxx_hidden_State = *b.State
 	}
 	if b.StatusMessage != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 12)
 		x.xxx_hidden_StatusMessage = b.StatusMessage
 	}
 	x.xxx_hidden_FailedTime = b.FailedTime
 	x.xxx_hidden_StartTime = b.StartTime
 	x.xxx_hidden_AnonymizedTime = b.AnonymizedTime
 	if b.RulesPending != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 8, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 8, 12)
 		x.xxx_hidden_RulesPending = *b.RulesPending
 	}
 	x.xxx_hidden_CreateTime = b.CreateTime
 	x.xxx_hidden_UpdateTime = b.UpdateTime
+	if b.MaskedLsn != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 11, 12)
+		x.xxx_hidden_MaskedLsn = b.MaskedLsn
+	}
 	return m0
 }
 
@@ -1912,7 +1949,7 @@ const file_pigeon_branch_v1_anonymization_proto_rawDesc = "" +
 	"columnName\x123\n" +
 	"\x10masking_function\x18\x05 \x01(\tB\b\xbaH\x05r\x03\x18\x80 R\x0fmaskingFunction\x12-\n" +
 	"\rmasking_value\x18\x06 \x01(\tB\b\xbaH\x05r\x03\x18\x80 R\fmaskingValue:\x94\x01\xbaH\x90\x01\x1a\x8d\x01\n" +
-	"\x17masking_rule.expression\x125set exactly one of masking_function and masking_value\x1a;(this.masking_function == '') != (this.masking_value == '')\"\xea\x05\n" +
+	"\x17masking_rule.expression\x125set exactly one of masking_function and masking_value\x1a;(this.masking_function == '') != (this.masking_value == '')\"\x89\x06\n" +
 	"\x13AnonymizationStatus\x12\x1b\n" +
 	"\tbranch_id\x18\x01 \x01(\tR\bbranchId\x12\x1d\n" +
 	"\n" +
@@ -1930,7 +1967,9 @@ const file_pigeon_branch_v1_anonymization_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"createTime\x12;\n" +
 	"\vupdate_time\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"updateTime\"\xa6\x01\n" +
+	"updateTime\x12\x1d\n" +
+	"\n" +
+	"masked_lsn\x18\f \x01(\tR\tmaskedLsn\"\xa6\x01\n" +
 	"\x05State\x12\x15\n" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rSTATE_CREATED\x10\x01\x12\x15\n" +

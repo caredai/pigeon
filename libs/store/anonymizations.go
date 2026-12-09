@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/pgident"
 	"github.com/caredai/pigeon/libs/store/db"
 )
 
@@ -82,10 +83,18 @@ func (t *Tx) UpdateAnonymization(ctx context.Context, a *core.Anonymization) err
 		State: string(a.State), StatusMessage: a.StatusMessage, FailedAt: utcPtr(a.FailedAt),
 		Rules: rules, RulesPending: a.RulesPending, OperationID: oid,
 		ComputeID: optString(a.ComputeID), RoleVerifier: optString(a.RoleVerifier),
-		StartedAt: utcPtr(a.StartedAt), AnonymizedAt: utcPtr(a.AnonymizedAt), UpdatedAt: a.UpdatedAt,
-		BranchID: id,
+		StartedAt: utcPtr(a.StartedAt), AnonymizedAt: utcPtr(a.AnonymizedAt), MaskedLsn: optLsn(a.MaskedLsn),
+		UpdatedAt: a.UpdatedAt, BranchID: id,
 	})
 	return affected(n, err, "update anonymization of branch %s", a.BranchID)
+}
+
+func optLsn(l pgident.Lsn) *int64 {
+	if !l.IsValid() {
+		return nil
+	}
+	v := int64(l)
+	return &v
 }
 
 func rulesJSON(rules []core.MaskingRule) ([]byte, error) {
@@ -107,6 +116,9 @@ func toAnonymization(r db.BranchAnonymization) (core.Anonymization, error) {
 		ComputeID: derefString(r.ComputeID), RoleVerifier: derefString(r.RoleVerifier),
 		StartedAt: utcPtr(r.StartedAt), AnonymizedAt: utcPtr(r.AnonymizedAt),
 		CreatedAt: utc(r.CreatedAt), UpdatedAt: utc(r.UpdatedAt),
+	}
+	if r.MaskedLsn != nil {
+		out.MaskedLsn = pgident.Lsn(*r.MaskedLsn)
 	}
 	if err := json.Unmarshal(r.Rules, &out.Rules); err != nil {
 		return core.Anonymization{}, fmt.Errorf("store: masking rules of branch %s: %w", out.BranchID, err)

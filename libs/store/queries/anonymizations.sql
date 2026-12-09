@@ -25,5 +25,6 @@ UPDATE branch_anonymizations SET
     role_verifier = @role_verifier,
     started_at = @started_at,
     anonymized_at = @anonymized_at,
+    masked_lsn = @masked_lsn,
     updated_at = @updated_at
 WHERE branch_id = @branch_id;

@@ -12,6 +12,7 @@ import (
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/control/controltest"
 	"github.com/caredai/pigeon/libs/core"
+	"github.com/caredai/pigeon/libs/pgident"
 )
 
 // anonFake stands in for libs/neon/anonymize.
@@ -26,6 +27,7 @@ type anonFake struct {
 	during    func(core.SchemaLoadTarget)
 	stats     core.AnonymizeStats
 	lastRules []core.MaskingRule
+	flushLsn  pgident.Lsn
 }
 
 type anonRun struct {
@@ -62,6 +64,12 @@ func (f *anonFake) Anonymize(_ context.Context, t core.SchemaLoadTarget, rules [
 	return slices.Clone(f.dbRules[t.Database]), f.stats, nil
 }
 
+func (f *anonFake) FlushLsn(context.Context, core.SchemaLoadTarget) (pgident.Lsn, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.flushLsn, nil
+}
+
 func (f *anonFake) SealRole(context.Context, core.SchemaLoadTarget) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -76,7 +84,7 @@ type anonEnv struct {
 
 func newAnonEnv(t *testing.T) *anonEnv {
 	t.Helper()
-	f := &anonFake{dbRules: map[string][]core.MaskingRule{}, stats: core.AnonymizeStats{Tables: 1, Columns: 2, ForeignKeys: 1, Rows: 10}}
+	f := &anonFake{flushLsn: 0x2000000, dbRules: map[string][]core.MaskingRule{}, stats: core.AnonymizeStats{Tables: 1, Columns: 2, ForeignKeys: 1, Rows: 10}}
 	se := &schemaEnv{fake: &schemaFake{missing: map[string]bool{}}, hist: &history{low: 0x1000000, last: 0x3000000}}
 	s := &sweepEnv{computeEnv: newComputeEnv(t, func(c *control.ComputesConfig) {
 		c.History = se.hist
@@ -271,19 +279,38 @@ func TestAnonymizationHandlers(t *testing.T) {
 	if !slices.Contains(cc.DeletedRoles, core.SchemaRestoreRole) || cc.RestoreRole != nil || !slices.Equal(cc.PreloadLibraries, []string{"anon"}) {
 		t.Errorf("branch config %+v", cc)
 	}
-	// Now it may have children at its head, but not at an LSN.
-	if _, err := e.svc.CreateBranch(ctx, noIdem, control.CreateBranchInput{ProjectID: res.Project.ID, ParentID: b.ID, ParentLsn: 0x2000000}); !errors.Is(err, core.ErrInvalidArgument) {
-		t.Errorf("child at an LSN: %v", err)
+	// Now it may have children at its head and from the end of masking
+	// on, but not before.
+	if a := e.state(t, b.ID); a.MaskedLsn != e.anon.flushLsn {
+		t.Errorf("masked LSN %s, want %s", a.MaskedLsn, e.anon.flushLsn)
 	}
+	if _, err := e.svc.CreateBranch(ctx, noIdem, control.CreateBranchInput{ProjectID: res.Project.ID, ParentID: b.ID, ParentLsn: 0x1800000}); !errors.Is(err, core.ErrInvalidArgument) {
+		t.Errorf("child before the masked LSN: %v", err)
+	}
+	if _, err := e.svc.CreateBranch(ctx, noIdem, control.CreateBranchInput{ProjectID: res.Project.ID, ParentID: b.ID, ParentLsn: 0x2000000}); err != nil {
+		t.Errorf("child at the masked LSN: %v", err)
+	}
+	e.store.FinishOperations()
 	child, err := e.svc.CreateBranch(ctx, noIdem, control.CreateBranchInput{ProjectID: res.Project.ID, ParentID: b.ID})
 	if err != nil {
 		t.Fatalf("child at the head: %v", err)
 	}
-	// Nor be a restore source at an LSN.
+	// Time Travel too.
+	if _, err := e.cpu.WakeTimeTravel(ctx, ep.ID, control.TimeTravelTarget{Lsn: 0x1800000}); !errors.Is(err, control.ErrWrongLsnOrTimestamp) {
+		t.Errorf("time travel before the masked LSN: %v", err)
+	}
+	tw, err := e.cpu.WakeTimeTravel(ctx, ep.ID, control.TimeTravelTarget{Lsn: 0x2800000})
+	if err != nil {
+		t.Fatalf("time travel after the masked LSN: %v", err)
+	}
+	if tc, err := e.cpu.ComputeConfig(ctx, tw.Compute.ComputeID); err != nil || !slices.Contains(tc.DeletedRoles, core.SchemaRestoreRole) {
+		t.Errorf("time travel config %+v %v", tc, err)
+	}
+	// Nor be a restore source before it.
 	e.store.FinishOperations()
-	_, err = e.svc.RestoreBranch(ctx, noIdem, control.RestoreBranchInput{ProjectID: res.Project.ID, BranchID: child.Branch.ID, SourceBranchID: b.ID, SourceLsn: 0x2000000})
+	_, err = e.svc.RestoreBranch(ctx, noIdem, control.RestoreBranchInput{ProjectID: res.Project.ID, BranchID: child.Branch.ID, SourceBranchID: b.ID, SourceLsn: 0x1800000})
 	if !errors.Is(err, core.ErrInvalidArgument) {
-		t.Errorf("restore from an LSN: %v", err)
+		t.Errorf("restore from before the masked LSN: %v", err)
 	}
 	_, err = e.svc.RestoreBranch(ctx, noIdem, control.RestoreBranchInput{ProjectID: res.Project.ID, BranchID: b.ID, SourceBranchID: res.Branch.ID, PreserveUnderName: "old"})
 	if !errors.Is(err, core.ErrInvalidArgument) {

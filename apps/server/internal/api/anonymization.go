@@ -58,6 +58,9 @@ func anonymizationToProto(a *core.Anonymization) *branchv1.AnonymizationStatus {
 		out.SetAnonymizedTime(timestamp(*a.AnonymizedAt))
 	}
 	out.SetRulesPending(a.RulesPending)
+	if a.MaskedLsn.IsValid() {
+		out.SetMaskedLsn(a.MaskedLsn.String())
+	}
 	out.SetCreateTime(timestamp(a.CreatedAt))
 	out.SetUpdateTime(timestamp(a.UpdatedAt))
 	return out

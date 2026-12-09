@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/caredai/pigeon/libs/pgident"
 )
 
 // Anonymized branches (architecture §4.1, Neon's data anonymization): a
@@ -154,8 +156,13 @@ type Anonymization struct {
 	// succeeded.
 	StartedAt    *time.Time
 	AnonymizedAt *time.Time
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// MaskedLsn is where the last successful masking run ended (the WAL
+	// flush LSN of its compute): the branch's history from there on holds
+	// only masked data, so children, restores and Time Travel may read it
+	// at MaskedLsn or later. Invalid before the first run.
+	MaskedLsn pgident.Lsn
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // PendingOperation returns the Operation the current state waits for:
@@ -229,4 +236,6 @@ type Anonymizer interface {
 	// SealRole makes t.User a NOLOGIN role without SUPERUSER or
 	// password, as the last statement of its own session.
 	SealRole(ctx context.Context, t SchemaLoadTarget) error
+	// FlushLsn returns the WAL flush LSN of the compute t points at.
+	FlushLsn(ctx context.Context, t SchemaLoadTarget) (pgident.Lsn, error)
 }

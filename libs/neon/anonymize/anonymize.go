@@ -55,6 +55,7 @@ import (
 
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/neon/internal/superuser"
+	"github.com/caredai/pigeon/libs/pgident"
 )
 
 // appName is the application_name of the sessions.
@@ -111,6 +112,24 @@ func (e Engine) SealRole(ctx context.Context, t core.SchemaLoadTarget) error {
 		return fmt.Errorf("anonymize: %w", err)
 	}
 	return nil
+}
+
+// FlushLsn implements core.Anonymizer.
+func (e Engine) FlushLsn(ctx context.Context, t core.SchemaLoadTarget) (pgident.Lsn, error) {
+	conn, err := e.connect(ctx, t)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	var s string
+	if err := conn.QueryRow(ctx, "SELECT pg_current_wal_flush_lsn()::text").Scan(&s); err != nil {
+		return 0, classify(fmt.Errorf("anonymize: WAL flush LSN: %w", err))
+	}
+	lsn, err := pgident.ParseLsn(s)
+	if err != nil {
+		return 0, fmt.Errorf("anonymize: WAL flush LSN %q: %w", s, err)
+	}
+	return lsn, nil
 }
 
 // Initialize implements core.Anonymizer. The extension is created as

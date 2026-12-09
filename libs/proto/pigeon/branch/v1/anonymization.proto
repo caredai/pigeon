@@ -115,6 +115,11 @@ message AnonymizationStatus {
   bool rules_pending = 9;
   google.protobuf.Timestamp create_time = 10;
   google.protobuf.Timestamp update_time = 11;
+  // Where the last successful masking run ended ("X/Y"): children,
+  // restores and Time Travel may use the branch at this LSN or later,
+  // never before (its earlier history holds the unmasked data). Empty
+  // before the first run.
+  string masked_lsn = 12;
 
   //   created ─▶ initialized ─▶ anonymizing ─▶ anonymized
   //      │                         │  ▲             │

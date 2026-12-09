@@ -54,7 +54,7 @@ func (q *Queries) CreateAnonymization(ctx context.Context, arg CreateAnonymizati
 }
 
 const getAnonymization = `-- name: GetAnonymization :one
-SELECT branch_id, project_id, source_branch_id, state, status_message, failed_at, rules, rules_pending, init_operation_id, operation_id, compute_id, role_verifier, started_at, anonymized_at, created_at, updated_at FROM branch_anonymizations WHERE branch_id = $1
+SELECT branch_id, project_id, source_branch_id, state, status_message, failed_at, rules, rules_pending, init_operation_id, operation_id, compute_id, role_verifier, started_at, anonymized_at, masked_lsn, created_at, updated_at FROM branch_anonymizations WHERE branch_id = $1
 `
 
 func (q *Queries) GetAnonymization(ctx context.Context, branchID uuid.UUID) (BranchAnonymization, error) {
@@ -75,6 +75,7 @@ func (q *Queries) GetAnonymization(ctx context.Context, branchID uuid.UUID) (Bra
 		&i.RoleVerifier,
 		&i.StartedAt,
 		&i.AnonymizedAt,
+		&i.MaskedLsn,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -82,7 +83,7 @@ func (q *Queries) GetAnonymization(ctx context.Context, branchID uuid.UUID) (Bra
 }
 
 const getAnonymizationByCompute = `-- name: GetAnonymizationByCompute :one
-SELECT branch_id, project_id, source_branch_id, state, status_message, failed_at, rules, rules_pending, init_operation_id, operation_id, compute_id, role_verifier, started_at, anonymized_at, created_at, updated_at FROM branch_anonymizations WHERE compute_id = $1::text
+SELECT branch_id, project_id, source_branch_id, state, status_message, failed_at, rules, rules_pending, init_operation_id, operation_id, compute_id, role_verifier, started_at, anonymized_at, masked_lsn, created_at, updated_at FROM branch_anonymizations WHERE compute_id = $1::text
 `
 
 func (q *Queries) GetAnonymizationByCompute(ctx context.Context, computeID string) (BranchAnonymization, error) {
@@ -103,6 +104,7 @@ func (q *Queries) GetAnonymizationByCompute(ctx context.Context, computeID strin
 		&i.RoleVerifier,
 		&i.StartedAt,
 		&i.AnonymizedAt,
+		&i.MaskedLsn,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -121,8 +123,9 @@ UPDATE branch_anonymizations SET
     role_verifier = $8,
     started_at = $9,
     anonymized_at = $10,
-    updated_at = $11
-WHERE branch_id = $12
+    masked_lsn = $11,
+    updated_at = $12
+WHERE branch_id = $13
 `
 
 type UpdateAnonymizationParams struct {
@@ -136,6 +139,7 @@ type UpdateAnonymizationParams struct {
 	RoleVerifier  *string
 	StartedAt     *time.Time
 	AnonymizedAt  *time.Time
+	MaskedLsn     *int64
 	UpdatedAt     time.Time
 	BranchID      uuid.UUID
 }
@@ -152,6 +156,7 @@ func (q *Queries) UpdateAnonymization(ctx context.Context, arg UpdateAnonymizati
 		arg.RoleVerifier,
 		arg.StartedAt,
 		arg.AnonymizedAt,
+		arg.MaskedLsn,
 		arg.UpdatedAt,
 		arg.BranchID,
 	)

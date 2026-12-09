@@ -83,20 +83,28 @@ func createAnonymization(ctx context.Context, tx core.Tx, b *core.Branch, parent
 
 // checkAnonymizedSource refuses to read an anonymized branch's data at
 // lsn (zero: its head) for a child or a restore unless masking has
-// succeeded and lsn is its head: anything older may predate the masking.
+// succeeded and lsn is not before its end (checkMaskedAt): anything older
+// may predate the masking.
 func checkAnonymizedSource(ctx context.Context, tx core.Tx, src *core.Branch, lsn pgident.Lsn) error {
 	if src.Kind != core.BranchAnonymized {
 		return nil
-	}
-	if lsn.IsValid() {
-		return invalidf("anonymized branch %s can be read only at its head", src.ID)
 	}
 	a, err := tx.GetAnonymization(ctx, src.ID)
 	if err != nil {
 		return err
 	}
+	return checkMaskedAt(&a, lsn)
+}
+
+// checkMaskedAt refuses to read an anonymized branch unless masking has
+// succeeded and lsn, if valid, is not before the end of the last masking
+// run (core.Anonymization.MaskedLsn).
+func checkMaskedAt(a *core.Anonymization, lsn pgident.Lsn) error {
 	if a.State != core.AnonymizationAnonymized {
-		return fmt.Errorf("%w: anonymized branch %s is %s; its data can be used once masking has succeeded", core.ErrFailedPrecondition, src.ID, a.State)
+		return fmt.Errorf("%w: anonymized branch %s is %s; its data can be used once masking has succeeded", core.ErrFailedPrecondition, a.BranchID, a.State)
+	}
+	if lsn.IsValid() && (!a.MaskedLsn.IsValid() || lsn < a.MaskedLsn) {
+		return invalidf("anonymized branch %s holds unmasked data before LSN %s; %s is earlier", a.BranchID, a.MaskedLsn, lsn)
 	}
 	return nil
 }
@@ -526,6 +534,14 @@ func (c *Computes) handleAnonymization(ctx context.Context, op core.Operation) e
 		total.Rows += st.Rows
 	}
 	seal := core.SchemaLoadTarget{Addr: dst.PostgresAddr, Database: "postgres", User: core.SchemaRestoreRole, Password: pw}
+	// Every masking transaction has committed, so all history from the
+	// flush LSN on is masked.
+	var maskedLsn pgident.Lsn
+	if !init {
+		if maskedLsn, err = c.cfg.Anonymizer.FlushLsn(ctx, seal); err != nil {
+			return failStep(err)
+		}
+	}
 	if err := c.cfg.Anonymizer.SealRole(ctx, seal); err != nil {
 		// Later computes drop the role anyway.
 		log.WarnContext(ctx, "anonymization: seal internal role", "err", err)
@@ -551,6 +567,7 @@ func (c *Computes) handleAnonymization(ctx context.Context, op core.Operation) e
 			return
 		}
 		a.State, a.Rules, a.RulesPending, a.AnonymizedAt = core.AnonymizationAnonymized, rules, false, &at
+		a.MaskedLsn = maskedLsn
 		a.StatusMessage = fmt.Sprintf("masked %d columns of %d tables (%d rows) in %d databases; %d foreign keys cascaded during the run",
 			total.Columns, total.Tables, total.Rows, len(dbs), total.ForeignKeys)
 	})

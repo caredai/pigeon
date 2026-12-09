@@ -364,7 +364,10 @@ CREATE INDEX schema_branch_copies_source_idx ON schema_branch_copies (source_bra
 -- says the API replaced it since the last masking run. compute_id is the
 -- temporary compute of the running initialize_anonymized_branch or
 -- anonymize_branch step and role_verifier the SCRAM verifier of the
--- internal role on it, both cleared when the step ends.
+-- internal role on it, both cleared when the step ends. masked_lsn is
+-- the WAL flush LSN of the masking compute when the last successful
+-- masking run ended: the branch's history from there on holds only
+-- masked data.
 CREATE TABLE branch_anonymizations (
     branch_id         uuid        PRIMARY KEY REFERENCES branches (id) ON DELETE CASCADE,
     project_id        uuid        NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
@@ -380,6 +383,7 @@ CREATE TABLE branch_anonymizations (
     role_verifier     text,
     started_at        timestamptz,
     anonymized_at     timestamptz,
+    masked_lsn        bigint      CHECK (masked_lsn > 0),
     created_at        timestamptz NOT NULL,
     updated_at        timestamptz NOT NULL,
     CHECK ((failed_at IS NOT NULL) = (state IN ('initialization_error', 'error'))),

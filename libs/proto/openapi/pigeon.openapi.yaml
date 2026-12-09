@@ -485,6 +485,14 @@ components:
         updateTime:
           title: update_time
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        maskedLsn:
+          type: string
+          title: masked_lsn
+          description: |-
+            Where the last successful masking run ended ("X/Y"): children,
+             restores and Time Travel may use the branch at this LSN or later,
+             never before (its earlier history holds the unmasked data). Empty
+             before the first run.
       title: AnonymizationStatus
       additionalProperties: false
       description: AnonymizationStatus is the masking state of an anonymized branch.

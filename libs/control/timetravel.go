@@ -39,9 +39,10 @@ func (c *Computes) WakeTimeTravel(ctx context.Context, endpointID string, target
 		return Wake{}, fmt.Errorf("%w: time travel is not available", ErrWrongLsnOrTimestamp)
 	}
 	var (
-		ep core.Endpoint
-		p  core.Project
-		b  core.Branch
+		ep   core.Endpoint
+		p    core.Project
+		b    core.Branch
+		anon core.Anonymization
 	)
 	err := c.store.ReadTx(ctx, func(tx core.Tx) error {
 		var err error
@@ -51,7 +52,10 @@ func (c *Computes) WakeTimeTravel(ctx context.Context, endpointID string, target
 		if p, err = tx.GetProject(ctx, ep.ProjectID); err != nil {
 			return err
 		}
-		b, err = tx.GetBranch(ctx, ep.BranchID)
+		if b, err = tx.GetBranch(ctx, ep.BranchID); err != nil || b.Kind != core.BranchAnonymized {
+			return err
+		}
+		anon, err = tx.GetAnonymization(ctx, b.ID)
 		return err
 	})
 	if err != nil {
@@ -60,9 +64,9 @@ func (c *Computes) WakeTimeTravel(ctx context.Context, endpointID string, target
 	if err := checkProject(&p); err != nil {
 		return Wake{}, err
 	}
-	if b.Kind == core.BranchAnonymized {
+	if b.Kind == core.BranchAnonymized && (anon.State != core.AnonymizationAnonymized || !anon.MaskedLsn.IsValid()) {
 		// Its history before the masking holds the unmasked data.
-		return Wake{}, fmt.Errorf("%w: anonymized branch %s has no time travel", ErrWrongLsnOrTimestamp, b.ID)
+		return Wake{}, fmt.Errorf("%w: anonymized branch %s is %s; time travel needs a finished masking run", ErrWrongLsnOrTimestamp, b.ID, anon.State)
 	}
 	if b.Archived {
 		// Storage answers history questions only about unarchived
@@ -75,6 +79,9 @@ func (c *Computes) WakeTimeTravel(ctx context.Context, endpointID string, target
 	lsn, err := c.resolveTarget(ctx, p.TenantID, timeline, target)
 	if err != nil {
 		return Wake{}, err
+	}
+	if b.Kind == core.BranchAnonymized && lsn < anon.MaskedLsn {
+		return Wake{}, fmt.Errorf("%w: anonymized branch %s holds unmasked data before LSN %s", ErrWrongLsnOrTimestamp, b.ID, anon.MaskedLsn)
 	}
 	key := core.TimeTravelRuntimeKey(ep.ID, timeline, lsn)
 

@@ -56,6 +56,7 @@ type BranchAnonymization struct {
 	RoleVerifier    *string
 	StartedAt       *time.Time
 	AnonymizedAt    *time.Time
+	MaskedLsn       *int64
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 }

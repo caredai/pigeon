@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -314,21 +315,22 @@ func TestSpecInputDataAPI(t *testing.T) {
 	}
 }
 
-func TestAddRemoteExtensions(t *testing.T) {
+func TestExtras(t *testing.T) {
 	rx := &computespec.RemoteExtSpec{PublicExtensions: []string{"vector"}}
+	e := &hook.Extras{RemoteExtensions: rx, PreloadLibraries: []string{"pg_cron"}}
 	in := computespec.Input{PgVersion: core.PgVersionGA}
-	hook.AddRemoteExtensions(&in, rx)
-	if in.RemoteExtensions != rx {
-		t.Error("v19 compute: no remote extensions")
+	e.Apply(&in)
+	if in.RemoteExtensions != rx || !slices.Equal(in.DefaultPreloadLibraries, []string{"pg_cron"}) {
+		t.Errorf("v19 compute: %+v", in)
 	}
 	in = computespec.Input{PgVersion: core.PgVersionBaseline}
-	hook.AddRemoteExtensions(&in, rx)
-	if in.RemoteExtensions != nil {
-		t.Error("baseline compute got remote extensions")
+	e.Apply(&in)
+	if in.RemoteExtensions != nil || len(in.DefaultPreloadLibraries) != 1 {
+		t.Errorf("baseline compute: %+v", in)
 	}
 	in = computespec.Input{PgVersion: core.PgVersionGA}
-	hook.AddRemoteExtensions(&in, nil)
+	(*hook.Extras)(nil).Apply(&in)
 	if in.RemoteExtensions != nil {
-		t.Error("nil spec set")
+		t.Error("nil extras set")
 	}
 }

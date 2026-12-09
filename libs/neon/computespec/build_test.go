@@ -219,7 +219,9 @@ func TestBuildRejects(t *testing.T) {
 		"logs host without port":      func(in *Input) { in.LogsExportHost = "logs.example" },
 		"logs host port zero":         func(in *Input) { in.LogsExportHost = "logs.example:0" },
 		"logs host quote":             func(in *Input) { in.LogsExportHost = `a"b:514` },
-		"preload not allowed":         func(in *Input) { in.ExtraPreloadLibraries = []string{"pg_cron"} },
+		"preload not allowed":         func(in *Input) { in.ExtraPreloadLibraries = []string{"timescaledb"} },
+		"preload too new":             func(in *Input) { in.PgVersion = 17; in.ExtraPreloadLibraries = []string{"pg_stash_advice"} },
+		"default not allowed":         func(in *Input) { in.DefaultPreloadLibraries = []string{"plv8"} },
 		"unquoted option": func(in *Input) {
 			v := "C'; DROP TABLE t; --"
 			in.Databases[0].Options = []GenericOption{{Name: "LC_COLLATE", Value: &v, Vartype: "enum"}}
@@ -440,4 +442,29 @@ func mustBuild(t *testing.T, in Input) *Spec {
 		t.Fatal(err)
 	}
 	return s
+}
+
+func TestDefaultPreloadLibraries(t *testing.T) {
+	for _, tc := range []struct {
+		pg   int
+		want string
+	}{
+		{19, "neon,pg_stat_statements,pg_cron,pg_stash_advice,anon"},
+		{17, "neon,pg_stat_statements,pg_cron,anon"},
+	} {
+		in := validInput(t)
+		in.PgVersion = tc.pg
+		in.DefaultPreloadLibraries = []string{"pg_stat_statements", "pg_cron", "pg_stash_advice"}
+		in.ExtraPreloadLibraries = []string{"anon", "pg_cron"}
+		spec, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := settingValues(spec)["shared_preload_libraries"]; got != tc.want {
+			t.Errorf("PostgreSQL %d: shared_preload_libraries %q, want %q", tc.pg, got, tc.want)
+		}
+	}
+	if got := PreloadableLibraries(17); slices.Contains(got, "pg_stash_advice") || !slices.Contains(got, "pg_cron") {
+		t.Errorf("PreloadableLibraries(17) = %v", got)
+	}
 }

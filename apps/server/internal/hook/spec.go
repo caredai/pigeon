@@ -66,7 +66,7 @@ func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
 	}
 	var spec *computespec.Spec
 	in, err := SpecInput(&cc, &st, h.cfg.Prewarm)
-	AddRemoteExtensions(&in, h.cfg.RemoteExtensions)
+	h.cfg.Extras.Apply(&in)
 	if err == nil {
 		spec, err = computespec.Build(in)
 	}
@@ -89,13 +89,27 @@ func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
 	log.InfoContext(ctx, "spec pulled", "endpoint_id", cc.Endpoint.ID)
 }
 
-// AddRemoteExtensions offers rx to the compute if its project runs the
-// PostgreSQL version the bundles are built for (core.PgVersionGA): the
-// published index is per major version, and the v17 baseline has none.
-func AddRemoteExtensions(in *computespec.Input, rx *computespec.RemoteExtSpec) {
-	if rx != nil && in.PgVersion == core.PgVersionGA {
-		in.RemoteExtensions = rx
+// Extras are the deployment's additions to every compute's spec.
+type Extras struct {
+	// RemoteExtensions, if set, are offered to the computes of PostgreSQL
+	// 19 projects for download on demand.
+	RemoteExtensions *computespec.RemoteExtSpec
+	// PreloadLibraries are preloaded by every compute whose PostgreSQL
+	// version has them (computespec.Input.DefaultPreloadLibraries).
+	PreloadLibraries []string
+}
+
+// Apply adds e to in. Remote extensions go only to the PostgreSQL version
+// the bundles are built for (core.PgVersionGA): the published index is per
+// major version, and the v17 baseline has none.
+func (e *Extras) Apply(in *computespec.Input) {
+	if e == nil {
+		return
 	}
+	if e.RemoteExtensions != nil && in.PgVersion == core.PgVersionGA {
+		in.RemoteExtensions = e.RemoteExtensions
+	}
+	in.DefaultPreloadLibraries = e.PreloadLibraries
 }
 
 // SpecInput maps the control-plane state onto computespec.Input. The spec

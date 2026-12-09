@@ -127,6 +127,8 @@ API's role passwords).`,
 	f.StringVar(&cfg.SpecURL, "spec-url", "", "Pigeon's base URL as computes reach it, for the spec pull")
 	f.DurationVar(&cfg.SpecTokenTTL, "spec-token-ttl", 24*time.Hour, "lifetime of a compute's spec-pull token")
 	f.DurationVar(&cfg.WakeTimeout, "wake-timeout", 60*time.Second, "limit on one compute wake-up")
+	f.StringSliceVar(&cfg.PreloadLibraries, "preload-libraries", []string{"pg_stat_statements", "pg_cron", "pg_partman_bgw", "pg_stash_advice"},
+		"libraries every compute preloads after neon, where its PostgreSQL version has them (Neon's default set)")
 	f.Float64Var(&cfg.AnonymizationCU, "anonymization-compute-cu", 0, "fixed size of the compute that masks anonymized branches, in CU (0: the Time Travel compute size)")
 	f.DurationVar(&cfg.AnonymizationTimeout, "anonymization-timeout", time.Hour, "limit on one attempt of initializing or masking an anonymized branch")
 	f.DurationVar(&cfg.ResizeTimeout, "resize-timeout", 2*time.Minute, "how long a compute may take to scale into new bounds before it is restarted with them (negative: do not wait)")

@@ -78,8 +78,14 @@ type Input struct {
 	// the Docker compute image.
 	LogsExportHost string
 
+	// DefaultPreloadLibraries are the deployment's preloads (Neon's
+	// default set is neon, pg_stat_statements, pg_cron and pg_partman_bgw,
+	// plus pg_stash_advice on PostgreSQL 19). They are added after
+	// PreloadLibraries; one the compute's PostgreSQL version does not
+	// have is left out (PreloadableLibraries).
+	DefaultPreloadLibraries []string
 	// ExtraPreloadLibraries are added to shared_preload_libraries after
-	// PreloadLibraries; only the names in preloadable are accepted. An
+	// DefaultPreloadLibraries; only preloadable names are accepted. An
 	// anonymized branch's computes preload anon, whose SECURITY LABEL
 	// provider and masking functions need it; an endpoint with
 	// auto_explain pg_settings preloads auto_explain.
@@ -96,8 +102,34 @@ type Input struct {
 	RemoteExtensions *RemoteExtSpec
 }
 
-// preloadable are the libraries ExtraPreloadLibraries may name.
-var preloadable = map[string]bool{"anon": true, "auto_explain": true}
+// preloadable are the libraries a compute may preload, with the first
+// PostgreSQL major version whose compute image has them (../neon
+// compute/compute-node.Dockerfile).
+var preloadable = map[string]int{
+	"anon":               17,
+	"auto_explain":       14,
+	"pg_cron":            14,
+	"pg_partman_bgw":     14,
+	"pg_stash_advice":    19,
+	"pg_stat_statements": 14,
+}
+
+// PreloadableLibraries returns the libraries computes of PostgreSQL
+// pgVersion may preload, sorted.
+func PreloadableLibraries(pgVersion int) []string {
+	var out []string
+	for lib, v := range preloadable {
+		if v <= pgVersion {
+			out = append(out, lib)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// IsPreloadable reports whether lib is a library some compute may
+// preload.
+func IsPreloadable(lib string) bool { _, ok := preloadable[lib]; return ok }
 
 // Shard is the pageserver of one tenant shard.
 type Shard struct {
@@ -257,14 +289,26 @@ func Build(in Input) (*Spec, error) {
 		fail("PostgreSQL version %d: no compute defaults", in.PgVersion)
 		merged = map[string]string{}
 	}
-	for _, lib := range in.ExtraPreloadLibraries {
-		if !preloadable[lib] {
-			fail("preload library %q is not allowed", lib)
-			continue
-		}
+	preload := func(lib string) {
 		if cur := merged["shared_preload_libraries"]; !slices.Contains(strings.Split(cur, ","), lib) {
 			merged["shared_preload_libraries"] = cur + "," + lib
 		}
+	}
+	for _, lib := range in.DefaultPreloadLibraries {
+		v, ok := preloadable[lib]
+		switch {
+		case !ok:
+			fail("default preload library %q is not allowed", lib)
+		case v <= in.PgVersion:
+			preload(lib)
+		}
+	}
+	for _, lib := range in.ExtraPreloadLibraries {
+		if v, ok := preloadable[lib]; !ok || v > in.PgVersion {
+			fail("preload library %q is not allowed on PostgreSQL %d", lib, in.PgVersion)
+			continue
+		}
+		preload(lib)
 	}
 	for name, v := range in.Settings {
 		if !settingName.MatchString(name) || reservedSettings[name] {

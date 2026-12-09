@@ -271,7 +271,8 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 	if err != nil {
 		return nil, err
 	}
-	configure, err := ComputeCtlConfigurer(signer, hc, topology, prewarm, remoteExt, jwks)
+	extras := &hook.Extras{RemoteExtensions: remoteExt, PreloadLibraries: cfg.PreloadLibraries}
+	configure, err := ComputeCtlConfigurer(signer, hc, topology, prewarm, extras, jwks)
 	if err != nil {
 		return nil, err
 	}
@@ -428,15 +429,15 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		}
 
 		hcfg := hook.Config{
-			Computes:         computes,
-			AccessCache:      accessCache,
-			Topology:         topology,
-			Prewarm:          prewarm,
-			JWKS:             jwks,
-			RemoteExtensions: remoteExt,
-			ProxyToken:       cfg.ProxyToken,
-			Middleware:       tel.HTTPMiddleware(),
-			Log:              log,
+			Computes:    computes,
+			AccessCache: accessCache,
+			Topology:    topology,
+			Prewarm:     prewarm,
+			JWKS:        jwks,
+			Extras:      extras,
+			ProxyToken:  cfg.ProxyToken,
+			Middleware:  tel.HTTPMiddleware(),
+			Log:         log,
 		}
 		if cfg.Storage.topologyKind() == TopologyStorcon {
 			hcfg.Storcon = &hook.StorconHook{

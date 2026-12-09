@@ -14,6 +14,7 @@ import (
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/jobs"
 	"github.com/caredai/pigeon/libs/metering"
+	"github.com/caredai/pigeon/libs/neon/computespec"
 	"github.com/caredai/pigeon/libs/webhooks"
 )
 
@@ -146,6 +147,10 @@ type Config struct {
 	// EndpointStorage, with an address, has primaries offload and prewarm
 	// their LFC state.
 	EndpointStorage EndpointStorageConfig
+	// PreloadLibraries are added to every compute's
+	// shared_preload_libraries after neon, where its PostgreSQL version
+	// has them (computespec.PreloadableLibraries).
+	PreloadLibraries []string
 	// RemoteExtensions offers extension bundles that computes download
 	// on demand (pg19-dev-plan X7).
 	RemoteExtensions RemoteExtConfig
@@ -436,6 +441,12 @@ func (c *Config) Validate() error {
 	}
 	if c.SnapshotRestoreCooldown < 0 {
 		errs = append(errs, fmt.Errorf("snapshot restore cooldown %s must be 0 (off) or positive", c.SnapshotRestoreCooldown))
+	}
+	for _, lib := range c.PreloadLibraries {
+		if !computespec.IsPreloadable(lib) {
+			errs = append(errs, fmt.Errorf("preload library %q is not one computes may preload (%s)", lib,
+				strings.Join(computespec.PreloadableLibraries(core.PgVersionGA), ", ")))
+		}
 	}
 	if c.AnonymizationCU != 0 && !computeplan.ValidSize(computeplan.CU(c.AnonymizationCU)) {
 		errs = append(errs, fmt.Errorf("anonymization compute size %g CU is not a valid compute size", c.AnonymizationCU))

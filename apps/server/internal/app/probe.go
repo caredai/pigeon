@@ -136,7 +136,7 @@ const configureTimeout = time.Minute
 // configure.rs). compute_ctl accepts it only while running and answers
 // 500 when applying fails, leaving the compute failed; that, or a later
 // 412 whose /status says failed, is reported as control.ErrComputeBroken.
-func ComputeCtlConfigurer(signer *crypto.Signer, hc *http.Client, topo hook.Topology, pw *hook.Prewarm, rx *computespec.RemoteExtSpec, jwks crypto.JWKS) (control.ComputeConfigurer, error) {
+func ComputeCtlConfigurer(signer *crypto.Signer, hc *http.Client, topo hook.Topology, pw *hook.Prewarm, extras *hook.Extras, jwks crypto.JWKS) (control.ComputeConfigurer, error) {
 	keys, err := json.Marshal(jwks)
 	if err != nil {
 		return nil, err
@@ -160,7 +160,7 @@ func ComputeCtlConfigurer(signer *crypto.Signer, hc *http.Client, topo hook.Topo
 		if err != nil {
 			return err
 		}
-		hook.AddRemoteExtensions(&in, rx)
+		extras.Apply(&in)
 		spec, err := computespec.Build(in)
 		if err != nil {
 			return err

@@ -16,7 +16,7 @@ Current state (2026-12-07): the repository contains the design documents and the
 | [docs/roadmap.md](docs/roadmap.md) | Phases 0–3 and the parallel PG 19 workstream |
 | [docs/postgres-fork.md](docs/postgres-fork.md) | Why and how we fork PostgreSQL and Neon: patch inventory, modification workflow, verification gates, extension sources |
 | [docs/pg19-dev-plan.md](docs/pg19-dev-plan.md) | Task-level PG 19 port plan (P/N/X/A/I/Q tasks, milestones M1–M4) |
-| [docs/neon/](docs/neon/) | Summaries of Neon's public docs (`postgres/`, `manage/`), with sources in `SOURCES.md` |
+| [docs/neon/](docs/neon/) | Summaries of Neon's public docs (`postgres/`, `manage/`, `storage/`), with sources in `SOURCES.md` |
 
 ## Workspace Layout: Sibling Repositories
 

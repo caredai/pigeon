@@ -16,7 +16,7 @@ Pigeon 是一个用 Go 编写的单区域、多租户 **Serverless PostgreSQL �
 | [docs/roadmap.zh-CN.md](docs/roadmap.zh-CN.md) | Phase 0–3，以及并行的 PG 19 工作流 |
 | [docs/postgres-fork.zh-CN.md](docs/postgres-fork.zh-CN.md) | 为什么以及如何 fork PostgreSQL 和 Neon：补丁清单、修改工作流、验证闸门、扩展来源 |
 | [docs/pg19-dev-plan.zh-CN.md](docs/pg19-dev-plan.zh-CN.md) | 任务级的 PG 19 移植计划（P/N/X/A/I/Q 任务，里程碑 M1–M4） |
-| [docs/neon/](docs/neon/) | Neon 公开文档的总结（`postgres/`、`manage/`），来源列在 `SOURCES.md` |
+| [docs/neon/](docs/neon/) | Neon 公开文档的总结（`postgres/`、`manage/`、`storage/`），来源列在 `SOURCES.md` |
 
 ## 工作区布局：同级仓库
 

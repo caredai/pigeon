@@ -12,9 +12,15 @@
 // (compose.yaml's default) it checks that the project's and the branch's
 // computes stream WAL to the safekeepers storage_controller placed their
 // timelines on, with its generation: Pigeon recorded them at timeline
-// creation and the compute spec took them from there. notify-attach is
-// exercised but not asserted: the pageserver address it reports is the
-// same as the fallback (--pageserver-url). TestSnapshots takes a snapshot
+// creation and the compute spec took them from there. TestPageserverMove
+// moves a running compute's tenant to compose.yaml's other pageserver
+// with the storage controller's migrate API and checks that the same
+// PostgreSQL instance switches to it (notify-attach, then apply_config)
+// and keeps reading and writing. TestProjectSuspension suspends a project
+// and checks that the proxy refuses new connections within seconds and
+// that the open session ends. TestPrewarm checks that a restarted compute
+// prewarms its LFC from the state the old one offloaded to
+// endpoint_storage. TestSnapshots takes a snapshot
 // of a root branch, writes more, restores it to a new branch
 // (detach_ancestor makes that timeline a root in storage) and onto the
 // root branch, checks that the backup branch keeps the later writes, and

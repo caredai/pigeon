@@ -348,7 +348,7 @@ services:
   # writes that file from the mounted template plus the token on every
   # start. NEON_AUTH_TOKEN is what it presents to the safekeepers
   # (pageserver/src/bin/pageserver.rs).
-  pageserver:
+  pageserver: &pageserver
     <<: *neon
     image: ${PAGESERVER_IMAGE:-${NEON_IMAGE:-neon:local}}
     depends_on:
@@ -378,6 +378,21 @@ services:
       - ./pageserver/pageserver.toml:/config/pageserver.toml:ro
       - ./pageserver/identity.toml:/data/.neon/identity.toml:ro
       - ./pageserver/metadata.json:/data/.neon/metadata.json:ro
+
+  # A second pageserver (node 2) in the same availability zone, so the
+  # storage controller can move tenants between pageservers (its
+  # optimizer, a drain, or PUT /control/v1/tenant/{shard}/migrate) and
+  # report each move to Pigeon's notify-attach hook, which reconfigures
+  # running computes (apply_config, architecture §5.1 item 2). The static
+  # topology does not use it.
+  pageserver2:
+    <<: *pageserver
+    volumes:
+      - pageserver2:/data/.neon
+      - storage-auth:/auth:ro
+      - ./pageserver/pageserver.toml:/config/pageserver.toml:ro
+      - ./pageserver2/identity.toml:/data/.neon/identity.toml:ro
+      - ./pageserver2/metadata.json:/data/.neon/metadata.json:ro
 
   # Three safekeepers, each in its own availability zone (local-1..3, as
   # storcon-init registers them): the storage controller places a timeline
@@ -528,6 +543,8 @@ services:
         condition: service_healthy
       pageserver:
         condition: service_started
+      pageserver2:
+        condition: service_started
       safekeeper1:
         condition: service_started
       safekeeper2:
@@ -625,6 +642,7 @@ volumes:
   metadb:
   rustfs:
   pageserver:
+  pageserver2:
   safekeeper1:
   safekeeper2:
   safekeeper3:

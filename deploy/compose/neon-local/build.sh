@@ -12,7 +12,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 ctx=$(mktemp -d)
 trap 'rm -rf "$ctx"' EXIT
 mkdir -p "$ctx/bin"
-for b in pageserver pagectl safekeeper storage_broker storage_controller proxy neon_local; do
+for b in pageserver pagectl safekeeper storage_broker storage_controller proxy endpoint_storage neon_local; do
   docker cp "$container:/build/cargo-target/release/$b" "$ctx/bin/$b"
 done
 for v in v19 v17; do

@@ -63,6 +63,20 @@ func MaxFileCacheBytes(b Bounds, l Limits) int64 {
 	return int64(math.Min(0.75*ram, (ram-256*miB)/1.1))
 }
 
+// FileCacheLimitBytes is the initial neon.file_cache_size_limit: the size
+// the vm-monitor gives the LFC at min_cu, by MaxFileCacheBytes's formula.
+// On NeonVM the vm-monitor resizes it with the compute (ALTER SYSTEM,
+// which overrides this); computes without one (the Docker runtime) keep
+// it. Without it the limit stays 0 and the LFC holds nothing, so there is
+// nothing to offload or prewarm either. Zero for fixed-size computes.
+func FileCacheLimitBytes(b Bounds, l Limits) int64 {
+	if b.IsFixedSize(l) {
+		return 0
+	}
+	ram := float64(b.Min.RAMBytes())
+	return max(0, int64(math.Min(0.75*ram, (ram-256*miB)/1.1)))
+}
+
 // TempDiskBytes sizes a compute's local disk (LFC and temp files):
 // max(20 GiB, 15 GiB × max_cu).
 func TempDiskBytes(b Bounds) int64 {
@@ -105,6 +119,7 @@ func PostgresSettings(b Bounds, l Limits) map[string]string {
 	}
 	if lfc := MaxFileCacheBytes(b, l); lfc > 0 {
 		s["neon.max_file_cache_size"] = strconv.FormatInt(lfc/miB, 10) + "MB"
+		s["neon.file_cache_size_limit"] = strconv.FormatInt(FileCacheLimitBytes(b, l)/miB, 10) + "MB"
 	} else {
 		s["neon.max_file_cache_size"] = "0"
 		s["huge_pages"] = "on"

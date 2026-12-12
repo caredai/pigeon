@@ -36,7 +36,7 @@
 # which is the builder's call, not this file's:
 #
 #   Storage binaries (storage_broker, storage_controller, pageserver,
-#   safekeeper, proxy), one image. If the local build container
+#   safekeeper, proxy, endpoint_storage), one image. If the local build container
 #   (AGENTS.md) already built them, package those (no compilation):
 #     deploy/compose/neon-local/build.sh
 #   or build everything from source; build-tools:pinned-bookworm must exist:
@@ -53,7 +53,9 @@
 #
 #   NEON_IMAGE                (neon:local) every storage service and the proxy
 #   STORAGE_BROKER_IMAGE, STORAGE_CONTROLLER_IMAGE, PAGESERVER_IMAGE,
-#   SAFEKEEPER_IMAGE, PROXY_IMAGE  (NEON_IMAGE) one service each
+#   SAFEKEEPER_IMAGE, PROXY_IMAGE, ENDPOINT_STORAGE_IMAGE  (NEON_IMAGE) one
+#                             service each
+#   LFC_OFFLOAD_INTERVAL      (15s) how often primaries save their LFC state
 #   COMPUTE_TAG               (local) tag of pigeon/compute-node-v19
 #   COMPUTE_IMAGE             (pigeon/compute-node-v19:$COMPUTE_TAG) the whole
 #                             compute image name; Pigeon starts one container
@@ -492,6 +494,24 @@ services:
     ports:
       - "127.0.0.1:${PROXY_PORT:-5432}:4432"
 
+  # LFC state offload and prewarm for primaries (architecture §4.4). It
+  # checks the EdDSA tokens Pigeon puts in compute specs against Pigeon's
+  # public key and keeps the state in RustFS under /endpoint_storage/.
+  # Computes reach it at endpoint_storage:51243 (PIGEON_ENDPOINT_STORAGE_ADDR).
+  endpoint_storage:
+    <<: *neon
+    image: ${ENDPOINT_STORAGE_IMAGE:-${NEON_IMAGE:-neon:local}}
+    depends_on:
+      rustfs-init:
+        condition: service_completed_successfully
+      auth-init:
+        condition: service_completed_successfully
+    command:
+      - endpoint_storage
+      - '--config={"listen":"0.0.0.0:51243","pemfile":"/auth/public.pem","type":"AwsS3","bucket_name":"neon","bucket_region":"us-east-1","prefix_in_bucket":"/endpoint_storage/","endpoint":"http://rustfs:9000"}'
+    volumes:
+      - storage-auth:/auth:ro
+
   pigeon:
     build:
       context: ../..
@@ -516,6 +536,8 @@ services:
         condition: service_started
       storcon-init:
         condition: service_completed_successfully
+      endpoint_storage:
+        condition: service_started
     command: ["serve"]
     environment:
       PIGEON_ROLE: all
@@ -544,6 +566,11 @@ services:
       # A tenant-scoped storage token in every compute spec; compute_ctl
       # passes it to PostgreSQL as NEON_AUTH_TOKEN.
       PIGEON_STORAGE_AUTH: "true"
+      # Primaries save their LFC state to endpoint_storage and prewarm
+      # from it on start. A short interval so the end-to-end test sees an
+      # offload within a minute.
+      PIGEON_ENDPOINT_STORAGE_ADDR: endpoint_storage:51243
+      PIGEON_LFC_OFFLOAD_INTERVAL: ${LFC_OFFLOAD_INTERVAL:-15s}
       # Seals stored secrets (telemetry export headers, the Data API's role
       # passwords). A fixed development key: never use it elsewhere.
       PIGEON_SECRETS_KEY: ${PIGEON_SECRETS_KEY:-cGlnZW9uLWRldi1zZWNyZXRzLWtleS0zMi1ieXRlcyE=}

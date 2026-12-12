@@ -135,13 +135,18 @@ func TestPostgresSettings(t *testing.T) {
 	if s["maintenance_work_mem"] != "65536kB" {
 		t.Errorf("maintenance_work_mem = %s", s["maintenance_work_mem"])
 	}
+	// 0.25 CU has 1 GiB: min(768, (1024 - 256) / 1.1) MB.
+	if s["neon.file_cache_size_limit"] != "698MB" {
+		t.Errorf("neon.file_cache_size_limit = %s", s["neon.file_cache_size_limit"])
+	}
 	for name := range s {
-		if name != "maintenance_work_mem" && !RequiresRestart(name) {
+		// Both reload; the vm-monitor changes the LFC limit at run time.
+		if name != "maintenance_work_mem" && name != "neon.file_cache_size_limit" && !RequiresRestart(name) {
 			t.Errorf("%s is CU-derived but not restart-required", name)
 		}
 	}
 	f := PostgresSettings(Bounds{32, 32}, l)
-	if f["huge_pages"] != "on" || f["neon.max_file_cache_size"] != "0" {
+	if f["huge_pages"] != "on" || f["neon.max_file_cache_size"] != "0" || f["neon.file_cache_size_limit"] != "" {
 		t.Errorf("fixed-size settings = %v", f)
 	}
 	if RequiresRestart("work_mem") {

@@ -7,10 +7,11 @@ import (
 	"testing"
 	"time"
 
-	endpointv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/endpoint/v1"
-	projectv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
+
+	endpointv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/endpoint/v1"
+	projectv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1"
 )
 
 // TestPrewarm checks LFC offload and prewarm through endpoint_storage

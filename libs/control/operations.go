@@ -198,6 +198,9 @@ func (c *Computes) handleRestartCompute(ctx context.Context, op core.Operation) 
 					"endpoint_id", ep.ID, "compute_id", old.ComputeID, "err", err)
 			}
 		}
+		// The old address is gone: wake-ups from here on wait for the new
+		// compute.
+		c.computeGone(ctx, ep.ID)
 	case core.ComputeRestarting:
 	case core.ComputeStarting:
 		return fmt.Errorf("control: endpoint %s is starting; restart_compute waits until it is active", ep.ID)
@@ -281,6 +284,7 @@ func (c *Computes) suspend(ctx context.Context, ep core.Endpoint) error {
 	if err := c.runtime.StopCompute(ctx, ep.ID); err != nil {
 		return err
 	}
+	c.computeGone(ctx, ep.ID)
 	from := ep.Generation
 	if _, err := ep.Transition(core.ComputeIdle, "", now()); err != nil {
 		return core.FailOperation(err)
@@ -293,6 +297,16 @@ func (c *Computes) suspend(ctx context.Context, ep core.Endpoint) error {
 		return fmt.Errorf("control: endpoint %s changed while suspending; retrying", ep.ID)
 	}
 	return nil
+}
+
+// computeGone tells the proxies that the endpoint's compute stopped or is
+// being replaced, so the next connection calls wake_compute instead of the
+// cached address (the proxy drops its wake_compute answers for an endpoint
+// on /endpoint_settings_update, caredai/neon proxy/src/redis/notifications.rs).
+func (c *Computes) computeGone(ctx context.Context, endpointID string) {
+	if c.cfg.Invalidator != nil {
+		c.cfg.Invalidator.Invalidate(ctx, core.EndpointChanged(endpointID))
+	}
 }
 
 func (c *Computes) casEndpoint(ctx context.Context, ep *core.Endpoint, from uint64) (bool, error) {

@@ -13,7 +13,10 @@ import (
 // proxy/src/util.rs), checked at neon 9df141174 on 2026-12-07. A message is
 // {"topic": "<topic>", "data": "<JSON object as a string>"}; unknown topics
 // and extra fields are ignored. The proxy applies each message again after
-// 20 s (INVALIDATION_LAG) to catch answers it was caching meanwhile.
+// 20 s (INVALIDATION_LAG) to catch answers it was caching meanwhile. In
+// caredai/neon (6fec1f22b, 2026-12-12) the endpoint and project topics
+// also drop the proxy's cached wake_compute answers for those endpoints,
+// which Pigeon relies on when it stops or replaces a compute.
 const (
 	// ProxyChannel is the pub/sub channel the proxy subscribes to.
 	ProxyChannel = "neondb-proxy-ws-updates"

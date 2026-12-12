@@ -49,6 +49,10 @@ type ComputeConfigurer func(ctx context.Context, c core.ComputeInstance, cc Comp
 
 // ComputesConfig configures Computes.
 type ComputesConfig struct {
+	// Invalidator, if set, is told when a compute stops or is replaced
+	// (suspend, restart), so the proxies drop the address they cached for
+	// it instead of dialing it until their connect timeout.
+	Invalidator core.CacheInvalidator
 	// ComputeLimits are the technical CU rules; zero means
 	// computeplan.DefaultLimits.
 	ComputeLimits computeplan.Limits
@@ -585,6 +589,10 @@ func (c *Computes) transition(ctx context.Context, ep core.Endpoint, next core.C
 		ok, err = tx.TransitionEndpoint(ctx, &ep, from)
 		return err
 	})
+	if ok && err == nil && next == core.ComputeFailed {
+		// The reaper replaces it; until then wake-ups must not get its address.
+		c.computeGone(ctx, ep.ID)
+	}
 	return ok, err
 }
 

@@ -499,10 +499,11 @@ services:
       - --tls-cert=/certs/tls.crt
       - --redis-auth-type=plain
       - --redis-plain=redis://valkey:6379
-      # Forget wake_compute answers before a compute can be suspended for
-      # idleness (shortest suspend timeout: 60 s); otherwise the first
-      # connection after a suspend dials the old address and waits for the
-      # proxy's 2 s connect timeout (architecture §4.4).
+      # Pigeon tells the proxy to drop an endpoint's wake_compute answer
+      # when it stops or replaces the compute; the idle TTL, below the
+      # shortest suspend timeout (60 s), covers a lost notification.
+      # Otherwise the next connection dials the old address and waits for
+      # the proxy's 2 s connect timeout (architecture §4.4).
       - --wake-compute-cache=size=4000,idle_ttl=45s
     volumes:
       - proxy-certs:/certs:ro

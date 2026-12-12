@@ -170,10 +170,12 @@ proxy:
   valkey:
     enabled: true
   meteringInterval: 1m
-  # Cache of wake_compute answers (--wake-compute-cache). Keep idle_ttl below
-  # Pigeon's shortest suspend timeout (60 s): an answer the proxy still holds
-  # after the compute was suspended makes the next connection dial the old
-  # address and wait for the 2 s connect timeout before it wakes again.
+  # Cache of wake_compute answers (--wake-compute-cache). Pigeon tells the
+  # proxies through Valkey to drop an endpoint's answer when it stops or
+  # replaces its compute; idle_ttl, below Pigeon's shortest suspend timeout
+  # (60 s), is the fallback for a lost notification. A stale answer makes
+  # the next connection dial the old address and wait for the 2 s connect
+  # timeout before it wakes again.
   wakeComputeCache: size=4000,idle_ttl=45s
   extraArgs: []
   service:

@@ -89,6 +89,14 @@ func TestPrewarm(t *testing.T) {
 
 	// Two offload intervals: at least one offload after the read.
 	time.Sleep(2*offload + 5*time.Second)
+	// A connection right before the restart leaves the old address in the
+	// proxy's wake_compute cache.
+	warm, _ := s.conn(ctx, t, statsURI)
+	var before string
+	if err := warm.QueryRow(ctx, "SELECT inet_server_addr()::text").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	_ = warm.Close(ctx)
 	res, err := s.endpoints.RestartEndpoint(ctx, endpointv1.RestartEndpointRequest_builder{
 		ProjectId: proto.String(projectID), EndpointId: proto.String(epID),
 	}.Build())
@@ -102,8 +110,19 @@ func TestPrewarm(t *testing.T) {
 		t.Fatalf("restart operations: %v", err)
 	}
 
-	// The new compute loads the saved state on start.
-	c, _ = s.conn(ctx, t, statsURI)
+	// The new compute loads the saved state on start. The first connection
+	// goes straight to it: restart_compute told the proxy to drop the old
+	// compute's cached address, which would otherwise cost the proxy's 2 s
+	// connect timeout.
+	c, took := s.conn(ctx, t, statsURI)
+	var after string
+	if err := c.QueryRow(ctx, "SELECT inet_server_addr()::text").Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("first connection after the restart took %v; compute address %s, was %s", took, after, before)
+	if took > maxStaleFree {
+		t.Errorf("the first connection after the restart took %v (limit %v): the proxy dialed the old compute", took, maxStaleFree)
+	}
 	defer func() { _ = c.Close(context.Background()) }()
 	var restarted string
 	if err := c.QueryRow(ctx, "SELECT pg_postmaster_start_time()::text").Scan(&restarted); err != nil {

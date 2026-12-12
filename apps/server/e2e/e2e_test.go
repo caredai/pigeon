@@ -50,6 +50,11 @@ const suspendTimeout = 60 * time.Second
 // that timeout on top.
 const maxColdWake = 2 * time.Second
 
+// maxStaleFree is the most a connection to a running compute may take: a
+// proxy that dials a stopped compute's cached address waits its 2 s
+// connect timeout first.
+const maxStaleFree = time.Second
+
 func env(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v

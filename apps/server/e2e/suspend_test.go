@@ -143,5 +143,12 @@ func TestProjectSuspension(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Logf("connections accepted again %v after lifting the suspension", time.Since(resumed))
+	back := time.Since(resumed)
+	t.Logf("connections accepted again %v after lifting the suspension", back)
+	// The project update tells the proxy to drop the endpoint's cached
+	// address, so the wake-up is a plain cold start, without the proxy's
+	// 2 s connect timeout against the suspended compute.
+	if back > maxColdWake {
+		t.Errorf("resumed after %v, more than %v", back, maxColdWake)
+	}
 }

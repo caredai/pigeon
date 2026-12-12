@@ -2,6 +2,7 @@ package control_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -108,5 +109,37 @@ func TestInvalidationsAfterCommit(t *testing.T) {
 	}
 	if got := inv.take(); !slices.Equal(got, []core.Invalidation{core.ProjectChanged(pid)}) {
 		t.Fatalf("delete project: %v", got)
+	}
+}
+
+// TestComputeGoneInvalidations checks that stopping or replacing a compute
+// tells the proxies to drop its cached address: suspend_compute after the
+// runtime stopped it, restart_compute once the old one is terminated.
+func TestComputeGoneInvalidations(t *testing.T) {
+	inv := &recordingInvalidator{}
+	e := newComputeEnv(t, func(c *control.ComputesConfig) { c.Invalidator = inv })
+	id := e.newProject(t).Endpoint.ID
+	want := []core.Invalidation{core.EndpointChanged(id)}
+
+	if err := runOp(t, e, core.ActionStartCompute, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := inv.take(); len(got) != 0 {
+		t.Errorf("start: %v", got)
+	}
+	if err := runOp(t, e, core.ActionRestartCompute, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := inv.take(); !slices.Equal(got, want) {
+		t.Errorf("restart: %v, want %v", got, want)
+	}
+	if err := runOp(t, e, core.ActionSuspendCompute, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := inv.take(); !slices.Equal(got, want) {
+		t.Errorf("suspend: %v, want %v", got, want)
+	}
+	if _, err := e.rt.InspectCompute(context.Background(), id); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("compute after suspend: %v", err)
 	}
 }

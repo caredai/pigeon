@@ -280,6 +280,13 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 	if err != nil {
 		return nil, err
 	}
+	// Every role gets the invalidator: the worker stops and replaces
+	// computes, and the proxies must drop the addresses they cached for
+	// them (architecture §4.4). Only the api keeps the access cache.
+	accessCache, invalidator, err := cacheFor(cfg, pool, p, log)
+	if err != nil {
+		return nil, err
+	}
 	computes := control.NewComputes(coreStore, runtime, control.ComputesConfig{
 		SpecURL: cfg.SpecURL,
 		// The runtime defaults to the same image; naming it here records
@@ -301,21 +308,13 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		SchemaLoad:    schemaload.Loader{},
 		RoleSecret:    roleSecret,
 		Anonymizer:    anonymize.Engine{},
+		Invalidator:   invalidator,
 
 		LogsExportHost: cfg.TenantTelemetry.LogsExportHost,
 		DataAPI:        computesDataAPI(cfg, dataAPIRT),
 	})
 
-	var (
-		svc         *control.Service
-		invalidator *cache.Invalidator
-		accessCache *cache.AccessCache[control.AccessControl]
-	)
-	if cfg.Role.servesAPI() {
-		if accessCache, invalidator, err = cacheFor(cfg, pool, p, log); err != nil {
-			return nil, err
-		}
-	}
+	var svc *control.Service
 	if cfg.Role.runsWorkers() {
 		if err := jobs.Migrate(ctx, pool, cfg.RiverSchema); err != nil {
 			return nil, err
@@ -638,7 +637,7 @@ func roleSecret() (string, string, error) {
 func cacheFor(cfg Config, pool *pgxpool.Pool, p *process, log *slog.Logger) (*cache.AccessCache[control.AccessControl], *cache.Invalidator, error) {
 	var targets []cache.Target
 	var ac *cache.AccessCache[control.AccessControl]
-	if cfg.Cache.Size > 0 {
+	if cfg.Cache.Size > 0 && cfg.Role.servesAPI() {
 		ac = cache.NewAccessCache[control.AccessControl](cfg.Cache.Size, cfg.Cache.TTL, nil)
 		targets = append(targets, ac)
 	}

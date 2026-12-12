@@ -93,7 +93,7 @@
 - 冷启动：20 个并发连接连向已挂起的 Endpoint，全部在约 0.35 s 内连上，此前为 2.4 s。2.4 s 中的大部分来自 Proxy 的 `wake_compute` 缓存：在 4 分钟空闲 TTL 内它一直返回已挂起 Compute 的旧地址，Proxy 固定的 2 s 连接超时耗尽后才重新唤醒。compose 与 Helm Chart 现在把 `--wake-compute-cache` 的空闲 TTL 设为 45 s，低于最短挂起超时（60 s）；容器运行后 Pigeon 每 20 ms 探测一次 `compute_ctl`。其余时间是 Docker（创建并启动容器 100–170 ms）和 `compute_ctl`（约 140 ms，其中 basebackup 75 ms）。端到端测试在唤醒超过 2 s 时失败（`maxColdWake`）；NeonVM 上的 p99 目标待能在其上测量后确定。
 - 冻结：`TestProjectSuspension`（`apps/server/e2e`）在有两个打开连接时冻结项目。`UpdateProject` 返回后 12 ms Proxy 即拒绝新连接（上限 5 s），已打开的会话被断开，`suspend_project` 用时 0.43 s。
 - 滚动重启：`TestRollingRestart`（`apps/server/internal/app`）把两个 `api` 副本放在一个 TCP 负载均衡器后面（Proxy 经 Kubernetes Service 访问它们时即如此），按 Chart 的方式（`/readyz` 失败、preStop 延迟、优雅关闭）依次重启，同时 8 个长连接客户端调用 `get_endpoint_access_control` 和 `wake_compute`。六次运行每次 13,000–19,000 次调用，无一失败；去掉 preStop 延迟则测试失败，因此它能发现排空出错。
-- 未解决：非空闲挂起的停止（项目冻结、`restart_compute`）之后，45 s TTL 内的连接仍可能拿到旧地址并付出 2 s 超时（`TestProjectSuspension` 中恢复用了 2.35 s）。Proxy 的 Redis 通知只失效其访问控制缓存，不失效 `wake_compute` 条目；要解决需要修改 `../neon` 中的 Proxy。
+- 其他停止后的旧地址：非空闲挂起的停止（项目冻结、`restart_compute`）之后，45 s TTL 内的连接会拿到旧地址并付出 2 s 超时（`TestProjectSuspension` 中恢复用了 2.35 s），因为 Proxy 的 Redis 通知只失效其访问控制缓存。2026-12-12 已修复：`caredai/neon` `6fec1f22b` 中 Proxy 在收到 `/endpoint_settings_update` 和 `/project_settings_update` 时也丢弃 `wake_compute` 应答；Pigeon 在停止或替换 Compute 时（挂起、重启、Compute 失败）都发送 endpoint 通知，worker 进程也会发送。现在恢复用时 0.32–0.47 s，`TestProjectSuspension` 在超过 2 s 时失败。45 s TTL 保留，作为通知丢失时的兜底。
 
 ### Phase 2 — 高级分支编排、计量推送与运维生命周期
 

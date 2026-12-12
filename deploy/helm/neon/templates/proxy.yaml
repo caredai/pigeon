@@ -50,6 +50,7 @@ spec:
             {{- end }}
             - --tls-key=/certs/tls.key
             - --tls-cert=/certs/tls.crt
+            - --wake-compute-cache={{ $px.wakeComputeCache }}
             {{- if $px.valkey.enabled }}
             - --redis-auth-type=plain
             - --redis-plain=$(REDIS_URL)

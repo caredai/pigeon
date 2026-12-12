@@ -82,6 +82,12 @@ type ComputesConfig struct {
 	// PollInterval is how often a wake-up checks the compute; default
 	// 100 ms. apply_config checks a resize as often.
 	PollInterval time.Duration
+	// ProbeInterval is how often a wake-up asks Probe again once the
+	// runtime reports the compute running, between runtime checks every
+	// PollInterval; default 20 ms. compute_ctl finishes its start about
+	// then, so a short interval keeps the wait after it small (it was
+	// half of PollInterval on average, 2026-12-12).
+	ProbeInterval time.Duration
 	// MaskingBounds is the fixed size of an anonymized branch's masking
 	// compute; zero means TimeTravelBounds.
 	MaskingBounds computeplan.Bounds
@@ -142,6 +148,9 @@ func NewComputes(store core.Store, runtime core.ComputeRuntime, cfg ComputesConf
 	}
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = 100 * time.Millisecond
+	}
+	if cfg.ProbeInterval <= 0 || cfg.ProbeInterval > cfg.PollInterval {
+		cfg.ProbeInterval = min(20*time.Millisecond, cfg.PollInterval)
 	}
 	if cfg.ResizeTimeout == 0 {
 		cfg.ResizeTimeout = 2 * time.Minute
@@ -651,9 +660,9 @@ func (c *Computes) waitReady(ctx context.Context, ep core.Endpoint, inst core.Co
 // accepts connections. failed reports that the compute exited or its
 // probe failed, so it will not become ready.
 func (c *Computes) pollReady(ctx context.Context, key, computeID string, inst core.ComputeInstance) (_ core.ComputeInstance, failed bool, _ error) {
-	tick := time.NewTicker(c.cfg.PollInterval)
-	defer tick.Stop()
+	inspected := time.Now()
 	for {
+		wait := c.cfg.PollInterval
 		switch inst.Phase {
 		case core.ComputePhaseFailed, core.ComputePhaseSucceeded:
 			if inst.ComputeID == computeID {
@@ -671,18 +680,27 @@ func (c *Computes) pollReady(ctx context.Context, key, computeID string, inst co
 				if ready {
 					return inst, false, nil
 				}
+				// Running but not ready: ask the probe again soon, and the
+				// runtime only every PollInterval.
+				wait = c.cfg.ProbeInterval
 			}
 		}
+		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			t.Stop()
 			return inst, false, fmt.Errorf("%w: compute %s: %w", ErrComputeNotReady, computeID, ctx.Err())
-		case <-tick.C:
+		case <-t.C:
+		}
+		if time.Since(inspected) < c.cfg.PollInterval && wait < c.cfg.PollInterval {
+			continue
 		}
 		var err error
 		inst, err = c.runtime.InspectCompute(ctx, key)
 		if err != nil && !errors.Is(err, core.ErrNotFound) {
 			return inst, false, fmt.Errorf("%w: inspect %s: %w", ErrComputeNotReady, key, err)
 		}
+		inspected = time.Now()
 	}
 }
 

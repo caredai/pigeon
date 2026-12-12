@@ -482,6 +482,11 @@ services:
       - --tls-cert=/certs/tls.crt
       - --redis-auth-type=plain
       - --redis-plain=redis://valkey:6379
+      # Forget wake_compute answers before a compute can be suspended for
+      # idleness (shortest suspend timeout: 60 s); otherwise the first
+      # connection after a suspend dials the old address and waits for the
+      # proxy's 2 s connect timeout (architecture §4.4).
+      - --wake-compute-cache=size=4000,idle_ttl=45s
     volumes:
       - proxy-certs:/certs:ro
     ports:

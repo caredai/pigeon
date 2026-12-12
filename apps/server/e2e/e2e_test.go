@@ -44,6 +44,12 @@ const EnvE2E = "PIGEON_TEST_E2E"
 // (computeplan.MinSuspendSeconds).
 const suspendTimeout = 60 * time.Second
 
+// maxColdWake bounds the slowest of the concurrent connections that wake a
+// suspended compute. It is the proxy's connect timeout: compose wakes in
+// about 0.35 s (2026-12-12), and a stale wake_compute cache entry costs
+// that timeout on top.
+const maxColdWake = 2 * time.Second
+
 func env(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -389,6 +395,13 @@ func (s *stack) concurrentWake(ctx context.Context, t *testing.T, uri, epID stri
 		t.Errorf("connections landed on %d PostgreSQL instances: %v", len(starts), starts)
 	}
 	t.Logf("%d concurrent connections woke the compute: fastest %v, slowest %v", n, slices.Min(took), slices.Max(took))
+	// The proxy's connect timeout is 2 s. A wake-up that took longer
+	// almost always means the proxy dialed the suspended compute's old
+	// address from its wake_compute cache first (--wake-compute-cache
+	// idle_ttl must stay below the suspend timeout).
+	if slowest := slices.Max(took); slowest > maxColdWake {
+		t.Errorf("cold wake-up took %v, more than %v", slowest, maxColdWake)
+	}
 
 	evs, err := dockertest.ContainerEvents(ctx, since, time.Now(), "neon/endpoint-id="+epID)
 	if err != nil {

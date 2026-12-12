@@ -170,6 +170,11 @@ proxy:
   valkey:
     enabled: true
   meteringInterval: 1m
+  # Cache of wake_compute answers (--wake-compute-cache). Keep idle_ttl below
+  # Pigeon's shortest suspend timeout (60 s): an answer the proxy still holds
+  # after the compute was suspended makes the next connection dial the old
+  # address and wait for the 2 s connect timeout before it wakes again.
+  wakeComputeCache: size=4000,idle_ttl=45s
   extraArgs: []
   service:
     # L4: the proxy terminates TLS itself and routes by SNI.

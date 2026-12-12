@@ -493,7 +493,15 @@ func TestBackupSchedules(t *testing.T) {
 	pid, main := e.res.Project.ID, e.res.Branch
 	dev := e.branch(t, "dev", "", 0)
 	daily := control.BackupScheduleEntry{Frequency: core.BackupDaily, Hour: 3, Retention: 7 * 24 * time.Hour}
-	weekly := control.BackupScheduleEntry{Frequency: core.BackupWeekly, Hour: 4, Weekday: 7, Retention: 30 * 24 * time.Hour}
+	// The weekly slot falls three days from today, after the steps below
+	// that run the sweeper; a fixed weekday made "next day" see it due
+	// as well on some days of the week.
+	weekday := (time.Now().UTC().Weekday() + 3) % 7
+	isoWeekday := int(weekday)
+	if isoWeekday == 0 {
+		isoWeekday = 7
+	}
+	weekly := control.BackupScheduleEntry{Frequency: core.BackupWeekly, Hour: 4, Weekday: isoWeekday, Retention: 30 * 24 * time.Hour}
 	for name, tc := range map[string]struct {
 		branch  string
 		entries []control.BackupScheduleEntry
@@ -513,7 +521,7 @@ func TestBackupSchedules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ss) != 2 || ss[0].Frequency != core.BackupDaily || ss[1].NextAt.Weekday() != time.Sunday || ss[1].NextAt.Hour() != 4 {
+	if len(ss) != 2 || ss[0].Frequency != core.BackupDaily || ss[1].NextAt.Weekday() != weekday || ss[1].NextAt.Hour() != 4 {
 		t.Fatalf("schedule %+v", ss)
 	}
 	got, err := e.svc.GetBackupSchedule(ctx, pid, main.ID)

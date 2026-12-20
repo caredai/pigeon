@@ -238,7 +238,17 @@ def run_one_round(
         metrics["pgbench_simple_update_tps"] = round(parse_pgbench_tps(r_upd.stdout), 2)
         print(f"  pgbench simple-update: {metrics['pgbench_simple_update_tps']:.2f} TPS", flush=True)
 
-        # 3. pgbench select-only (-S)
+        # 3. pgbench select-only (-S) with brief warmup to avoid post-update jitter
+        run_cmd(
+            [
+                pgbench_bin(pg_distrib, ver),
+                "-h", "127.0.0.1", "-p", str(port), "-U", "cloud_admin",
+                "-c", str(pgbench_clients), "-j", str(min(4, pgbench_clients)),
+                "-T", "5", "-S", "postgres",
+            ],
+            env=env,
+            run_as=run_as,
+        )
         r_sel = run_cmd(
             [
                 pgbench_bin(pg_distrib, ver),
@@ -393,7 +403,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dist-dir", type=pathlib.Path, default=pathlib.Path("/content/pigeon-bench/dist"))
     ap.add_argument("--out-dir", type=pathlib.Path, default=pathlib.Path("/content/pigeon-bench/results"))
-    ap.add_argument("--work-dir", type=pathlib.Path, default=pathlib.Path("/content/pigeon-bench/runs"))
+    ap.add_argument("--work-dir", type=pathlib.Path, default=None, help="Directory for ephemeral neon_local repos (defaults to /dev/shm/pigeon-bench-runs if >= 8 GiB free, else /content/pigeon-bench/runs)")
     ap.add_argument("--rounds", type=int, default=3, help="Number of alternating rounds per version")
     ap.add_argument("--port", type=int, default=55432)
     ap.add_argument("--pgbench-scale", type=int, default=50)
@@ -405,6 +415,13 @@ def main() -> None:
     ap.add_argument("--run-as", default="neon")
     ap.add_argument("--gate-pct", type=float, default=5.0)
     args = ap.parse_args()
+
+    if args.work_dir is None:
+        shm = pathlib.Path("/dev/shm")
+        if shm.is_dir() and shutil.disk_usage(shm).free >= 8 * 1024**3:
+            args.work_dir = shm / "pigeon-bench-runs"
+        else:
+            args.work_dir = pathlib.Path("/content/pigeon-bench/runs")
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     args.work_dir.mkdir(parents=True, exist_ok=True)

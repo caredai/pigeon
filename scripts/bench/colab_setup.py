@@ -140,7 +140,7 @@ def clone_sources(work_dir: pathlib.Path, neon_repo: str, pg_repo: str, neon_ref
     return neon_dir
 
 
-def build_all(neon_dir: pathlib.Path, env: dict[str, str]) -> None:
+def build_all(neon_dir: pathlib.Path, env: dict[str, str], *, testing: bool = False) -> None:
     nproc = str(os.cpu_count() or 4)
     pg_install = neon_dir / "pg_install"
     env = env.copy()
@@ -153,6 +153,8 @@ def build_all(neon_dir: pathlib.Path, env: dict[str, str]) -> None:
 
     # 2. Build the required Rust binaries, plus communicator staticlib for neon-pg-ext.
     cargo_cmd = ["cargo", "build", "--release", "--locked"]
+    if testing:
+        cargo_cmd.extend(["--features", "testing"])
     for b in CARGO_BINS:
         cargo_cmd.extend(["--bin", b])
     run(cargo_cmd, cwd=neon_dir, env=env)
@@ -216,6 +218,11 @@ def main() -> None:
         default=None,
         help="Optional Google Drive directory (e.g. /content/drive/MyDrive/pigeon-lab) to cache/restore prebuilt binaries",
     )
+    ap.add_argument(
+        "--testing",
+        action="store_true",
+        help="Build Rust binaries with `--features testing` (needed for test_runner/regress)",
+    )
     args = ap.parse_args()
 
     work_dir = args.work_dir
@@ -237,7 +244,7 @@ def main() -> None:
     else:
         env = install_rust(work_dir / "cargo", work_dir / "rustup")
         neon_dir = clone_sources(work_dir, args.neon_repo, args.pg_repo, args.neon_ref)
-        build_all(neon_dir, env)
+        build_all(neon_dir, env, testing=args.testing)
         stage_dist(neon_dir, dist_dir)
         if cache_archive:
             cache_archive.parent.mkdir(parents=True, exist_ok=True)

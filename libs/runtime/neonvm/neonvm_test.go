@@ -129,7 +129,7 @@ func TestAutoscaledVirtualMachine(t *testing.T) {
 		"spec.guest.rootDisk.image":          "pigeon/vm-compute-node-v19:test",
 		"spec.enableAcceleration":            "true",
 		"spec.disks":                         `[{"emptyDisk":{"enableQuotas":true,"size":"32212254720"},"mountPath":"/var/db/postgres/compute","name":"pgdata"}]`,
-		"spec.guest.args":                    `["--pgdata","/var/db/postgres/compute/pgdata","--connstr","postgresql://cloud_admin@localhost:5432/postgres","--pgbin","/usr/local/bin/postgres","--compute-id","c1","--control-plane-uri","http://pigeon:8080","--set-disk-quota-for-fs","/var/db/postgres/compute"]`,
+		"spec.guest.args":                    `["--pgdata","/var/db/postgres/compute/pgdata","--connstr","postgresql://cloud_admin@127.0.0.1:5432/postgres","--pgbin","/usr/local/bin/postgres","--compute-id","c1","--control-plane-uri","http://pigeon:8080","--set-disk-quota-for-fs","/var/db/postgres/compute"]`,
 		"spec.terminationGracePeriodSeconds": "10",
 	} {
 		if got := str(t, vm, splitPath(path)...); got != want {

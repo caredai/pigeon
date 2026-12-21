@@ -581,7 +581,7 @@ func (r *Runtime) address(u *unstructured.Unstructured) string {
 func (r *Runtime) computeCtlArgs(c core.ComputeLaunch) []any {
 	args := []any{
 		"--pgdata", pgdataPath,
-		"--connstr", fmt.Sprintf("postgresql://cloud_admin@localhost:%d/postgres", PostgresPort),
+		"--connstr", fmt.Sprintf("postgresql://cloud_admin@127.0.0.1:%d/postgres", PostgresPort),
 		"--pgbin", postgresPath,
 		"--compute-id", c.ComputeID,
 		"--control-plane-uri", c.SpecURL,

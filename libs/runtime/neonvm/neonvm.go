@@ -73,10 +73,14 @@ const (
 	DefaultTerminationGrace = 10 * time.Second
 )
 
-// Paths inside the compute image.
+// Paths inside the compute image (neon compute/vm-image-spec-bookworm.yaml).
+// The emptyDisk is mounted at pgdataMountPath; compute_ctl recreates
+// --pgdata with remove_dir_all + create_dir, so --pgdata must be a
+// subdirectory inside the mountpoint rather than the mountpoint itself.
 const (
-	postgresPath = "/usr/local/bin/postgres"
-	pgdataPath   = "/var/db/postgres/compute"
+	postgresPath    = "/usr/local/bin/postgres"
+	pgdataMountPath = "/var/db/postgres/compute"
+	pgdataPath      = "/var/db/postgres/compute/pgdata"
 )
 
 // memorySlotSize is the size of one NeonVM memory slot. A quarter CU (the
@@ -359,7 +363,7 @@ func (r *Runtime) virtualMachine(c core.ComputeLaunch, name string) (*unstructur
 		// quota compute_ctl sets (--set-disk-quota-for-fs).
 		"disks": []any{map[string]any{
 			"name":      "pgdata",
-			"mountPath": pgdataPath,
+			"mountPath": pgdataMountPath,
 			"emptyDisk": map[string]any{
 				"size":         strconv.FormatInt(computeplan.TempDiskBytes(b), 10),
 				"enableQuotas": true,
@@ -581,7 +585,7 @@ func (r *Runtime) computeCtlArgs(c core.ComputeLaunch) []any {
 		"--pgbin", postgresPath,
 		"--compute-id", c.ComputeID,
 		"--control-plane-uri", c.SpecURL,
-		"--set-disk-quota-for-fs", pgdataPath,
+		"--set-disk-quota-for-fs", pgdataMountPath,
 	}
 	if r.cfg.RemoteExtBaseURL != "" {
 		args = append(args, "--remote-ext-base-url", r.cfg.RemoteExtBaseURL)

@@ -84,7 +84,7 @@ kubectl -n kube-system label configmap autoscaler-agent-config \
   app.kubernetes.io/managed-by=Helm --overwrite
 helm upgrade --install neon "$ROOT/deploy/helm/neon" -n neon \
   -f "$HERE/values-neon.yaml" --set image.tag="$NEON_TAG" \
-  ${NEON_EXTRA_VALUES:+-f "$NEON_EXTRA_VALUES"} --wait --timeout 15m
+  ${NEON_EXTRA_VALUES:+-f "$NEON_EXTRA_VALUES"} --force-conflicts --wait --timeout 15m
 kubectl -n kube-system rollout restart daemonset/autoscaler-agent
 
 # --- Pigeon --------------------------------------------------------------

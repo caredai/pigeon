@@ -1,0 +1,66 @@
+# neon chart values for the single-host k3d test cluster
+# (deploy/k3d/README.md): release "neon" in namespace "neon". install.sh
+# sets image.tag.
+image:
+  repository: ghcr.io/caredai/neon
+  tag: ""
+  pullPolicy: IfNotPresent
+
+regionId: local
+# Three zones for the three safekeepers (required hostname anti-affinity
+# puts each on its own k3d node). The k3d nodes carry no zone labels.
+zones: [zone-a, zone-b, zone-c]
+pinToZones: false
+
+pigeon:
+  hooksURL: http://pigeon-hooks.pigeon.svc.cluster.local:8080
+  meteringURL: http://pigeon-metering.pigeon.svc.cluster.local:8081
+
+secrets:
+  existingSecret: neon-auth
+  s3:
+    existingSecret: neon-s3
+
+remoteStorage:
+  bucket: neon
+  region: us-east-1
+  endpoint: http://rustfs.pigeon-deps.svc.cluster.local:9000
+
+storageController:
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 2Gi}
+
+pageserver:
+  # Two pageservers, so a tenant can be moved between them.
+  zones: [zone-a, zone-b]
+  persistence:
+    size: 20Gi
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {memory: 8Gi}
+
+safekeeper:
+  persistence:
+    size: 10Gi
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 4Gi}
+
+proxy:
+  replicaCount: 2
+  tls:
+    secretName: neon-proxy-tls   # self-signed *.localtest.me (install.sh)
+  service:
+    # No load balancer on the test host: reach it with kubectl port-forward.
+    type: ClusterIP
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 2Gi}
+
+endpointStorage:
+  enabled: true
+  replicaCount: 1
+
+autoscalerAgentConfig:
+  enabled: true

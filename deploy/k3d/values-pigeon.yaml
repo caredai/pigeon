@@ -1,0 +1,46 @@
+# pigeon chart values for the single-host k3d test cluster
+# (deploy/k3d/README.md): release "pigeon" in namespace "pigeon", next to
+# deploy/k3d/values-neon.yaml. install.sh sets image.repository/tag and
+# config.compute-image.
+image:
+  repository: pigeon
+  tag: ""
+
+runtime: neonvm
+neonvm:
+  namespace: pigeon-computes
+
+config:
+  region-id: local
+  proxy-domain: localtest.me
+  topology: storcon
+  storcon-url: http://neon-storage-controller.neon.svc.cluster.local:1234
+  pageserver-url: postgresql://neon-pageserver-zone-a-0.neon-pageserver.neon.svc.cluster.local:6400
+  safekeepers:
+    - neon-safekeeper-zone-a-0.neon-safekeeper.neon.svc.cluster.local:5454
+    - neon-safekeeper-zone-b-0.neon-safekeeper.neon.svc.cluster.local:5454
+    - neon-safekeeper-zone-c-0.neon-safekeeper.neon.svc.cluster.local:5454
+  storage-auth: true
+  endpoint-storage-addr: neon-endpoint-storage.neon.svc.cluster.local:51243
+  webhook-url: http://webhook-sink.pigeon-deps.svc.cluster.local:8090/
+  # Short intervals, as in deploy/compose, so tests see usage quickly.
+  webhook-send-interval: 2s
+  usage-aggregate-interval: 15s
+  lfc-offload-interval: 15s
+  tenant-metrics-interval: 15s
+  tenant-telemetry-allow-insecure: true
+
+metering:
+  enabled: true
+
+api:
+  replicaCount: 2
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+worker:
+  replicaCount: 1
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 1Gi}

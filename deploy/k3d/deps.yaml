@@ -1,0 +1,226 @@
+# In-cluster dependencies for a single-host k3d test cluster
+# (deploy/k3d/README.md): the metadata PostgreSQL (databases pigeon and
+# storage_controller), Valkey, RustFS as S3, and Pigeon's webhook-sink.
+# Development only: fixed passwords, one replica each, no HA.
+#
+# install.sh substitutes PIGEON_IMAGE and NEON_IMAGE before applying.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pigeon-deps
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: pigeon-deps
+data:
+  init.sql: |
+    CREATE DATABASE pigeon;
+    CREATE DATABASE storage_controller;
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: pigeon-deps
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: POSTGRES_PASSWORD, value: pigeon}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          args: ["-c", "max_connections=500"]
+          ports:
+            - {name: postgres, containerPort: 5432}
+          readinessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres]}
+            periodSeconds: 2
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+      volumes:
+        - name: init
+          configMap: {name: postgres-init}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 10Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: pigeon-deps
+spec:
+  selector: {app: postgres}
+  ports:
+    - {name: postgres, port: 5432, targetPort: postgres}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: valkey
+  namespace: pigeon-deps
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: valkey}
+  template:
+    metadata:
+      labels: {app: valkey}
+    spec:
+      containers:
+        - name: valkey
+          image: valkey/valkey:8
+          imagePullPolicy: IfNotPresent
+          args: ["valkey-server", "--save", "", "--appendonly", "no"]
+          ports:
+            - {name: redis, containerPort: 6379}
+          readinessProbe:
+            exec: {command: [valkey-cli, ping]}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey
+  namespace: pigeon-deps
+spec:
+  selector: {app: valkey}
+  ports:
+    - {name: redis, port: 6379, targetPort: redis}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rustfs
+  namespace: pigeon-deps
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 30Gi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rustfs
+  namespace: pigeon-deps
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: rustfs}
+  template:
+    metadata:
+      labels: {app: rustfs}
+    spec:
+      containers:
+        - name: rustfs
+          image: rustfs/rustfs:1.0.7
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: RUSTFS_ACCESS_KEY, value: rustfs}
+            - {name: RUSTFS_SECRET_KEY, value: rustfs-dev-password}
+            - {name: RUSTFS_ADDRESS, value: ":9000"}
+            - {name: RUSTFS_CONSOLE_ENABLE, value: "false"}
+          ports:
+            - {name: s3, containerPort: 9000}
+          readinessProbe:
+            httpGet: {path: /health, port: s3}
+            periodSeconds: 2
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: rustfs}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rustfs
+  namespace: pigeon-deps
+spec:
+  selector: {app: rustfs}
+  ports:
+    - {name: s3, port: 9000, targetPort: s3}
+---
+# Creates the bucket the pageservers, safekeepers and endpoint_storage use,
+# with the AWS CLI in the Neon image (idempotent).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rustfs-init
+  namespace: pigeon-deps
+spec:
+  backoffLimit: 30
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: init
+          image: NEON_IMAGE
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: AWS_ACCESS_KEY_ID, value: rustfs}
+            - {name: AWS_SECRET_ACCESS_KEY, value: rustfs-dev-password}
+            - {name: AWS_DEFAULT_REGION, value: us-east-1}
+          command: ["/bin/sh", "-c"]
+          args:
+            - aws --endpoint-url http://rustfs:9000 s3api head-bucket --bucket neon 2>/dev/null || aws --endpoint-url http://rustfs:9000 s3api create-bucket --bucket neon
+---
+# Standard Webhooks receiver (`pigeon webhook-sink`) for Pigeon's usage and
+# operation webhooks; metering needs a --webhook-url.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webhook-sink
+  namespace: pigeon-deps
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: webhook-sink}
+  template:
+    metadata:
+      labels: {app: webhook-sink}
+    spec:
+      containers:
+        - name: webhook-sink
+          image: PIGEON_IMAGE
+          imagePullPolicy: IfNotPresent
+          args: ["webhook-sink", "--addr=:8090"]
+          env:
+            - {name: PIGEON_WEBHOOK_SECRET, value: "whsec_cGlnZW9uLWRldi13ZWJob29rLXNlY3JldC0zMmJ5dGVzIQ=="}
+          ports:
+            - {name: http, containerPort: 8090}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: webhook-sink
+  namespace: pigeon-deps
+spec:
+  selector: {app: webhook-sink}
+  ports:
+    - {name: http, port: 8090, targetPort: http}

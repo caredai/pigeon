@@ -586,6 +586,7 @@ func (r *Runtime) computeCtlArgs(c core.ComputeLaunch) []any {
 		"--compute-id", c.ComputeID,
 		"--control-plane-uri", c.SpecURL,
 		"--set-disk-quota-for-fs", pgdataMountPath,
+		"--filecache-connstr", fmt.Sprintf("host=127.0.0.1 port=%d dbname=postgres user=cloud_admin sslmode=disable application_name=vm-monitor", PostgresPort),
 	}
 	if r.cfg.RemoteExtBaseURL != "" {
 		args = append(args, "--remote-ext-base-url", r.cfg.RemoteExtBaseURL)

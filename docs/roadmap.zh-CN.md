@@ -94,6 +94,18 @@
 - 冻结：`TestProjectSuspension`（`apps/server/e2e`）在有两个打开连接时冻结项目。`UpdateProject` 返回后 12 ms Proxy 即拒绝新连接（上限 5 s），已打开的会话被断开，`suspend_project` 用时 0.43 s。
 - 滚动重启：`TestRollingRestart`（`apps/server/internal/app`）把两个 `api` 副本放在一个 TCP 负载均衡器后面（Proxy 经 Kubernetes Service 访问它们时即如此），按 Chart 的方式（`/readyz` 失败、preStop 延迟、优雅关闭）依次重启，同时 8 个长连接客户端调用 `get_endpoint_access_control` 和 `wake_compute`。六次运行每次 13,000–19,000 次调用，无一失败；去掉 preStop 延迟则测试失败，因此它能发现排空出错。
 - 其他停止后的旧地址：非空闲挂起的停止（项目冻结、`restart_compute`）之后，45 s TTL 内的连接会拿到旧地址并付出 2 s 超时（`TestProjectSuspension` 中恢复用了 2.35 s），因为 Proxy 的 Redis 通知只失效其访问控制缓存。2026-12-12 已修复：`caredai/neon` `6fec1f22b` 中 Proxy 在收到 `/endpoint_settings_update` 和 `/project_settings_update` 时也丢弃 `wake_compute` 应答；Pigeon 在停止或替换 Compute 时（挂起、重启、Compute 失败）都发送 endpoint 通知，worker 进程也会发送。现在恢复用时 0.32–0.47 s，`TestProjectSuspension` 在超过 2 s 时失败。45 s TTL 保留，作为通知丢失时的兜底。
+- NeonVM + Helm KVM 实测验收（2026-12-21，GCE `n2-standard-16` 带 `/dev/kvm`，Ubuntu 24.04，3 节点 k3d Kubernetes v1.37.3 + Cilium + 默认 `QmpScaling` 的 NeonVM，通过 `deploy/k3d/install.sh` 安装 `deploy/helm/neon` 与 `deploy/helm/pigeon`，镜像 `ghcr.io/caredai/neon:6fec1f22b326`、`vm-compute-node-v19:6fec1f22b326`）：
+  - `neon-autoscaling` kuttl e2e：**14/14 全部通过**（701 s），包括此前缺失 KVM 的 4 个用例（`default-values`、`autoscaling`、`autoscaling.revisions`、`autoscaling.cpu-sys-fs-state-scaling`）。
+  - `TestNeonVMCluster`（KVM + 默认 `QmpScaling`）：通过（19.9 s；0.25–1 → 0.5–1 CU 在线扩容 518 ms 确认，`memorySlots.use=2`，revision 1）。
+  - 首次通过两套 Helm Chart 拉起真实 Compute 发现并修复了 4 处缺陷：`deploy/k3d/install.sh` 以 uid 65532 跑 `pigeon token` 读不到 0600 的 `signing-key.pem` 且 Helm 4 SSA 接管 `autoscaler-agent-config` 需 `--force-conflicts`；`libs/runtime/neonvm` 将 `emptyDisk` 挂载点 `/var/db/postgres/compute` 传给了 `--pgdata`（报 `File exists`，修复为 `/var/db/postgres/compute/pgdata`，`74f0e4e`）、`--connstr` 使用了 `localhost`（NeonVM 客体 `/etc/hosts` 不含 `localhost`，修复为 `127.0.0.1`），且未传 `--filecache-connstr`（默认 `localhost` 导致 `vm-monitor` 无法调整 LFC，修复为 `host=127.0.0.1`）；`deploy/helm/pigeon` 漏给 `worker` Deployment 注入 `PIGEON_VALKEY_URL`（`faa0da8`），导致 `restart_compute` 后未失效 Proxy 缓存（修复前 2.015 s，修复后 17.6 ms）。
+  - NeonVM 端到端结果（`apps/server/e2e`，`PIGEON_E2E_RUNTIME=neonvm`）：
+    - **冷启动（20 次，`TestColdStart`）**：p50 **13.59 s**、p95 **13.80 s**、p99 **13.90 s**（min 12.99 s，max 13.90 s）。冷拉全新 NeonVM runner Pod + 格式化 `pgdata` ext4 + QEMU 内核启动占约 13.5 s；要在 NeonVM 上实现亚秒级冷启动需要预热 VM 池（后续工作）。
+    - **并发唤醒（跨 2 个 `pigeon-api` 副本 50 并发，`TestLoop`）**：50 个连接在 13.64–13.83 s 内全部落到同一 PostgreSQL 实例，**仅创建 1 个 VirtualMachine**（零重复启动）；动态增删 role、safekeeper 拓扑、分支 Compute 与空闲缩容均通过。
+    - **冻结（`TestProjectSuspension`）**：`UpdateProject` 后 **16.2 ms** Proxy 即拒绝新连接（上限 5 s），`suspend_project` 用时 434 ms，解冻恢复 13.60 s。
+    - **预热（`TestPrewarm`）**：重启后首连 **17.6 ms**；首条查询后 1.57 ms 内完成 3,365/3,762 页 LFC 预热。
+    - **A2 开启 LFC 下的负载动态扩容**：`pgbench -c 8 -j 4 -T 45`（39,175 笔事务，0 失败）下，`memorySlots.use` 从 `1 → 8`（0.25 → 2 CU），`vm-monitor` 同步将 `neon.file_cache_size_limit` 从 `601MB → 6069MB`。
+    - **`pigeon-api` 真集群滚动重启**：`kubectl rollout restart deploy/pigeon-api` 期间 8 并发完成 **21,109 次请求，0 错误**。
+    - **mTLS + RFC 8705 证书绑定 JWT + `ServiceMonitor` + `TestDataAPI` + `TestWebhooks`**：`ServiceMonitor` 成功应用；mTLS 拒绝无客户端证书请求并放行带证书 + EdDSA `cnf.x5t#S256` JWT 请求；`TestDataAPI`（PostgREST Deployment + RLS + 清理）39.2 s 通过；`TestWebhooks`（6 个 `operation.status` + 2 个 `usage.batch`，含经 NetworkPolicy 送达的 autoscaler-agent 计量）49.2 s 通过。
 
 ### Phase 2 — 高级分支编排、计量推送与运维生命周期
 

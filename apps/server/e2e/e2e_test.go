@@ -18,6 +18,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
+	"k8s.io/client-go/dynamic"
 
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/dockertest"
@@ -35,6 +36,7 @@ import (
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1/projectv1connect"
 	snapshotv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/snapshot/v1"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/snapshot/v1/snapshotv1connect"
+	"github.com/caredai/pigeon/libs/runtime/neonvm"
 )
 
 // EnvE2E opts in to the end-to-end test.
@@ -44,11 +46,19 @@ const EnvE2E = "PIGEON_TEST_E2E"
 // (computeplan.MinSuspendSeconds).
 const suspendTimeout = 60 * time.Second
 
-// maxColdWake bounds the slowest of the concurrent connections that wake a
-// suspended compute. It is the proxy's connect timeout: compose wakes in
-// about 0.35 s (2026-12-12), and a stale wake_compute cache entry costs
-// that timeout on top.
-const maxColdWake = 2 * time.Second
+// defaultMaxColdWake bounds the slowest of the concurrent connections that
+// wake a suspended compute (PIGEON_E2E_MAX_COLD_WAKE overrides it). It is
+// the proxy's connect timeout: compose wakes in about 0.35 s (2026-12-12),
+// and a stale wake_compute cache entry costs that timeout on top. A NeonVM
+// compute boots a VM first and needs a larger bound.
+const defaultMaxColdWake = 2 * time.Second
+
+// Compute runtimes of the stack (PIGEON_E2E_RUNTIME): deploy/compose runs
+// Docker computes, deploy/k3d NeonVM ones.
+const (
+	runtimeDocker = "docker"
+	runtimeNeonVM = "neonvm"
+)
 
 // maxStaleFree is the most a connection to a running compute may take: a
 // proxy that dials a stopped compute's cached address waits its 2 s
@@ -108,11 +118,19 @@ const (
 	topologyStatic  = "static"
 )
 
-// stack is the API of a running deploy/compose stack.
+// stack is the API of a running deploy/compose or deploy/k3d stack.
 type stack struct {
 	api       string
 	proxyPort string
 	proxyHost string
+	// runtime is runtimeDocker or runtimeNeonVM.
+	runtime string
+	// kube and kubeNamespace reach the NeonVM computes and the Data API's
+	// PostgREST Deployments (runtimeNeonVM only).
+	kube          dynamic.Interface
+	kubeNamespace string
+	// maxColdWake bounds a cold wake-up through the proxy.
+	maxColdWake time.Duration
 	// storcon reaches the storage controller with the storcon topology;
 	// nil with the static one.
 	storcon   *storcon.Client
@@ -141,18 +159,36 @@ func newStack(t *testing.T) *stack {
 		t.Skipf("set %s=1 to run against deploy/compose (see the package comment)", EnvE2E)
 	}
 	ctx := context.Background()
-	missing, err := dockertest.MissingImages(ctx, images()...)
-	if err != nil {
-		t.Skipf("cannot check the images: %v", err)
-	}
-	if len(missing) > 0 {
-		t.Skipf("images not built locally: %s (see deploy/compose/compose.yaml)", strings.Join(missing, ", "))
-	}
-
 	s := &stack{
 		api:       strings.TrimSuffix(env("PIGEON_E2E_API_URL", "http://127.0.0.1:"+env("PIGEON_PORT", "8080")), "/"),
 		proxyPort: env("PROXY_PORT", "5432"),
 		proxyHost: env("PIGEON_E2E_PROXY_HOST", "127.0.0.1"),
+		runtime:   env("PIGEON_E2E_RUNTIME", runtimeDocker),
+	}
+	s.maxColdWake = duration(t, "PIGEON_E2E_MAX_COLD_WAKE", defaultMaxColdWake)
+	switch s.runtime {
+	case runtimeDocker:
+		missing, err := dockertest.MissingImages(ctx, images()...)
+		if err != nil {
+			t.Skipf("cannot check the images: %v", err)
+		}
+		if len(missing) > 0 {
+			t.Skipf("images not built locally: %s (see deploy/compose/compose.yaml)", strings.Join(missing, ", "))
+		}
+	case runtimeNeonVM:
+		kubeconfig := env("PIGEON_E2E_KUBECONFIG", os.Getenv("KUBECONFIG"))
+		if kubeconfig == "" {
+			home, _ := os.UserHomeDir()
+			kubeconfig = home + "/.kube/config"
+		}
+		dc, err := neonvm.DynamicClient(kubeconfig)
+		if err != nil {
+			t.Fatalf("PIGEON_E2E_RUNTIME=neonvm: %v", err)
+		}
+		s.kube = dc
+		s.kubeNamespace = env("PIGEON_E2E_NEONVM_NAMESPACE", "pigeon-computes")
+	default:
+		t.Fatalf("PIGEON_E2E_RUNTIME=%q: want %s or %s", s.runtime, runtimeDocker, runtimeNeonVM)
 	}
 	switch topo := env("PIGEON_E2E_TOPOLOGY", topologyStorcon); topo {
 	case topologyStorcon:
@@ -370,11 +406,16 @@ func (s *stack) checkLiveRole(ctx context.Context, t *testing.T, owner *pgx.Conn
 // through the proxy. Each one makes the proxy call wake_compute (its
 // wake_compute lock is off by default, permits=0), so Pigeon gets up to n
 // concurrent wake-ups. All must succeed on one PostgreSQL instance, and
-// Docker must have created and started exactly one compute container for
-// the endpoint since the suspend: a duplicate start would replace the
-// container (one per endpoint) and show as a second create.
+// exactly one compute must have been started for the endpoint since the
+// suspend: on Docker one create and one start of its container (a
+// duplicate start would replace the container, one per endpoint, and show
+// as a second create); on NeonVM one new VirtualMachine.
 func (s *stack) concurrentWake(ctx context.Context, t *testing.T, uri, epID string, n int, since time.Time) []*pgx.Conn {
 	t.Helper()
+	var vmsCreated func() []string
+	if s.runtime == runtimeNeonVM {
+		vmsCreated = s.watchVMs(ctx, t, epID, since)
+	}
 	conns := make([]*pgx.Conn, n)
 	errs := make([]error, n)
 	took := make([]time.Duration, n)
@@ -404,10 +445,16 @@ func (s *stack) concurrentWake(ctx context.Context, t *testing.T, uri, epID stri
 	// almost always means the proxy dialed the suspended compute's old
 	// address from its wake_compute cache first (--wake-compute-cache
 	// idle_ttl must stay below the suspend timeout).
-	if slowest := slices.Max(took); slowest > maxColdWake {
-		t.Errorf("cold wake-up took %v, more than %v", slowest, maxColdWake)
+	if slowest := slices.Max(took); slowest > s.maxColdWake {
+		t.Errorf("cold wake-up took %v, more than %v", slowest, s.maxColdWake)
 	}
 
+	if s.runtime == runtimeNeonVM {
+		if vms := vmsCreated(); len(vms) != 1 {
+			t.Errorf("VirtualMachines of %s created since the suspend: %v, want one", epID, vms)
+		}
+		return conns
+	}
 	evs, err := dockertest.ContainerEvents(ctx, since, time.Now(), "neon/endpoint-id="+epID)
 	if err != nil {
 		t.Fatalf("docker events: %v", err)

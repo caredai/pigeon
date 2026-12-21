@@ -27,6 +27,13 @@ func NewDataAPIFromKubeconfig(kubeconfig string, cfg DataAPIConfig) (*DataAPIRun
 	return NewDataAPI(dc, cfg)
 }
 
+// DynamicClient returns a dynamic client for kubeconfig, or for the
+// in-cluster service account when kubeconfig is empty. Tests use it to
+// watch the VirtualMachines a Runtime creates.
+func DynamicClient(kubeconfig string) (dynamic.Interface, error) {
+	return dynamicClient(kubeconfig)
+}
+
 func dynamicClient(kubeconfig string) (dynamic.Interface, error) {
 	var (
 		rc  *rest.Config

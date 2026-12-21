@@ -86,6 +86,21 @@
 //	                           OTLP push (3m)
 //	PIGEON_E2E_OTLP_RECEIVER   the sink's OTLP receiver as Pigeon reaches it
 //	                           (http://webhook-sink:8090/otlp)
+//	PIGEON_E2E_RUNTIME         docker (default, deploy/compose) or neonvm
+//	                           (deploy/k3d): neonvm counts new VirtualMachines
+//	                           instead of Docker events and checks the Data
+//	                           API's PostgREST Deployment instead of its
+//	                           container
+//	PIGEON_E2E_KUBECONFIG      kubeconfig for neonvm ($KUBECONFIG, else
+//	                           ~/.kube/config)
+//	PIGEON_E2E_NEONVM_NAMESPACE  namespace of the compute VMs and PostgREST
+//	                           Deployments (pigeon-computes)
+//	PIGEON_E2E_MAX_COLD_WAKE   bound on a cold wake-up through the proxy (2s;
+//	                           a VM boots first, so NeonVM needs more)
+//	PIGEON_E2E_COLD_RUNS       runs of TestColdStart, which is skipped unless
+//	                           this is set
+//	PIGEON_E2E_COLD_P99        p99 TestColdStart must stay under (unset: only
+//	                           reported)
 //
 // The connection URIs use <endpoint_id>.localtest.me, a public name for
 // 127.0.0.1. The test does not resolve it: it dials PIGEON_E2E_PROXY_HOST

@@ -34,13 +34,27 @@ NEON_TAG=6fec1f22b326 PIGEON_TAG=$(git rev-parse --short=12 HEAD) deploy/k3d/ins
 ```
 
 `NEON_EXTRA_VALUES` and `PIGEON_EXTRA_VALUES` name extra values files (for
-example mTLS/JWT or the Data API). Reach the API and the proxy with
-`kubectl port-forward`:
+example mTLS/JWT or the Data API). The proxy and the API are NodePort
+Services, which the host reaches on any k3d node container's IP, so no
+`kubectl port-forward` sits in the path of latency measurements.
+
+## End-to-end tests
+
+`apps/server/e2e` runs against this stack with `PIGEON_E2E_RUNTIME=neonvm`
+(it then counts new VirtualMachines instead of Docker events). From
+`apps/server`:
 
 ```bash
-kubectl -n pigeon port-forward svc/pigeon-api 8080:8080 &
-kubectl -n neon port-forward svc/neon-proxy 5432:5432 &
+NODE=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' k3d-neonvm-$USER-server-0)
+API_PORT=$(kubectl -n pigeon get svc pigeon-api -o jsonpath='{.spec.ports[0].nodePort}')
+PROXY_PORT=$(kubectl -n neon get svc neon-proxy -o jsonpath='{.spec.ports[?(@.name=="postgres")].nodePort}')
+kubectl -n neon port-forward svc/neon-storage-controller 1234:1234 &
+PIGEON_TEST_E2E=1 PIGEON_E2E_RUNTIME=neonvm \
+  PIGEON_E2E_API_URL=http://$NODE:$API_PORT PIGEON_API_TOKEN=$(cat ~/k3d-secrets/api-token) \
+  PIGEON_E2E_PROXY_HOST=$NODE PROXY_PORT=$PROXY_PORT \
+  PIGEON_E2E_STORCON_URL=http://127.0.0.1:1234 PIGEON_E2E_SIGNING_KEY_FILE=$HOME/k3d-secrets/signing-key.pem \
+  PIGEON_E2E_MAX_COLD_WAKE=15s \
+  go test -count=1 -v -timeout 60m ./e2e/
 ```
 
-The API key is `~/k3d-secrets/api-token`; endpoint hostnames are
-`<endpoint_id>.localtest.me`, which resolve to 127.0.0.1.
+`PIGEON_E2E_COLD_RUNS=100` adds the cold-start measurement (`TestColdStart`).

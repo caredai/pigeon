@@ -39,8 +39,10 @@ type withOperations interface {
 func TestDataAPI(t *testing.T) {
 	s := newStack(t)
 	ctx := context.Background()
-	if missing, err := dockertest.MissingImages(ctx, "postgrest/postgrest:v16.7"); err != nil || len(missing) > 0 {
-		t.Skipf("postgrest/postgrest:v16.7 is not present locally (%v)", err)
+	if s.runtime == runtimeDocker {
+		if missing, err := dockertest.MissingImages(ctx, "postgrest/postgrest:v16.7"); err != nil || len(missing) > 0 {
+			t.Skipf("postgrest/postgrest:v16.7 is not present locally (%v)", err)
+		}
 	}
 	hc := &http.Client{Timeout: time.Minute}
 	token := env("PIGEON_API_TOKEN", "dev-api-token")
@@ -290,6 +292,10 @@ func TestDataAPI(t *testing.T) {
 	}
 	deleted = true
 	wait("delete project", del)
+	if s.runtime == runtimeNeonVM {
+		s.dataAPIGone(ctx, t, branchID, time.Minute)
+		return
+	}
 	deadline = time.Now().Add(time.Minute)
 	for {
 		evs, err := dockertest.ContainerEvents(ctx, since, time.Now(), "pigeon.branch-id="+branchID)

@@ -52,8 +52,11 @@ proxy:
   tls:
     secretName: neon-proxy-tls   # self-signed *.localtest.me (install.sh)
   service:
-    # No load balancer on the test host: reach it with kubectl port-forward.
-    type: ClusterIP
+    # No load balancer on the test host. NodePort: the host reaches it on
+    # any k3d node container's IP, without kubectl port-forward in the
+    # path of the latency measurements.
+    type: NodePort
+    externalTrafficPolicy: Cluster
   resources:
     requests: {cpu: 250m, memory: 256Mi}
     limits: {memory: 2Gi}

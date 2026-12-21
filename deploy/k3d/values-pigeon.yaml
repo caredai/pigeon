@@ -35,6 +35,9 @@ metering:
 
 api:
   replicaCount: 2
+  service:
+    # Reached from the host on a k3d node container's IP (README.md).
+    type: NodePort
   resources:
     requests: {cpu: 250m, memory: 256Mi}
     limits: {memory: 1Gi}

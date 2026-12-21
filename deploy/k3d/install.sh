@@ -31,12 +31,11 @@ for f in api-token proxy-token storcon-hook-token; do
 done
 [ -s secrets-key ] || openssl rand -base64 32 | tr -d '\n' > secrets-key
 if [ ! -s auth/admin.jwt ]; then
-  # `pigeon token` writes <scope>.jwt and public.pem; the image runs as 65532.
-  chmod 777 auth
-  docker run --rm -v "$SECRETS_DIR:/s" --user 65532:65532 "$PIGEON_IMAGE" \
+  # `pigeon token` writes <scope>.jwt and public.pem; run as the host user
+  # so signing-key.pem stays 0600 inside the 0700 secrets directory.
+  docker run --rm -v "$SECRETS_DIR:/s" --user "$(id -u):$(id -g)" "$PIGEON_IMAGE" \
     token --signing-key-file /s/signing-key.pem --out-dir /s/auth \
     --scope pageserverapi --scope safekeeperdata --scope generations_api --scope admin
-  chmod 755 auth
 fi
 if [ ! -s proxy-tls.crt ]; then
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \

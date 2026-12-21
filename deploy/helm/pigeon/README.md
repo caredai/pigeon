@@ -57,7 +57,7 @@ names are configurable under `secrets.keys`.
 | `storcon-hook-token` | `PIGEON_STORCON_HOOK_TOKEN` | api, optional | equals the neon chart's `storcon-hook-token` (`--topology storcon`) |
 | `webhook-secret` | `PIGEON_WEBHOOK_SECRET` | worker, optional | `whsec_<base64>` (with `config.webhook-url`) |
 | `secrets-key` | `PIGEON_SECRETS_KEY` | both, optional | base64 of 32 random bytes; seals stored secrets such as tenant telemetry export headers (exports with headers are refused without it). Losing it loses those secrets |
-| `valkey-url` | `PIGEON_VALKEY_URL` | api, optional | `redis://[user:password@]host:port`; without it the cache bus falls back to PostgreSQL `LISTEN/NOTIFY` |
+| `valkey-url` | `PIGEON_VALKEY_URL` | both, optional | `redis://[user:password@]host:port`; without it the cache bus falls back to PostgreSQL `LISTEN/NOTIFY` |
 
 Values are used verbatim, so create them without a trailing newline:
 

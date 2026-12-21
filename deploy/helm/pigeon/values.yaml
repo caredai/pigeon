@@ -77,8 +77,10 @@ secrets:
     # stored secrets such as the headers of tenant telemetry exports.
     # Optional: without it, exports with headers are refused.
     secretsKey: secrets-key
-    # PIGEON_VALKEY_URL, redis://[user:password@]host:port (api role). Optional:
-    # without it the cache bus falls back to PostgreSQL LISTEN/NOTIFY.
+    # PIGEON_VALKEY_URL, redis://[user:password@]host:port (both roles; the
+    # worker publishes proxy invalidations when it stops or replaces a
+    # compute). Optional: without it the cache bus falls back to PostgreSQL
+    # LISTEN/NOTIFY.
     valkeyUrl: valkey-url
 
 # Valkey is not part of this chart: run an HA Valkey (primary/replica with

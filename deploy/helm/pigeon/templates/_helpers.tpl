@@ -187,9 +187,9 @@ what the chart derives, then .Values.config, then .Values.<role>.config.
 {{- if $keys.storconHookToken }}
 {{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_STORCON_HOOK_TOKEN" "key" $keys.storconHookToken "optional" true) }}
 {{- end }}
+{{- end }}
 {{- if $keys.valkeyUrl }}
 {{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_VALKEY_URL" "key" $keys.valkeyUrl "optional" true) }}
-{{- end }}
 {{- end }}
 {{- if and (eq $role "worker") $keys.webhookSecret }}
 {{ include "pigeon.secretEnv" (dict "root" $root "name" "PIGEON_WEBHOOK_SECRET" "key" $keys.webhookSecret "optional" true) }}

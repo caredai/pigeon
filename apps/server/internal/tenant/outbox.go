@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/caredai/pigeon/libs/core"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -86,6 +87,7 @@ func (c *RetryConfig) defaults() {
 // dest is a project's receiver.
 type dest struct {
 	endpoint string
+	protocol core.TelemetryProtocol
 	headers  map[string]string
 }
 
@@ -337,7 +339,7 @@ func (o *outbox) send(ctx context.Context, projectID string, d dest) {
 func (o *outbox) attempt(ctx context.Context, d dest, b *batch) error {
 	backoff := o.cfg.InitialBackoff
 	for n := 1; ; n++ {
-		err := o.exp.post(ctx, d.endpoint, d.headers, o.path, b.body)
+		err := o.exp.postProtocol(ctx, d.protocol, d.endpoint, d.headers, o.path, b.body)
 		var ee *ExportError
 		retryable := errors.As(err, &ee) && ee.Retryable()
 		switch {

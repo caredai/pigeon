@@ -2,6 +2,7 @@ package hook_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -203,7 +204,47 @@ func TestEndpointJWKS(t *testing.T) {
 	e := newEnv(t, nil, nil)
 	rec := e.get(hook.ProxyPrefix+"/endpoints/"+e.proj.Endpoint.ID+"/jwks", proxyToken)
 	if rec.Code != http.StatusOK || rec.Body.String() != "{\"jwks\":[]}\n" {
-		t.Errorf("jwks: %d %q", rec.Code, rec.Body)
+		t.Errorf("jwks empty: %d %q", rec.Code, rec.Body)
+	}
+
+	// Configure a Data API with 2 JWKS URLs and 2 audiences -> 4 proxy entries.
+	box, err := crypto.NewEnvelope(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := control.New(e.store, &controltest.Jobs{}, control.Config{
+		RegionID: "local", RoleSecret: controltest.RoleSecret(), Secrets: box, DataAPIURL: "https://data.test",
+	})
+	jwksBytes, _ := json.Marshal(crypto.JWKS{Keys: []crypto.JWK{e.signer.JWK()}})
+	if _, err := svc.EnableDataAPI(context.Background(), control.Idempotency{}, control.EnableDataAPIInput{
+		ProjectID:    e.proj.Project.ID,
+		BranchID:     e.proj.Branch.ID,
+		ProviderName: "idp",
+		JWKSURLs:     []string{"https://a.example/jwks", "https://b.example/jwks"},
+		JWKS:         jwksBytes,
+		JWTAudiences: []string{"aud-1", "aud-2"},
+		Schemas:      []string{"public"},
+		AnonRole:     core.DataAPIAnonymousRole,
+		MaxRows:      100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec = e.get(hook.ProxyPrefix+"/endpoints/"+e.proj.Endpoint.ID+"/jwks", proxyToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("jwks populated: %d %q", rec.Code, rec.Body)
+	}
+	var resp cplane.JWKSResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode jwks: %v", err)
+	}
+	if len(resp.JWKS) != 4 {
+		t.Fatalf("got %d jwks entries, want 4: %+v", len(resp.JWKS), resp.JWKS)
+	}
+	if resp.JWKS[0].JWKSURL != "https://a.example/jwks" || resp.JWKS[0].JWTAudience == nil || *resp.JWKS[0].JWTAudience != "aud-1" {
+		t.Errorf("first entry = %+v", resp.JWKS[0])
+	}
+	if resp.JWKS[3].JWKSURL != "https://b.example/jwks" || resp.JWKS[3].JWTAudience == nil || *resp.JWKS[3].JWTAudience != "aud-2" {
+		t.Errorf("last entry = %+v", resp.JWKS[3])
 	}
 }
 

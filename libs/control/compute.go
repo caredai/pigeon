@@ -380,6 +380,9 @@ func (c *Computes) loadConfig(ctx context.Context, tx core.Tx, ep core.Endpoint)
 	if p.LogicalReplication {
 		out.Settings["wal_level"] = "logical"
 	}
+	if p.CronDatabaseName != "" {
+		out.Settings["cron.database_name"] = p.CronDatabaseName
+	}
 	if err := c.applyTelemetry(ctx, tx, &out); err != nil {
 		return ComputeConfig{}, err
 	}

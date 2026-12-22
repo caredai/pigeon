@@ -98,6 +98,23 @@ type DataAPI struct {
 // Enabled reports whether the Data API should run.
 func (d *DataAPI) Enabled() bool { return d.Status != DataAPIDisabled }
 
+// EffectiveAudiences returns the deduplicated list of accepted JWT audiences,
+// combining JWTAudiences and the single JWTAudience field.
+func (d *DataAPI) EffectiveAudiences() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, a := range d.JWTAudiences {
+		if a != "" && !seen[a] {
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	if d.JWTAudience != "" && !seen[d.JWTAudience] {
+		out = append(out, d.JWTAudience)
+	}
+	return out
+}
+
 // DataAPISecretAAD binds a sealed Data API password to its branch and
 // role.
 func DataAPISecretAAD(branchID, role string) []byte {
@@ -301,6 +318,19 @@ func ValidateDataAPI(d *DataAPI) error {
 	for _, r := range d.JWTAudience {
 		if r < 0x20 || r == 0x7f {
 			return invalidf("jwt_audience contains a control character")
+		}
+	}
+	if len(d.JWTAudiences) > 16 {
+		return invalidf("at most 16 jwt_audiences")
+	}
+	for _, a := range d.JWTAudiences {
+		if a == "" || len(a) > maxDataAPIAudience {
+			return invalidf("jwt_audiences entries must be 1–%d bytes", maxDataAPIAudience)
+		}
+		for _, r := range a {
+			if r < 0x20 || r == 0x7f {
+				return invalidf("jwt_audiences entry contains a control character")
+			}
 		}
 	}
 	if len(d.Schemas) == 0 || len(d.Schemas) > MaxDataAPISchemas {

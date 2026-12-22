@@ -119,7 +119,10 @@ type ComputeInstance struct {
 	PostgresAddr string
 	PoolerAddr   string
 	HTTPAddr     string
-	Image        string
+	// SecondaryIP is an additional IP address the compute may originate
+	// traffic from (e.g. runner podIP when NeonVM routes over extraNetIP).
+	SecondaryIP string
+	Image       string
 	StartedAt    time.Time
 	// Bounds are the CU bounds the compute runs with, zero when the
 	// runtime does not track them.

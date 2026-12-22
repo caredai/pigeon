@@ -35,7 +35,9 @@ type EnableDataAPIInput struct {
 	JWKSURLs []string
 	JWKS     []byte
 	// JWTAudience, if set, must be the JWT's aud claim.
-	JWTAudience      string
+	JWTAudience string
+	// JWTAudiences lists all accepted JWT aud claims (superset of JWTAudience).
+	JWTAudiences     []string
 	Schemas          []string
 	AnonRole         string
 	MaxRows          int32
@@ -139,9 +141,17 @@ func (s *Service) EnableDataAPI(ctx context.Context, idem Idempotency, in Enable
 		} else if !slices.ContainsFunc(dbs, func(d core.Database) bool { return d.Name == database }) {
 			return DataAPIResult{}, notFoundf("database %s on branch %s", database, b.ID)
 		}
+		aud := in.JWTAudience
+		auds := slices.Clone(in.JWTAudiences)
+		if aud == "" && len(auds) > 0 {
+			aud = auds[0]
+		}
+		if aud != "" && !slices.Contains(auds, aud) {
+			auds = append([]string{aud}, auds...)
+		}
 		d := core.DataAPI{
 			BranchID: b.ID, ProjectID: p.ID, Database: database, ProviderName: in.ProviderName,
-			JWKSURLs: slices.Clone(in.JWKSURLs), JWKS: slices.Clone(in.JWKS), JWTAudience: in.JWTAudience,
+			JWKSURLs: slices.Clone(in.JWKSURLs), JWKS: slices.Clone(in.JWKS), JWTAudience: aud, JWTAudiences: auds,
 			Schemas: slices.Clone(in.Schemas), AnonRole: in.AnonRole, MaxRows: in.MaxRows,
 			SchemaAutoReload: in.SchemaAutoReload, Status: core.DataAPIProvisioning, Generation: 1,
 			AuthenticatorVerifier: authVerifier, SealedAuthenticatorPassword: authSealed,
@@ -352,6 +362,32 @@ const (
 	PostgRESTPort      = 3000
 	PostgRESTAdminPort = 3001
 )
+
+// EndpointJWKS returns the enabled Data API of endpointID's branch for the
+// proxy's GET endpoints/{endpoint_id}/jwks hook.
+func (c *Computes) EndpointJWKS(ctx context.Context, endpointID string) (core.DataAPI, error) {
+	var out core.DataAPI
+	err := c.store.ReadTx(ctx, func(tx core.Tx) error {
+		ep, err := tx.GetEndpoint(ctx, endpointID)
+		if err != nil {
+			return err
+		}
+		p, err := tx.GetProject(ctx, ep.ProjectID)
+		if err != nil {
+			return err
+		}
+		if err := checkProject(&p); err != nil {
+			return err
+		}
+		d, err := tx.GetDataAPI(ctx, ep.BranchID)
+		if err != nil {
+			return err
+		}
+		out = d
+		return nil
+	})
+	return out, err
+}
 
 // DataAPIRoles are the Data API's login roles on a branch's computes.
 type DataAPIRoles struct {
@@ -676,6 +712,9 @@ func (c *Computes) postgrestLaunch(d *core.DataAPI, endpointID, authPw string, j
 	}
 	if d.JWTAudience != "" {
 		cfg["jwt-aud"] = d.JWTAudience
+	}
+	if auds := d.EffectiveAudiences(); len(auds) > 1 {
+		cfg["jwt-aud"] = strings.Join(auds, ",")
 	}
 	if u := DataAPIURL(c.cfg.DataAPI.PublicURL, endpointID, d.Database); u != "" {
 		cfg["openapi-server-proxy-uri"] = u

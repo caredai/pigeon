@@ -30,6 +30,8 @@ func (s projectServer) CreateProject(ctx context.Context, req *projectv1.CreateP
 		RoleName:         req.GetRoleName(),
 
 		MaintenanceWindow: window,
+		PreloadLibraries:  req.GetPreloadLibraries(),
+		CronDatabaseName:  req.GetCronDatabaseName(),
 		OwnerPrincipal:    owner,
 	})
 	if err != nil {
@@ -133,6 +135,14 @@ func (s projectServer) UpdateProject(ctx context.Context, req *projectv1.UpdateP
 			return nil, err
 		}
 		in.MaintenanceWindow = w
+	}
+	if req.GetSetPreloadLibraries() {
+		in.SetPreloadLibraries = true
+		in.PreloadLibraries = req.GetPreloadLibraries()
+	}
+	if req.HasCronDatabaseName() {
+		v := req.GetCronDatabaseName()
+		in.CronDatabaseName = &v
 	}
 	res, err := s.svc.UpdateProject(ctx, idempotency(ctx), in)
 	if err != nil {

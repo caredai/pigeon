@@ -14,6 +14,7 @@ func (s telemetryServer) SetTelemetryExport(ctx context.Context, req *projectv1.
 	res, err := s.svc.SetTelemetryExport(ctx, idempotency(ctx), control.SetTelemetryExportInput{
 		ProjectID:    req.GetProjectId(),
 		OTLPEndpoint: req.GetOtlpEndpoint(),
+		Protocol:     telemetryProtocolFromProto(req.GetProtocol()),
 		Headers:      req.GetHeaders(),
 		KeepHeaders:  req.GetKeepHeaders(),
 		Metrics:      req.GetMetrics(),
@@ -58,7 +59,32 @@ func telemetryExportToProto(e *core.TelemetryExport) *projectv1.TelemetryExport 
 	out.SetHeaderNames(e.HeaderNames)
 	out.SetMetrics(e.Metrics)
 	out.SetLogs(e.Logs)
+	out.SetProtocol(telemetryProtocolToProto(e.Protocol))
 	out.SetCreateTime(timestamp(e.CreatedAt))
 	out.SetUpdateTime(timestamp(e.UpdatedAt))
 	return out
+}
+
+func telemetryProtocolFromProto(p projectv1.TelemetryProtocol) core.TelemetryProtocol {
+	switch p {
+	case projectv1.TelemetryProtocol_TELEMETRY_PROTOCOL_OTLP_GRPC:
+		return core.TelemetryProtocolOTLPGRPC
+	case projectv1.TelemetryProtocol_TELEMETRY_PROTOCOL_DATADOG:
+		return core.TelemetryProtocolDatadog
+	case projectv1.TelemetryProtocol_TELEMETRY_PROTOCOL_OTLP_HTTP:
+		return core.TelemetryProtocolOTLPHTTP
+	default:
+		return ""
+	}
+}
+
+func telemetryProtocolToProto(p core.TelemetryProtocol) projectv1.TelemetryProtocol {
+	switch p.Effective() {
+	case core.TelemetryProtocolOTLPGRPC:
+		return projectv1.TelemetryProtocol_TELEMETRY_PROTOCOL_OTLP_GRPC
+	case core.TelemetryProtocolDatadog:
+		return projectv1.TelemetryProtocol_TELEMETRY_PROTOCOL_DATADOG
+	default:
+		return projectv1.TelemetryProtocol_TELEMETRY_PROTOCOL_OTLP_HTTP
+	}
 }

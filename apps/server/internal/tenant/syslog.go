@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -49,6 +50,13 @@ type ReceiverConfig struct {
 	MaxLineBytes int
 	// MaxExports bounds the export requests in flight (default 16).
 	MaxExports int
+	// TLSConfig, when non-nil, wraps the syslog listener in TLS.
+	TLSConfig *tls.Config
+	// MaxLogsPerSecond caps sustained log records per project per second
+	// (default 1000; negative disables rate limiting).
+	MaxLogsPerSecond float64
+	// LogBurst caps burst log records per project (default 2000).
+	LogBurst int
 	// Retry configures the retries and the buffer of failed exports.
 	Retry         RetryConfig
 	Log           *slog.Logger
@@ -92,8 +100,10 @@ type Receiver struct {
 }
 
 type logBuffer struct {
-	recs     []logEntry
-	inflight bool
+	recs       []logEntry
+	inflight   bool
+	tokens     float64
+	lastRefill time.Time
 }
 
 type logEntry struct {
@@ -127,6 +137,12 @@ func NewReceiver(cfg ReceiverConfig) (*Receiver, error) {
 	if cfg.MaxExports <= 0 {
 		cfg.MaxExports = 16
 	}
+	if cfg.MaxLogsPerSecond == 0 {
+		cfg.MaxLogsPerSecond = 1000
+	}
+	if cfg.MaxLogsPerSecond > 0 && cfg.LogBurst <= 0 {
+		cfg.LogBurst = max(1, int(cfg.MaxLogsPerSecond*2))
+	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
@@ -153,6 +169,9 @@ func (r *Receiver) Listen() error {
 	ln, err := net.Listen("tcp", r.cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("tenant: log receiver: %w", err)
+	}
+	if r.cfg.TLSConfig != nil {
+		ln = tls.NewListener(ln, r.cfg.TLSConfig)
 	}
 	r.ln = ln
 	return nil
@@ -226,7 +245,7 @@ func (r *Receiver) refresh(ctx context.Context) error {
 		if !t.Export.Logs || t.Err != nil {
 			continue
 		}
-		dests[t.Export.ProjectID] = dest{endpoint: t.Export.OTLPEndpoint, headers: t.Headers}
+		dests[t.Export.ProjectID] = dest{endpoint: t.Export.OTLPEndpoint, protocol: t.Export.Protocol, headers: t.Headers}
 		for _, ep := range t.Endpoints {
 			want[ep.ID+"/"+ep.ComputeID] = true
 		}
@@ -253,6 +272,11 @@ func (r *Receiver) refresh(ctx context.Context) error {
 				continue
 			}
 			sources[ip.Unmap()] = c
+			if c.SecondaryIP != "" {
+				if secIP, err := netip.ParseAddr(c.SecondaryIP); err == nil {
+					sources[secIP.Unmap()] = c
+				}
+			}
 		}
 	}
 	r.mu.Lock()
@@ -360,14 +384,30 @@ func readLine(br *bufio.Reader, max int) ([]byte, error) {
 	}
 }
 
-// add buffers a record for its project, dropping it when the buffer is
-// full.
+// add buffers a record for its project, dropping it when the per-project
+// rate limit or buffer is exceeded.
 func (r *Receiver) add(ctx context.Context, src core.ComputeInstance, rec *logspb.LogRecord) {
+	now := r.cfg.Now()
 	r.bufMu.Lock()
 	b := r.bufs[src.ProjectID]
 	if b == nil {
-		b = &logBuffer{}
+		b = &logBuffer{tokens: float64(r.cfg.LogBurst), lastRefill: now}
 		r.bufs[src.ProjectID] = b
+	}
+	if r.cfg.MaxLogsPerSecond > 0 {
+		if b.lastRefill.IsZero() {
+			b.tokens = float64(r.cfg.LogBurst)
+			b.lastRefill = now
+		} else if elapsed := now.Sub(b.lastRefill).Seconds(); elapsed > 0 {
+			b.tokens = min(float64(r.cfg.LogBurst), b.tokens+elapsed*r.cfg.MaxLogsPerSecond)
+			b.lastRefill = now
+		}
+		if b.tokens < 1 {
+			r.bufMu.Unlock()
+			r.m.record(ctx, resultDropped, 1)
+			return
+		}
+		b.tokens--
 	}
 	if len(b.recs) >= r.cfg.MaxBuffered {
 		r.bufMu.Unlock()

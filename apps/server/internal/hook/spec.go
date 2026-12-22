@@ -123,7 +123,9 @@ func (e *Extras) Apply(in *computespec.Input) {
 	if e.RemoteExtensions != nil && in.PgVersion == core.PgVersionGA {
 		in.RemoteExtensions = e.RemoteExtensions
 	}
-	in.DefaultPreloadLibraries = e.PreloadLibraries
+	if in.DefaultPreloadLibraries == nil {
+		in.DefaultPreloadLibraries = e.PreloadLibraries
+	}
 }
 
 // SpecInput maps the control-plane state onto computespec.Input. The spec
@@ -204,8 +206,9 @@ func SpecInput(cc *control.ComputeConfig, st *Storage, pw *Prewarm) (computespec
 		PgBouncer:             cc.PgBouncer,
 		SuspendTimeoutSeconds: cc.SuspendTimeoutSeconds,
 		DropSubscriptions:     cc.InheritedData && mode.Kind == computespec.ModePrimary,
-		LogsExportHost:        cc.LogsExportHost,
-		ExtraPreloadLibraries: cc.PreloadLibraries,
+		LogsExportHost:          cc.LogsExportHost,
+		DefaultPreloadLibraries: cc.Project.PreloadLibraries,
+		ExtraPreloadLibraries:   cc.PreloadLibraries,
 		PlainRoles:            plain,
 		JWKS:                  jwks,
 	}

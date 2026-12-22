@@ -26,6 +26,7 @@ func (s dataAPIServer) EnableDataAPI(ctx context.Context, req *branchv1.EnableDa
 		JWKSURLs:         req.GetJwksUrls(),
 		JWKS:             req.GetJwks(),
 		JWTAudience:      req.GetJwtAudience(),
+		JWTAudiences:     req.GetJwtAudiences(),
 		Schemas:          req.GetSchemas(),
 		AnonRole:         req.GetAnonRole(),
 		MaxRows:          req.GetMaxRows(),
@@ -110,6 +111,7 @@ func dataAPIToProto(r *control.DataAPIResult) *branchv1.DataAPI {
 	out.SetJwksUrls(d.JWKSURLs)
 	out.SetJwks(d.JWKS)
 	out.SetJwtAudience(d.JWTAudience)
+	out.SetJwtAudiences(d.EffectiveAudiences())
 	out.SetSchemas(d.Schemas)
 	out.SetAnonRole(d.AnonRole)
 	out.SetMaxRows(d.MaxRows)

@@ -27,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/caredai/pigeon/libs/core"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -48,9 +49,11 @@ type ExporterConfig struct {
 	Transport http.RoundTripper
 }
 
-// Exporter posts OTLP/HTTP protobuf requests to tenants' receivers.
+// Exporter posts tenant telemetry (OTLP/HTTP, OTLP/gRPC, or Datadog Intake)
+// to tenants' receivers.
 type Exporter struct {
 	client        *http.Client
+	h2cClient     *http.Client
 	allowInsecure bool
 }
 
@@ -60,6 +63,7 @@ func NewExporter(cfg ExporterConfig) *Exporter {
 		cfg.Timeout = 10 * time.Second
 	}
 	rt := cfg.Transport
+	var h2cRT http.RoundTripper
 	if rt == nil {
 		d := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
 		if !cfg.AllowInsecure {
@@ -77,15 +81,39 @@ func NewExporter(cfg ExporterConfig) *Exporter {
 			TLSHandshakeTimeout:   5 * time.Second,
 			ResponseHeaderTimeout: cfg.Timeout,
 		}
+		if cfg.AllowInsecure {
+			protos := new(http.Protocols)
+			protos.SetUnencryptedHTTP2(true)
+			h2cRT = &http.Transport{
+				Proxy:                 nil,
+				DialContext:           d.DialContext,
+				Protocols:             protos,
+				MaxIdleConns:          64,
+				MaxIdleConnsPerHost:   4,
+				IdleConnTimeout:       90 * time.Second,
+				ResponseHeaderTimeout: cfg.Timeout,
+			}
+		}
+	}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	mainClient := &http.Client{
+		Transport: rt,
+		Timeout:   cfg.Timeout,
+		// A redirect could point at a forbidden address or carry the
+		// tenant's headers elsewhere.
+		CheckRedirect: noRedirect,
+	}
+	h2cClient := mainClient
+	if h2cRT != nil {
+		h2cClient = &http.Client{
+			Transport:     h2cRT,
+			Timeout:       cfg.Timeout,
+			CheckRedirect: noRedirect,
+		}
 	}
 	return &Exporter{
-		client: &http.Client{
-			Transport: rt,
-			Timeout:   cfg.Timeout,
-			// A redirect could point at a forbidden address or carry the
-			// tenant's headers elsewhere.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		client:        mainClient,
+		h2cClient:     h2cClient,
 		allowInsecure: cfg.AllowInsecure,
 	}
 }
@@ -124,37 +152,66 @@ const (
 // maxResponse is how much of a receiver's response is read.
 const maxResponse = 64 << 10
 
-// Post sends m to base+path with the tenant's headers. It fails on any
-// non-2xx response; OTLP partial-success details are ignored. Errors name
-// the receiver's host, never its headers; a failed request returns an
-// *ExportError that says whether it may be retried.
+// Post sends m to base+path over OTLP/HTTP with the tenant's headers. It
+// fails on any non-2xx response; OTLP partial-success details are ignored.
+// Errors name the receiver's host, never its headers; a failed request
+// returns an *ExportError that says whether it may be retried.
 func (e *Exporter) Post(ctx context.Context, base string, headers map[string]string, path string, m proto.Message) error {
+	return e.PostProtocol(ctx, core.TelemetryProtocolOTLPHTTP, base, headers, path, m)
+}
+
+// PostProtocol sends m to base using the configured wire protocol.
+func (e *Exporter) PostProtocol(ctx context.Context, protocol core.TelemetryProtocol, base string, headers map[string]string, path string, m proto.Message) error {
 	body, err := proto.Marshal(m)
 	if err != nil {
 		return err
 	}
-	return e.post(ctx, base, headers, path, body)
+	return e.postProtocol(ctx, protocol, base, headers, path, body)
 }
 
-// post sends an encoded OTLP request.
+// postProtocol dispatches an encoded OTLP protobuf payload to the target
+// protocol.
+func (e *Exporter) postProtocol(ctx context.Context, protocol core.TelemetryProtocol, base string, headers map[string]string, path string, body []byte) error {
+	switch protocol.Effective() {
+	case core.TelemetryProtocolOTLPGRPC:
+		return e.postGRPC(ctx, base, headers, path, body)
+	case core.TelemetryProtocolDatadog:
+		return e.postDatadog(ctx, base, headers, path, body)
+	default:
+		return e.post(ctx, base, headers, path, body)
+	}
+}
+
+// post sends an encoded OTLP/HTTP request.
 func (e *Exporter) post(ctx context.Context, base string, headers map[string]string, path string, body []byte) error {
+	_, err := e.postRaw(ctx, e.client, base, headers, path, "application/x-protobuf", nil, body)
+	return err
+}
+
+// postRaw performs the guarded HTTP POST shared by OTLP/HTTP, OTLP/gRPC and
+// Datadog Intake. It drains the response body so trailers are populated and
+// returns the HTTP response headers+trailers on 2xx.
+func (e *Exporter) postRaw(ctx context.Context, client *http.Client, base string, headers map[string]string, path, contentType string, extraHeaders map[string]string, body []byte) (*http.Response, error) {
 	u, err := url.Parse(base)
 	if err != nil {
-		return fmt.Errorf("tenant: OTLP endpoint: %w", err)
+		return nil, fmt.Errorf("tenant: OTLP endpoint: %w", err)
 	}
 	if u.Scheme != "https" && (u.Scheme != "http" || !e.allowInsecure) {
-		return fmt.Errorf("tenant: OTLP endpoint scheme %q not allowed", u.Scheme)
+		return nil, fmt.Errorf("tenant: OTLP endpoint scheme %q not allowed", u.Scheme)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(base, "/")+path, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	req.Header.Set("Content-Type", "application/x-protobuf")
+	for k, v := range extraHeaders {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("User-Agent", "pigeon-tenant-telemetry")
-	resp, err := e.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
@@ -163,7 +220,7 @@ func (e *Exporter) post(ctx context.Context, base string, headers map[string]str
 		}
 		// A refused address stays refused; any other transport failure
 		// (refused or reset connection, timeout, DNS) may pass.
-		return &ExportError{Host: u.Host, Path: path, Err: err, retryable: !errors.Is(err, ErrForbiddenAddress)}
+		return nil, &ExportError{Host: u.Host, Path: path, Err: err, retryable: !errors.Is(err, ErrForbiddenAddress)}
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponse))
@@ -175,9 +232,9 @@ func (e *Exporter) post(ctx context.Context, base string, headers map[string]str
 			ee.retryable = true
 			ee.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
 		}
-		return ee
+		return nil, ee
 	}
-	return nil
+	return resp, nil
 }
 
 // ExportError is a failed OTLP export request.

@@ -559,9 +559,24 @@ func (r *Runtime) instance(u *unstructured.Unstructured) core.ComputeInstance {
 			inst.PostgresAddr = net.JoinHostPort(ip, strconv.Itoa(PostgresPort))
 			inst.PoolerAddr = net.JoinHostPort(ip, strconv.Itoa(PoolerPort))
 			inst.HTTPAddr = net.JoinHostPort(ip, strconv.Itoa(HTTPPort))
+			if alt := r.secondaryAddress(u); alt != "" && alt != ip {
+				inst.SecondaryIP = alt
+			}
 		}
 	}
 	return inst
+}
+
+// secondaryAddress returns the alternate VM IP (podIP when ExtraNetwork is
+// enabled, or extraNetIP otherwise) so source-IP-authenticated collectors
+// like the syslog receiver admit traffic originating from either interface.
+func (r *Runtime) secondaryAddress(u *unstructured.Unstructured) string {
+	field := "extraNetIP"
+	if r.cfg.ExtraNetwork {
+		field = "podIP"
+	}
+	ip, _, _ := unstructured.NestedString(u.Object, "status", field)
+	return ip
 }
 
 // phase maps NeonVM's VmPhase (neonvm/apis/neonvm/v1/virtualmachine_types.go):

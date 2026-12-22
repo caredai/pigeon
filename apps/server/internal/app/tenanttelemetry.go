@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -37,6 +38,14 @@ type TenantTelemetryConfig struct {
 	// runtime: the Docker compute image runs no rsyslogd, and compute_ctl
 	// fails to start without one.
 	LogsExportHost string
+	// LogsTLSCertFile and LogsTLSKeyFile enable TLS on the syslog receiver
+	// (reloaded automatically when files change).
+	LogsTLSCertFile string
+	LogsTLSKeyFile  string
+	// LogsMaxPerSecond and LogsBurst bound per-project syslog ingestion
+	// rate (defaults: 1000/s and 2000 burst; negative rate disables).
+	LogsMaxPerSecond float64
+	LogsBurst        int
 	// AllowInsecure lets projects export to http receivers and to
 	// private and loopback addresses: local stacks and tests only.
 	AllowInsecure bool
@@ -56,6 +65,12 @@ func (t *TenantTelemetryConfig) validate(c *Config) []error {
 		if _, _, err := net.SplitHostPort(t.LogsAddr); err != nil {
 			errs = append(errs, fmt.Errorf("tenant logs address (--tenant-logs-addr) %q: %w", t.LogsAddr, err))
 		}
+	}
+	if (t.LogsTLSCertFile == "") != (t.LogsTLSKeyFile == "") {
+		errs = append(errs, errors.New("tenant logs TLS needs both --tenant-logs-tls-cert-file and --tenant-logs-tls-key-file"))
+	}
+	if t.LogsTLSCertFile != "" && t.LogsAddr == "" {
+		errs = append(errs, errors.New("tenant logs TLS needs --tenant-logs-addr"))
 	}
 	if t.LogsExportHost != "" {
 		if err := computespec.ValidateHostPort(t.LogsExportHost); err != nil {
@@ -109,8 +124,24 @@ func tenantTelemetry(cfg TenantTelemetryConfig, p *process, svc func() *control.
 		tasks = append(tasks, jobs.PeriodicTask{Name: "tenant_metrics", Interval: cfg.MetricsInterval, Run: s.Run})
 	}
 	if cfg.LogsAddr != "" {
+		var logsTLS *tls.Config
+		if cfg.LogsTLSCertFile != "" {
+			st := &crypto.ServerTLS{
+				CertFile:   cfg.LogsTLSCertFile,
+				KeyFile:    cfg.LogsTLSKeyFile,
+				ClientAuth: tls.NoClientCert,
+				OnReloadError: func(err error) {
+					log.Warn("tenant logs: TLS files changed but did not load; keeping previous ones", "error", err)
+				},
+			}
+			var err error
+			if logsTLS, err = st.Config(); err != nil {
+				return nil, fmt.Errorf("tenant logs TLS: %w", err)
+			}
+		}
 		r, err := tenant.NewReceiver(tenant.ReceiverConfig{
 			Addr: cfg.LogsAddr, Targets: targets, Computes: rt.ListComputes, Exporter: exp,
+			TLSConfig: logsTLS, MaxLogsPerSecond: cfg.LogsMaxPerSecond, LogBurst: cfg.LogsBurst,
 			Log: log, MeterProvider: mp,
 		})
 		if err != nil {

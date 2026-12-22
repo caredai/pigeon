@@ -104,3 +104,46 @@ func TestWarmPoolReconcileAndClaim(t *testing.T) {
 		t.Errorf("StopCompute claimed warm VM: %v", err)
 	}
 }
+
+func TestExtraNetworkSecondaryIP(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	dyn := fake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{
+		GVR: "VirtualMachineList",
+	})
+	rt, err := New(dyn, Config{
+		Image:        "ghcr.io/caredai/vm-compute-node-v19:test",
+		Namespace:    "pigeon",
+		ExtraNetwork: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.StartCompute(ctx, core.ComputeLaunch{
+		EndpointID: "ep-extra",
+		ProjectID:  "proj-1",
+		BranchID:   "br-1",
+		ComputeID:  "cmp-1",
+		Bounds:     computeplan.Bounds{Min: 0.25, Max: 1},
+		SpecURL:    "http://pigeon-hooks:8080",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	vm, err := dyn.Resource(GVR).Namespace("pigeon").Get(ctx, "compute-ep-extra", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = unstructured.SetNestedField(vm.Object, "Running", "status", "phase")
+	_ = unstructured.SetNestedField(vm.Object, "10.200.0.10", "status", "extraNetIP")
+	_ = unstructured.SetNestedField(vm.Object, "10.42.0.99", "status", "podIP")
+	if _, err := dyn.Resource(GVR).Namespace("pigeon").Update(ctx, vm, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := rt.InspectCompute(ctx, "ep-extra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.PostgresAddr != "10.200.0.10:5432" || inst.SecondaryIP != "10.42.0.99" {
+		t.Errorf("got PostgresAddr=%q SecondaryIP=%q, want 10.200.0.10:5432 and 10.42.0.99", inst.PostgresAddr, inst.SecondaryIP)
+	}
+}

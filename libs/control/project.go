@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/caredai/pigeon/libs/computeplan"
@@ -34,6 +35,11 @@ type CreateProjectInput struct {
 	// MaintenanceWindow, if set, is when maintenance may restart the
 	// project's computes; nil uses the server's default window.
 	MaintenanceWindow *core.MaintenanceWindow
+	// PreloadLibraries overrides the server's default shared_preload_libraries
+	// (after neon); nil uses the server default.
+	PreloadLibraries []string
+	// CronDatabaseName sets cron.database_name; empty uses pg_cron's default.
+	CronDatabaseName string
 	// OwnerPrincipal records the authenticated caller that created the
 	// project for per-principal authorization.
 	OwnerPrincipal string `json:"-"`
@@ -143,6 +149,8 @@ func (s *Service) CreateProject(ctx context.Context, idem Idempotency, in Create
 
 			MaintenanceWindow: in.MaintenanceWindow,
 			OwnerPrincipal:    in.OwnerPrincipal,
+			PreloadLibraries:  in.PreloadLibraries,
+			CronDatabaseName:  in.CronDatabaseName,
 		}
 		tl := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, CreatedAt: at}
 		b := core.Branch{
@@ -270,6 +278,14 @@ type UpdateProjectInput struct {
 	// window. A different window clears MaintenanceScheduledFor: the
 	// maintenance sweep schedules again, with new notice.
 	MaintenanceWindow *core.MaintenanceWindow
+	// SetPreloadLibraries replaces Project.PreloadLibraries with
+	// PreloadLibraries (nil/empty reverts to server default) and restarts
+	// running computes.
+	SetPreloadLibraries bool
+	PreloadLibraries    []string
+	// CronDatabaseName, if non-nil, replaces Project.CronDatabaseName and
+	// restarts running computes.
+	CronDatabaseName *string
 }
 
 // ProjectResult is a project and the Operations a change triggered.
@@ -328,6 +344,21 @@ func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in Update
 				return ProjectResult{}, err
 			}
 		}
+		preloadChanged := false
+		if in.SetPreloadLibraries {
+			var next []string
+			if len(in.PreloadLibraries) > 0 {
+				next = append([]string(nil), in.PreloadLibraries...)
+			}
+			if !slices.Equal(p.PreloadLibraries, next) {
+				p.PreloadLibraries = next
+				preloadChanged = true
+			}
+		}
+		if in.CronDatabaseName != nil && *in.CronDatabaseName != p.CronDatabaseName {
+			p.CronDatabaseName = *in.CronDatabaseName
+			preloadChanged = true
+		}
 		if err := p.Limits.CheckHistoryRetention(p.HistoryRetention); err != nil {
 			return ProjectResult{}, err
 		}
@@ -341,15 +372,24 @@ func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in Update
 		if p.Limits.Suspended && !old.Limits.Suspended {
 			ops = append(ops, newOp(at, p.ID, "", "", core.ActionSuspendProject))
 		}
+		restartAll := false
 		if in.EnableLogicalReplication && !p.LogicalReplication {
 			p.LogicalReplication = true
+			restartAll = true
+		}
+		if preloadChanged {
+			restartAll = true
+		}
+		if restartAll {
 			if !p.Limits.Suspended {
 				eps, err := tx.ListEndpoints(ctx, p.ID, "")
 				if err != nil {
 					return ProjectResult{}, err
 				}
 				for _, e := range eps {
-					ops = append(ops, newOp(at, p.ID, e.BranchID, e.ID, core.ActionRestartCompute))
+					if in.EnableLogicalReplication || e.State.IsRunning() {
+						ops = append(ops, newOp(at, p.ID, e.BranchID, e.ID, core.ActionRestartCompute))
+					}
 				}
 			}
 		} else if !p.Limits.Suspended && (p.Limits.StorageQuotaBytes != old.Limits.StorageQuotaBytes ||

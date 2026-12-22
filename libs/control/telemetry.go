@@ -19,9 +19,11 @@ import (
 // goes (architecture §4.6).
 type SetTelemetryExportInput struct {
 	ProjectID string
-	// OTLPEndpoint is the OTLP/HTTP base URL; https unless the server
+	// OTLPEndpoint is the receiver base URL; https unless the server
 	// allows plain http (Config.AllowInsecureTelemetry).
 	OTLPEndpoint string
+	// Protocol selects the wire format (default TelemetryProtocolOTLPHTTP).
+	Protocol core.TelemetryProtocol
 	// Headers are sent with every export request, typically the
 	// receiver's credentials. They replace the stored ones, unless
 	// KeepHeaders is set.
@@ -73,6 +75,9 @@ func (in *SetTelemetryExportInput) validate(allowInsecure bool) error {
 	if u, _ := url.Parse(in.OTLPEndpoint); u.Scheme != "https" && !allowInsecure {
 		return invalidf("otlp_endpoint must be an https URL")
 	}
+	if !in.Protocol.Valid() {
+		return invalidf("unknown telemetry protocol %q", in.Protocol)
+	}
 	if !in.Metrics && !in.Logs {
 		return invalidf("a telemetry export needs metrics, logs or both")
 	}
@@ -120,7 +125,7 @@ func (s *Service) SetTelemetryExport(ctx context.Context, idem Idempotency, in S
 			return TelemetryExportResult{}, err
 		}
 		e := core.TelemetryExport{
-			ProjectID: p.ID, OTLPEndpoint: in.OTLPEndpoint, HeaderNames: names, SealedHeaders: sealed,
+			ProjectID: p.ID, OTLPEndpoint: in.OTLPEndpoint, Protocol: in.Protocol.Effective(), HeaderNames: names, SealedHeaders: sealed,
 			Metrics: in.Metrics, Logs: in.Logs, CreatedAt: at, UpdatedAt: at,
 		}
 		if len(names) == 0 {

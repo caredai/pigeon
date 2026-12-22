@@ -225,7 +225,7 @@ func (s *Scraper) project(ctx context.Context, w *projectScrape) {
 	}
 	// Buffered batches go first, oldest first; a held-back project's
 	// batch waits in the buffer.
-	s.out.send(ctx, e.ProjectID, dest{endpoint: e.OTLPEndpoint, headers: w.target.Headers})
+	s.out.send(ctx, e.ProjectID, dest{endpoint: e.OTLPEndpoint, protocol: e.Protocol, headers: w.target.Headers})
 }
 
 // scrape reads one exporter of c and converts its allowed families.

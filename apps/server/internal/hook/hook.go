@@ -17,6 +17,7 @@ import (
 
 	"github.com/caredai/pigeon/libs/cache"
 	"github.com/caredai/pigeon/libs/control"
+	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/neon/storcon"
 )
@@ -27,6 +28,7 @@ type Computes interface {
 	WakeCompute(ctx context.Context, endpointID string) (control.Wake, error)
 	WakeTimeTravel(ctx context.Context, endpointID string, target control.TimeTravelTarget) (control.Wake, error)
 	ComputeConfig(ctx context.Context, computeID string) (control.ComputeConfig, error)
+	EndpointJWKS(ctx context.Context, endpointID string) (core.DataAPI, error)
 }
 
 var _ Computes = (*control.Computes)(nil)

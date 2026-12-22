@@ -115,7 +115,36 @@ func (s *StorageOps) recordSnapshotSize(ctx context.Context, p core.Project, sn 
 		return nil
 	}
 	return s.store.InTx(ctx, func(tx core.Tx) error {
-		return tx.SetSnapshotLogicalSize(ctx, sn.ID, size)
+		if err := tx.SetSnapshotLogicalSize(ctx, sn.ID, size); err != nil {
+			return err
+		}
+		if sn.Frequency == "" {
+			return nil
+		}
+		// Scheduled snapshots are metered on their incremental growth since
+		// the most recent prior scheduled snapshot of the same source branch.
+		snaps, err := tx.ListSnapshots(ctx, p.ID)
+		if err != nil {
+			return err
+		}
+		var prevSize int64
+		var prevAt time.Time
+		foundPrev := false
+		for _, other := range snaps {
+			if other.ID == sn.ID || other.SourceBranchID != sn.SourceBranchID || other.Frequency == "" || other.LogicalSize == nil {
+				continue
+			}
+			if !foundPrev || other.CreatedAt.After(prevAt) {
+				prevAt = other.CreatedAt
+				prevSize = *other.LogicalSize
+				foundPrev = true
+			}
+		}
+		inc := size
+		if foundPrev {
+			inc = max(size-prevSize, 0)
+		}
+		return tx.SetSnapshotIncrementalSize(ctx, sn.ID, inc)
 	})
 }
 

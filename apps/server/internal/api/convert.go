@@ -103,6 +103,12 @@ func projectToProto(p *core.Project) *projectv1.Project {
 		out.SetMaintenanceScheduledFor(timestamp(*p.MaintenanceScheduledFor))
 	}
 	out.SetStorageUsedBytes(p.StorageUsedBytes)
+	if len(p.PreloadLibraries) > 0 {
+		out.SetPreloadLibraries(p.PreloadLibraries)
+	}
+	if p.CronDatabaseName != "" {
+		out.SetCronDatabaseName(p.CronDatabaseName)
+	}
 	return out
 }
 

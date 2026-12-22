@@ -128,6 +128,10 @@ func (s stub) ComputeConfig(context.Context, string) (control.ComputeConfig, err
 	return control.ComputeConfig{}, s.err
 }
 
+func (s stub) EndpointJWKS(context.Context, string) (core.DataAPI, error) {
+	return core.DataAPI{}, s.err
+}
+
 func TestNewChecksConfig(t *testing.T) {
 	signer, _ := crypto.GenerateSigner()
 	ok := hook.Config{Computes: stub{}, Topology: testTopology, JWKS: crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}}, ProxyToken: "x"}

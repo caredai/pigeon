@@ -211,9 +211,42 @@ func timeTravelTarget(opts map[string]string) (target control.TimeTravelTarget, 
 	return target, true, nil
 }
 
-// endpointJWKS serves GET endpoints/{endpoint_id}/jwks. Pigeon has no
-// JWT-authenticated roles yet (pg_session_jwt, Data API), so the list is
-// empty.
-func (h *Handler) endpointJWKS(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, cplane.JWKSResponse{JWKS: []cplane.JWKSSettings{}})
+// endpointJWKS serves GET endpoints/{endpoint_id}/jwks. When the endpoint's
+// branch has an enabled Data API with JWKS URLs, Pigeon returns one
+// JwksSettings entry per (jwks_url, jwt_audience) pair for pg_session_jwt
+// authentication through the proxy.
+func (h *Handler) endpointJWKS(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	endpointID := r.PathValue("endpoint_id")
+	d, err := h.cfg.Computes.EndpointJWKS(ctx, endpointID)
+	if err != nil || !d.Enabled() || len(d.JWKSURLs) == 0 {
+		writeJSON(w, cplane.JWKSResponse{JWKS: []cplane.JWKSSettings{}})
+		return
+	}
+	roles := []string{core.DataAPIAuthenticatedRole}
+	if d.AnonRole != "" && d.AnonRole != core.DataAPIAuthenticatedRole {
+		roles = append([]string{d.AnonRole}, roles...)
+	}
+	auds := d.EffectiveAudiences()
+	if len(auds) == 0 {
+		auds = []string{""}
+	}
+	settings := make([]cplane.JWKSSettings, 0, len(d.JWKSURLs)*len(auds))
+	for i, u := range d.JWKSURLs {
+		for j, a := range auds {
+			var audPtr *string
+			if a != "" {
+				v := a
+				audPtr = &v
+			}
+			settings = append(settings, cplane.JWKSSettings{
+				ID:           fmt.Sprintf("%s-%d-%d", d.BranchID, i, j),
+				JWKSURL:      u,
+				ProviderName: d.ProviderName,
+				JWTAudience:  audPtr,
+				RoleNames:    roles,
+			})
+		}
+	}
+	writeJSON(w, cplane.JWKSResponse{JWKS: settings})
 }

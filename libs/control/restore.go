@@ -484,7 +484,12 @@ func (s *StorageOps) handleRestoreBranch(ctx context.Context, op core.Operation)
 			cur.SnapshotRestoredAt = &at
 		}
 		cur.RenewExpiry(at)
-		return tx.SwapBranchTimeline(ctx, &cur, r.OldTimelineID)
+		if err := tx.SwapBranchTimeline(ctx, &cur, r.OldTimelineID); err != nil {
+			return err
+		}
+		// Restored branches must drop inherited logical replication slots
+		// when their primary compute next starts (architecture §4.1).
+		return tx.SetTimelineDropSlotsPending(ctx, r.NewTimelineID, true)
 	})
 	if err != nil {
 		return err

@@ -178,17 +178,40 @@ func (tx *Tx) SetSnapshotLogicalSize(_ context.Context, id string, size int64) e
 	return nil
 }
 
+// SetSnapshotIncrementalSize implements core.Tx.
+func (tx *Tx) SetSnapshotIncrementalSize(_ context.Context, id string, size int64) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	c, ok := tx.st.snapshots[id]
+	if !ok {
+		return notFound("snapshot", id)
+	}
+	if size < 0 {
+		return fmt.Errorf("controltest: snapshot %s: negative incremental size %d", id, size)
+	}
+	c.IncrementalSize = &size
+	tx.st.snapshots[id] = c
+	return nil
+}
+
 // ListSnapshotSizes implements core.Tx.
 func (tx *Tx) ListSnapshotSizes(_ context.Context, projectIDs []string) ([]core.SnapshotSize, error) {
 	ss := tx.liveSnapshots(func(s core.Snapshot) bool {
 		p, ok := tx.st.projects[s.ProjectID]
 		tl := tx.st.timelines[s.TimelineID.String()]
-		return s.LogicalSize != nil && ok && p.DeletedAt == nil && tl.DeletedAt == nil && slices.Contains(projectIDs, s.ProjectID)
+		return (s.IncrementalSize != nil || s.LogicalSize != nil) && ok && p.DeletedAt == nil && tl.DeletedAt == nil && slices.Contains(projectIDs, s.ProjectID)
 	})
 	slices.SortStableFunc(ss, func(a, b core.Snapshot) int { return cmp.Compare(a.ProjectID, b.ProjectID) })
 	var out []core.SnapshotSize
 	for _, s := range ss {
-		out = append(out, core.SnapshotSize{ProjectID: s.ProjectID, SnapshotID: s.ID, TimelineID: s.TimelineID, Bytes: *s.LogicalSize})
+		bytes := int64(0)
+		if s.IncrementalSize != nil {
+			bytes = *s.IncrementalSize
+		} else if s.LogicalSize != nil {
+			bytes = *s.LogicalSize
+		}
+		out = append(out, core.SnapshotSize{ProjectID: s.ProjectID, SnapshotID: s.ID, TimelineID: s.TimelineID, Bytes: bytes})
 	}
 	return out, nil
 }

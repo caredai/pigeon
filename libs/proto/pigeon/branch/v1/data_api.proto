@@ -89,6 +89,9 @@ message DataAPI {
   string error = 15;
   google.protobuf.Timestamp create_time = 16;
   google.protobuf.Timestamp update_time = 17;
+  // Accepted JWT audiences; when non-empty, takes precedence over
+  // jwt_audience (the first entry is mirrored into jwt_audience).
+  repeated string jwt_audiences = 18;
 }
 
 message EnableDataAPIRequest {
@@ -135,6 +138,14 @@ message EnableDataAPIRequest {
   // PostgREST then holds a listening connection, so the endpoint never
   // suspends.
   bool schema_auto_reload = 11;
+  // Optional list of accepted JWT audiences (superset of jwt_audience).
+  repeated string jwt_audiences = 12 [
+    (buf.validate.field).repeated.max_items = 16,
+    (buf.validate.field).repeated.items.string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
 
   option (buf.validate.message).cel = {
     id: "enable_data_api.keys"

@@ -133,6 +133,15 @@ type Config struct {
 	// ahead it is scheduled.
 	MaintenanceAfter  time.Duration
 	MaintenanceNotice time.Duration
+	// SlotGCInterval is how often the worker cleans 40h inactive logical
+	// replication slots (0 disables it).
+	SlotGCInterval time.Duration
+	// SlotIdleTimeout is how long an inactive logical replication slot may
+	// sit unused before GC (defaults to 40h).
+	SlotIdleTimeout time.Duration
+	// MaxTimeTravelPerProject caps concurrent Time Travel computes per
+	// project (0 uses control.DefaultMaxTimeTravelPerProject; negative disables).
+	MaxTimeTravelPerProject int
 	// StuckOperationInterval is how often the worker fails Operations
 	// whose job is gone (jobs.Client.FailStuckOperations); 0 disables it.
 	StuckOperationInterval time.Duration
@@ -473,7 +482,7 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("spec token TTL and wake timeout must be positive"))
 	}
 	if c.Role.runsWorkers() {
-		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.BranchExpiryInterval, c.BranchArchiveInterval, c.SnapshotInterval, c.TimelineReapInterval, c.TimeTravelReapInterval, c.StuckOperationInterval, c.MaintenanceInterval} {
+		for _, d := range []time.Duration{c.ScaleToZeroInterval, c.ReaperInterval, c.PurgeInterval, c.BranchExpiryInterval, c.BranchArchiveInterval, c.SnapshotInterval, c.TimelineReapInterval, c.TimeTravelReapInterval, c.StuckOperationInterval, c.MaintenanceInterval, c.SlotGCInterval} {
 			if d != 0 && d < jobs.MinPeriodicInterval {
 				errs = append(errs, fmt.Errorf("sweep interval %s must be 0 (off) or at least %s", d, jobs.MinPeriodicInterval))
 			}

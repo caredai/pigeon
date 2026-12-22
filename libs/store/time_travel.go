@@ -67,6 +67,16 @@ func (t *Tx) DeleteTimeTravelCompute(ctx context.Context, computeID string) erro
 	return mapErr(t.q.DeleteTimeTravelCompute(ctx, computeID), "delete time travel compute %s", computeID)
 }
 
+// CountProjectTimeTravelComputes implements core.Tx.
+func (t *Tx) CountProjectTimeTravelComputes(ctx context.Context, projectID string) (int, error) {
+	pid, err := parseID("project", projectID)
+	if err != nil {
+		return 0, err
+	}
+	n, err := t.q.CountProjectTimeTravelComputes(ctx, pid)
+	return int(n), mapErr(err, "count time travel computes of project %s", projectID)
+}
+
 func toTimeTravelCompute(r db.TimeTravelCompute) (core.TimeTravelCompute, error) {
 	tl, err := pgident.ParseTimelineID(r.TimelineID)
 	if err != nil {

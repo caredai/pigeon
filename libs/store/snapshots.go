@@ -35,6 +35,7 @@ func toSnapshot(s db.Snapshot, tr db.Timeline) (core.Snapshot, error) {
 		UpdatedAt:         utc(s.UpdatedAt),
 		DeletedAt:         utcPtr(s.DeletedAt),
 		LogicalSize:       s.LogicalSize,
+		IncrementalSize:   s.IncrementalSize,
 	}
 	switch {
 	case tl.DeletedAt != nil && s.DeletedAt == nil:
@@ -206,6 +207,16 @@ func (t *Tx) SetSnapshotLogicalSize(ctx context.Context, id string, size int64) 
 		return err
 	}
 	n, err := t.q.SetSnapshotLogicalSize(ctx, db.SetSnapshotLogicalSizeParams{LogicalSize: &size, ID: uid})
+	return affected(n, err, "snapshot %s", id)
+}
+
+// SetSnapshotIncrementalSize implements core.Tx.
+func (t *Tx) SetSnapshotIncrementalSize(ctx context.Context, id string, size int64) error {
+	uid, err := parseID("snapshot", id)
+	if err != nil {
+		return err
+	}
+	n, err := t.q.SetSnapshotIncrementalSize(ctx, db.SetSnapshotIncrementalSizeParams{IncrementalSize: &size, ID: uid})
 	return affected(n, err, "snapshot %s", id)
 }
 

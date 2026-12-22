@@ -611,15 +611,17 @@ func (b0 UsageEvent_builder) Build() *UsageEvent {
 // (a day by default) ahead. Endpoints restarted for another reason in the
 // meantime are left alone. The webhook-id is a UUIDv7.
 type MaintenanceScheduled struct {
-	state                   protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_ProjectId    *string                `protobuf:"bytes,1,opt,name=project_id,json=projectId"`
-	xxx_hidden_ScheduledFor *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=scheduled_for,json=scheduledFor"`
-	xxx_hidden_EndTime      *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=end_time,json=endTime"`
-	xxx_hidden_EndpointIds  []string               `protobuf:"bytes,4,rep,name=endpoint_ids,json=endpointIds"`
-	XXX_raceDetectHookData  protoimpl.RaceDetectHookData
-	XXX_presence            [1]uint32
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	state                            protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_ProjectId             *string                `protobuf:"bytes,1,opt,name=project_id,json=projectId"`
+	xxx_hidden_ScheduledFor          *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=scheduled_for,json=scheduledFor"`
+	xxx_hidden_EndTime               *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=end_time,json=endTime"`
+	xxx_hidden_EndpointIds           []string               `protobuf:"bytes,4,rep,name=endpoint_ids,json=endpointIds"`
+	xxx_hidden_Urgent                bool                   `protobuf:"varint,5,opt,name=urgent"`
+	xxx_hidden_ManualRestartRequired bool                   `protobuf:"varint,6,opt,name=manual_restart_required,json=manualRestartRequired"`
+	XXX_raceDetectHookData           protoimpl.RaceDetectHookData
+	XXX_presence                     [1]uint32
+	unknownFields                    protoimpl.UnknownFields
+	sizeCache                        protoimpl.SizeCache
 }
 
 func (x *MaintenanceScheduled) Reset() {
@@ -678,9 +680,23 @@ func (x *MaintenanceScheduled) GetEndpointIds() []string {
 	return nil
 }
 
+func (x *MaintenanceScheduled) GetUrgent() bool {
+	if x != nil {
+		return x.xxx_hidden_Urgent
+	}
+	return false
+}
+
+func (x *MaintenanceScheduled) GetManualRestartRequired() bool {
+	if x != nil {
+		return x.xxx_hidden_ManualRestartRequired
+	}
+	return false
+}
+
 func (x *MaintenanceScheduled) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 4)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 6)
 }
 
 func (x *MaintenanceScheduled) SetScheduledFor(v *timestamppb.Timestamp) {
@@ -693,6 +709,16 @@ func (x *MaintenanceScheduled) SetEndTime(v *timestamppb.Timestamp) {
 
 func (x *MaintenanceScheduled) SetEndpointIds(v []string) {
 	x.xxx_hidden_EndpointIds = v
+}
+
+func (x *MaintenanceScheduled) SetUrgent(v bool) {
+	x.xxx_hidden_Urgent = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 6)
+}
+
+func (x *MaintenanceScheduled) SetManualRestartRequired(v bool) {
+	x.xxx_hidden_ManualRestartRequired = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 6)
 }
 
 func (x *MaintenanceScheduled) HasProjectId() bool {
@@ -716,6 +742,20 @@ func (x *MaintenanceScheduled) HasEndTime() bool {
 	return x.xxx_hidden_EndTime != nil
 }
 
+func (x *MaintenanceScheduled) HasUrgent() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 4)
+}
+
+func (x *MaintenanceScheduled) HasManualRestartRequired() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 5)
+}
+
 func (x *MaintenanceScheduled) ClearProjectId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_ProjectId = nil
@@ -729,6 +769,16 @@ func (x *MaintenanceScheduled) ClearEndTime() {
 	x.xxx_hidden_EndTime = nil
 }
 
+func (x *MaintenanceScheduled) ClearUrgent() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 4)
+	x.xxx_hidden_Urgent = false
+}
+
+func (x *MaintenanceScheduled) ClearManualRestartRequired() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 5)
+	x.xxx_hidden_ManualRestartRequired = false
+}
+
 type MaintenanceScheduled_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -736,6 +786,12 @@ type MaintenanceScheduled_builder struct {
 	ScheduledFor *timestamppb.Timestamp
 	EndTime      *timestamppb.Timestamp
 	EndpointIds  []string
+	// True when maintenance restarts computes immediately outside the window
+	// (urgent security/defect rollout).
+	Urgent *bool
+	// True for >16 CU computes that require an operator- or user-initiated
+	// restart rather than automatic window restart.
+	ManualRestartRequired *bool
 }
 
 func (b0 MaintenanceScheduled_builder) Build() *MaintenanceScheduled {
@@ -743,12 +799,20 @@ func (b0 MaintenanceScheduled_builder) Build() *MaintenanceScheduled {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 4)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 6)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	x.xxx_hidden_ScheduledFor = b.ScheduledFor
 	x.xxx_hidden_EndTime = b.EndTime
 	x.xxx_hidden_EndpointIds = b.EndpointIds
+	if b.Urgent != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 6)
+		x.xxx_hidden_Urgent = *b.Urgent
+	}
+	if b.ManualRestartRequired != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 6)
+		x.xxx_hidden_ManualRestartRequired = *b.ManualRestartRequired
+	}
 	return m0
 }
 
@@ -920,13 +984,15 @@ const file_pigeon_metering_v1_metering_proto_rawDesc = "" +
 	"\bend_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12\x14\n" +
 	"\x05value\x18\a \x01(\x01R\x05value\x12\x1f\n" +
 	"\vsnapshot_id\x18\b \x01(\tR\n" +
-	"snapshotId\"\xd0\x01\n" +
+	"snapshotId\"\xa0\x02\n" +
 	"\x14MaintenanceScheduled\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12?\n" +
 	"\rscheduled_for\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\fscheduledFor\x125\n" +
 	"\bend_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12!\n" +
-	"\fendpoint_ids\x18\x04 \x03(\tR\vendpointIds\"\xad\x02\n" +
+	"\fendpoint_ids\x18\x04 \x03(\tR\vendpointIds\x12\x16\n" +
+	"\x06urgent\x18\x05 \x01(\bR\x06urgent\x126\n" +
+	"\x17manual_restart_required\x18\x06 \x01(\bR\x15manualRestartRequired\"\xad\x02\n" +
 	"\x14MaintenanceCancelled\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12?\n" +

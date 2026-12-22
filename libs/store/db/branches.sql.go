@@ -221,7 +221,7 @@ func (q *Queries) GetBranchWithDeleted(ctx context.Context, id uuid.UUID) (Branc
 }
 
 const getTimeline = `-- name: GetTimeline :one
-SELECT timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, archived, source_snapshot_id, state, created_at, deleted_at FROM timelines WHERE timeline_id = $1
+SELECT timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, archived, source_snapshot_id, state, drop_slots_pending, created_at, deleted_at FROM timelines WHERE timeline_id = $1
 `
 
 func (q *Queries) GetTimeline(ctx context.Context, timelineID string) (Timeline, error) {
@@ -235,6 +235,7 @@ func (q *Queries) GetTimeline(ctx context.Context, timelineID string) (Timeline,
 		&i.Archived,
 		&i.SourceSnapshotID,
 		&i.State,
+		&i.DropSlotsPending,
 		&i.CreatedAt,
 		&i.DeletedAt,
 	)
@@ -334,7 +335,7 @@ func (q *Queries) ListArchivableBranches(ctx context.Context, arg ListArchivable
 }
 
 const listBranchOrphanedTimelines = `-- name: ListBranchOrphanedTimelines :many
-SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at FROM timelines t
+SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.drop_slots_pending, t.created_at, t.deleted_at FROM timelines t
 WHERE t.timeline_id IN (
         SELECT b.current_timeline_id FROM branches b WHERE b.id = $1 AND b.deleted_at IS NOT NULL
         UNION ALL
@@ -379,6 +380,7 @@ func (q *Queries) ListBranchOrphanedTimelines(ctx context.Context, branchID uuid
 			&i.Archived,
 			&i.SourceSnapshotID,
 			&i.State,
+			&i.DropSlotsPending,
 			&i.CreatedAt,
 			&i.DeletedAt,
 		); err != nil {
@@ -433,7 +435,7 @@ func (q *Queries) ListBranches(ctx context.Context, projectID uuid.UUID) ([]Bran
 }
 
 const listChildTimelines = `-- name: ListChildTimelines :many
-SELECT timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, archived, source_snapshot_id, state, created_at, deleted_at FROM timelines
+SELECT timeline_id, project_id, ancestor_timeline_id, ancestor_lsn, archived, source_snapshot_id, state, drop_slots_pending, created_at, deleted_at FROM timelines
 WHERE ancestor_timeline_id = $1 AND deleted_at IS NULL
 ORDER BY created_at, timeline_id
 `
@@ -455,6 +457,7 @@ func (q *Queries) ListChildTimelines(ctx context.Context, timelineID *string) ([
 			&i.Archived,
 			&i.SourceSnapshotID,
 			&i.State,
+			&i.DropSlotsPending,
 			&i.CreatedAt,
 			&i.DeletedAt,
 		); err != nil {
@@ -524,7 +527,7 @@ func (q *Queries) ListExpiredBranches(ctx context.Context, arg ListExpiredBranch
 }
 
 const listOrphanedTimelines = `-- name: ListOrphanedTimelines :many
-SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.created_at, t.deleted_at, o.branch_id FROM timelines t
+SELECT t.timeline_id, t.project_id, t.ancestor_timeline_id, t.ancestor_lsn, t.archived, t.source_snapshot_id, t.state, t.drop_slots_pending, t.created_at, t.deleted_at, o.branch_id FROM timelines t
 CROSS JOIN LATERAL (
     SELECT owner.branch_id FROM (
         SELECT b.id AS branch_id FROM branches b WHERE b.current_timeline_id = t.timeline_id AND b.deleted_at IS NOT NULL
@@ -576,9 +579,62 @@ func (q *Queries) ListOrphanedTimelines(ctx context.Context, arg ListOrphanedTim
 			&i.Timeline.Archived,
 			&i.Timeline.SourceSnapshotID,
 			&i.Timeline.State,
+			&i.Timeline.DropSlotsPending,
 			&i.Timeline.CreatedAt,
 			&i.Timeline.DeletedAt,
 			&i.BranchID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectArchivableBranches = `-- name: ListProjectArchivableBranches :many
+SELECT b.id, b.project_id, b.name, b.kind, b.parent_id, b.current_timeline_id, b.is_default, b.protected, b.archived, b.expires_at, b.ttl_seconds, b.created_at, b.updated_at, b.deleted_at, b.snapshot_restored_at FROM branches b
+WHERE b.project_id = $1 AND b.deleted_at IS NULL
+  AND NOT b.archived AND NOT b.is_default AND NOT b.protected
+  AND NOT EXISTS (SELECT 1 FROM branches c WHERE c.parent_id = b.id AND c.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM endpoints e WHERE e.branch_id = b.id AND e.deleted_at IS NULL
+                  AND e.state IN ('starting', 'active', 'restarting', 'suspending'))
+ORDER BY b.updated_at, b.id
+LIMIT $2
+`
+
+type ListProjectArchivableBranchesParams struct {
+	ProjectID uuid.UUID
+	Batch     int32
+}
+
+func (q *Queries) ListProjectArchivableBranches(ctx context.Context, arg ListProjectArchivableBranchesParams) ([]Branch, error) {
+	rows, err := q.db.Query(ctx, listProjectArchivableBranches, arg.ProjectID, arg.Batch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Branch{}
+	for rows.Next() {
+		var i Branch
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Name,
+			&i.Kind,
+			&i.ParentID,
+			&i.CurrentTimelineID,
+			&i.IsDefault,
+			&i.Protected,
+			&i.Archived,
+			&i.ExpiresAt,
+			&i.TtlSeconds,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.SnapshotRestoredAt,
 		); err != nil {
 			return nil, err
 		}
@@ -690,6 +746,23 @@ type SetTimelineArchivedParams struct {
 
 func (q *Queries) SetTimelineArchived(ctx context.Context, arg SetTimelineArchivedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setTimelineArchived, arg.Archived, arg.TimelineID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setTimelineDropSlotsPending = `-- name: SetTimelineDropSlotsPending :execrows
+UPDATE timelines SET drop_slots_pending = $1 WHERE timeline_id = $2
+`
+
+type SetTimelineDropSlotsPendingParams struct {
+	Pending    bool
+	TimelineID string
+}
+
+func (q *Queries) SetTimelineDropSlotsPending(ctx context.Context, arg SetTimelineDropSlotsPendingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setTimelineDropSlotsPending, arg.Pending, arg.TimelineID)
 	if err != nil {
 		return 0, err
 	}

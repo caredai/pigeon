@@ -35,12 +35,16 @@ const (
 )
 
 // MaintenanceScheduled is the notice that maintenance will restart a
-// project's computes in the window from Start to End.
+// project's computes in the window from Start to End (or immediately when
+// Urgent is set; ManualRestartRequired is true for >16 CU computes that
+// require operator/user-scheduled restart).
 type MaintenanceScheduled struct {
-	ProjectID   string
-	Start       time.Time
-	End         time.Time
-	EndpointIDs []string
+	ProjectID             string
+	Start                 time.Time
+	End                   time.Time
+	EndpointIDs           []string
+	Urgent                bool
+	ManualRestartRequired bool
 }
 
 // MaintenanceHook is called in the transaction that schedules maintenance;
@@ -124,7 +128,142 @@ func (s *Sweeper) Maintain(ctx context.Context) (int, error) {
 			errs = append(errs, err)
 		}
 	}
+	k, err := s.notifyLargeComputes(ctx, at)
+	n += k
+	if err != nil {
+		errs = append(errs, err)
+	}
 	return n, errors.Join(errs...)
+}
+
+// notifyLargeComputes emits one per-compute maintenance notice per
+// (endpoint, compute, targetImage) for active computes above MaintenanceMaxCU
+// (>16 CU) that have run on an older image for at least MaintenanceAfter.
+func (s *Sweeper) notifyLargeComputes(ctx context.Context, at time.Time) (int, error) {
+	if s.cfg.OnLargeMaintenanceNotice == nil {
+		return 0, nil
+	}
+	f := core.MaintenanceFilter{
+		Image:         s.cfg.Image,
+		MaxCU:         core.MaintenanceMaxCU,
+		StartedBefore: at.Add(-s.cfg.MaintenanceAfter),
+		Limit:         s.cfg.BatchSize,
+	}
+	var eps []core.Endpoint
+	err := s.svc.store.ReadTx(ctx, func(tx core.Tx) error {
+		var err error
+		eps, err = tx.ListLargeMaintenanceEndpoints(ctx, f)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	for _, e := range eps {
+		key := e.ComputeID + "@" + s.cfg.Image
+		s.mu.Lock()
+		if s.largeNoticed == nil {
+			s.largeNoticed = map[string]string{}
+		}
+		already := s.largeNoticed[e.ID] == key
+		s.mu.Unlock()
+		if already {
+			continue
+		}
+		err := s.svc.store.InTx(ctx, func(tx core.Tx) error {
+			return s.cfg.OnLargeMaintenanceNotice(ctx, tx, MaintenanceScheduled{
+				ProjectID:             e.ProjectID,
+				Start:                 at,
+				End:                   at,
+				EndpointIDs:           []string{e.ID},
+				ManualRestartRequired: true,
+			})
+		})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		s.mu.Lock()
+		s.largeNoticed[e.ID] = key
+		s.mu.Unlock()
+		n++
+	}
+	return n, errors.Join(errs...)
+}
+
+// UrgentMaintenance immediately schedules restart_compute outside any
+// maintenance window for active computes on projects in projectIDs (or all
+// projects with active outdated computes when projectIDs is empty) that are
+// not running SweeperConfig.Image, emitting an urgent maintenance notice.
+func (s *Sweeper) UrgentMaintenance(ctx context.Context, projectIDs []string) (int, error) {
+	if s.cfg.Image == "" {
+		return 0, nil
+	}
+	at := s.cfg.Now()
+	if len(projectIDs) == 0 {
+		seen := map[string]bool{}
+		err := s.svc.store.ReadTx(ctx, func(tx core.Tx) error {
+			eps, err := tx.ListEndpointsByState(ctx, []core.ComputeState{core.ComputeActive}, s.cfg.BatchSize)
+			if err != nil {
+				return err
+			}
+			for _, e := range eps {
+				if e.ImageVersion != s.cfg.Image && !seen[e.ProjectID] {
+					seen[e.ProjectID] = true
+					projectIDs = append(projectIDs, e.ProjectID)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return 0, err
+		}
+	}
+	total := 0
+	var errs []error
+	for _, pid := range projectIDs {
+		var restarted []string
+		err := s.svc.store.InTx(ctx, func(tx core.Tx) error {
+			p, err := lockLiveProject(ctx, tx, pid)
+			if err != nil {
+				return err
+			}
+			eps, err := tx.ListEndpoints(ctx, p.ID, "")
+			if err != nil {
+				return err
+			}
+			for _, e := range eps {
+				if e.State != core.ComputeActive || e.ImageVersion == s.cfg.Image {
+					continue
+				}
+				_, err := s.svc.schedule(ctx, tx, p.ID, newOp(at, p.ID, e.BranchID, e.ID, core.ActionRestartCompute))
+				if errors.Is(err, ErrLocked) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				restarted = append(restarted, e.ID)
+			}
+			if len(restarted) > 0 && s.cfg.OnMaintenanceScheduled != nil {
+				return s.cfg.OnMaintenanceScheduled(ctx, tx, MaintenanceScheduled{
+					ProjectID:   p.ID,
+					Start:       at,
+					End:         at,
+					EndpointIDs: restarted,
+					Urgent:      true,
+				})
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, core.ErrNotFound) {
+			errs = append(errs, err)
+			continue
+		}
+		total += len(restarted)
+	}
+	return total, errors.Join(errs...)
 }
 
 // maintenanceWindow is p's window, or the server's default.

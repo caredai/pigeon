@@ -211,6 +211,19 @@ func (c *Computes) timeTravelRow(ctx context.Context, ep core.Endpoint, timeline
 			if !errors.Is(err, core.ErrNotFound) {
 				return err
 			}
+			capN := c.cfg.MaxTimeTravelPerProject
+			if capN == 0 {
+				capN = DefaultMaxTimeTravelPerProject
+			}
+			if capN > 0 {
+				n, err := tx.CountProjectTimeTravelComputes(ctx, ep.ProjectID)
+				if err != nil {
+					return err
+				}
+				if n >= capN {
+					return limitf("project %s already has %d active time travel computes", ep.ProjectID, n)
+				}
+			}
 			tt = core.TimeTravelCompute{
 				ComputeID: newComputeID(), EndpointID: ep.ID, ProjectID: ep.ProjectID, BranchID: ep.BranchID,
 				TimelineID: timeline, Lsn: lsn, RuntimeKey: core.TimeTravelRuntimeKey(ep.ID, timeline, lsn), CreatedAt: now(),

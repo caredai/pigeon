@@ -449,6 +449,8 @@ func (tx *Tx) UpdateProject(_ context.Context, p *core.Project) error {
 	cur.LogicalReplication = cur.LogicalReplication || p.LogicalReplication
 	cur.ProtectedChildPasswords = p.ProtectedChildPasswords
 	cur.MaintenanceWindow = p.MaintenanceWindow
+	cur.PreloadLibraries = slices.Clone(p.PreloadLibraries)
+	cur.CronDatabaseName = p.CronDatabaseName
 	tx.st.projects[p.ID] = cur
 	return nil
 }
@@ -479,6 +481,34 @@ func (tx *Tx) SetProjectStorageUsed(_ context.Context, projectID string, usedByt
 	cur.StorageUsedBytes = usedBytes
 	tx.st.projects[projectID] = cur
 	return nil
+}
+
+// ListLargeMaintenanceEndpoints implements core.Tx.
+func (tx *Tx) ListLargeMaintenanceEndpoints(_ context.Context, f core.MaintenanceFilter) ([]core.Endpoint, error) {
+	var out []core.Endpoint
+	for id, e := range tx.st.endpoints {
+		if tx.st.endpDel[id] {
+			continue
+		}
+		p, ok := tx.st.projects[e.ProjectID]
+		if !ok || p.IsDeleted() {
+			continue
+		}
+		if e.State == core.ComputeActive && e.Bounds.Max > f.MaxCU && e.ImageVersion != f.Image &&
+			!e.LastStartedAt.IsZero() && !e.LastStartedAt.After(f.StartedBefore) {
+			out = append(out, e)
+		}
+	}
+	slices.SortFunc(out, func(a, b core.Endpoint) int {
+		if c := cmp.Compare(a.ProjectID, b.ProjectID); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	if f.Limit > 0 && len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
+	return out, nil
 }
 
 // ListMaintenanceCandidates implements core.Tx.
@@ -611,6 +641,50 @@ func (tx *Tx) SetTimelineArchived(_ context.Context, id pgident.TimelineID, arch
 	return nil
 }
 
+// ListProjectArchivableBranches implements core.Tx.
+func (tx *Tx) ListProjectArchivableBranches(_ context.Context, projectID string, limit int) ([]core.Branch, error) {
+	var out []core.Branch
+	for id, b := range tx.st.branches {
+		if tx.st.branchDel[id] || b.ProjectID != projectID || b.Archived || b.Default || b.Protected {
+			continue
+		}
+		hasChild := false
+		for cid, cb := range tx.st.branches {
+			if !tx.st.branchDel[cid] && cb.ParentID == b.ID {
+				hasChild = true
+				break
+			}
+		}
+		if hasChild {
+			continue
+		}
+		running := false
+		for eid, e := range tx.st.endpoints {
+			if !tx.st.endpDel[eid] && e.BranchID == b.ID && e.State.IsRunning() {
+				running = true
+				break
+			}
+		}
+		if running {
+			continue
+		}
+		out = append(out, b)
+	}
+	slices.SortFunc(out, func(a, b core.Branch) int {
+		if !a.UpdatedAt.Equal(b.UpdatedAt) {
+			if a.UpdatedAt.Before(b.UpdatedAt) {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // ListArchivableBranches implements core.Tx.
 func (tx *Tx) ListArchivableBranches(_ context.Context, f core.ArchivableFilter) ([]core.Branch, error) {
 	var out []core.Branch
@@ -716,6 +790,17 @@ func (tx *Tx) ListTimeTravelComputes(_ context.Context, limit int) ([]core.TimeT
 	return out, nil
 }
 
+// CountProjectTimeTravelComputes implements core.Tx.
+func (tx *Tx) CountProjectTimeTravelComputes(_ context.Context, projectID string) (int, error) {
+	n := 0
+	for _, c := range tx.st.ttComputes {
+		if c.ProjectID == projectID {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // DeleteTimeTravelCompute implements core.Tx.
 func (tx *Tx) DeleteTimeTravelCompute(_ context.Context, computeID string) error {
 	if err := tx.write(); err != nil {
@@ -785,6 +870,20 @@ func (tx *Tx) IsRestoredTimeline(_ context.Context, id pgident.TimelineID) (bool
 		}
 	}
 	return tx.st.timelines[id.String()].SourceSnapshotID != "", nil
+}
+
+// SetTimelineDropSlotsPending implements core.Tx.
+func (tx *Tx) SetTimelineDropSlotsPending(_ context.Context, id pgident.TimelineID, pending bool) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	tl, ok := tx.st.timelines[id.String()]
+	if !ok {
+		return notFound("timeline", id.String())
+	}
+	tl.DropSlotsPending = pending
+	tx.st.timelines[id.String()] = tl
+	return nil
 }
 
 // DetachTimeline implements core.Tx.

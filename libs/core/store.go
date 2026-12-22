@@ -73,6 +73,9 @@ type Tx interface {
 	// active endpoint of at most f.MaxCU whose ImageVersion differs from
 	// f.Image and whose compute started at or before f.StartedBefore.
 	ListMaintenanceCandidates(ctx context.Context, f MaintenanceFilter) ([]string, error)
+	// ListLargeMaintenanceEndpoints returns up to f.Limit live active
+	// endpoints above f.MaxCU on an older image that need per-compute notices.
+	ListLargeMaintenanceEndpoints(ctx context.Context, f MaintenanceFilter) ([]Endpoint, error)
 	// SoftDeleteProject sets deleted_at on a live project.
 	SoftDeleteProject(ctx context.Context, id string, at time.Time) error
 	// RecoverProject clears deleted_at on a soft-deleted project that is
@@ -125,6 +128,8 @@ type Tx interface {
 	// DetachTimeline clears a timeline's ancestor after storage detached
 	// it.
 	DetachTimeline(ctx context.Context, id pgident.TimelineID) error
+	// SetTimelineDropSlotsPending marks or clears drop_slots_pending on a timeline.
+	SetTimelineDropSlotsPending(ctx context.Context, id pgident.TimelineID, pending bool) error
 
 	// CreateBranch inserts b. A taken name or a second default branch
 	// returns ErrAlreadyExists.
@@ -154,6 +159,9 @@ type Tx interface {
 	// f.CreatedBefore, and neither the branch nor any of its endpoints
 	// updated since f.IdleSince.
 	ListArchivableBranches(ctx context.Context, f ArchivableFilter) ([]Branch, error)
+	// ListProjectArchivableBranches returns up to limit oldest unarchived,
+	// non-default, non-protected, childless, idle branches of projectID.
+	ListProjectArchivableBranches(ctx context.Context, projectID string, limit int) ([]Branch, error)
 	// UpdateBranch writes the mutable fields of a live branch: Name,
 	// Protected, ExpiresAt, TTL and UpdatedAt.
 	UpdateBranch(ctx context.Context, b *Branch) error
@@ -180,6 +188,8 @@ type Tx interface {
 	// DeleteTimeTravelCompute deletes a Time Travel compute; deleting one
 	// that is gone succeeds.
 	DeleteTimeTravelCompute(ctx context.Context, computeID string) error
+	// CountProjectTimeTravelComputes counts active Time Travel computes of projectID.
+	CountProjectTimeTravelComputes(ctx context.Context, projectID string) (int, error)
 	// IsRestoredTimeline reports whether a restore created the timeline:
 	// a restore of a branch, or a restore from a snapshot (the timeline's
 	// SourceSnapshotID).
@@ -245,6 +255,8 @@ type Tx interface {
 	// SetSnapshotLogicalSize records a snapshot's logical size, deleted
 	// or not. An unknown snapshot wraps ErrNotFound.
 	SetSnapshotLogicalSize(ctx context.Context, id string, size int64) error
+	// SetSnapshotIncrementalSize records a scheduled snapshot's incremental size in bytes.
+	SetSnapshotIncrementalSize(ctx context.Context, id string, size int64) error
 	// ListSnapshotSizes returns the live snapshots with a known logical
 	// size whose timeline is not deleted, of those of projectIDs that are
 	// live, ordered by project and snapshot ID.

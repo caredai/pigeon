@@ -31,6 +31,9 @@ message Branch {
   // be reset from it until the server's snapshot restore cooldown (24 h
   // by default) has passed.
   google.protobuf.Timestamp snapshot_restore_time = 12;
+  // Output only. For a schema-only branch (KIND_SCHEMA_ONLY), the branch
+  // whose schema was copied; empty for all other kinds.
+  string source_branch_id = 13;
 }
 
 enum Kind {

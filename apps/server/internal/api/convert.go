@@ -219,6 +219,9 @@ func branchToProto(b *core.Branch) *branchv1.Branch {
 	if b.SnapshotRestoredAt != nil {
 		out.SetSnapshotRestoreTime(timestamp(*b.SnapshotRestoredAt))
 	}
+	if b.SourceBranchID != "" {
+		out.SetSourceBranchId(b.SourceBranchID)
+	}
 	return out
 }
 

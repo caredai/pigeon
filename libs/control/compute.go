@@ -123,6 +123,22 @@ type ComputesConfig struct {
 	LogsExportHost string
 	// DataAPI runs the branches' Data APIs (apply_data_api).
 	DataAPI DataAPIConfig
+	// MaxTimeTravelPerProject caps concurrent Time Travel computes per
+	// project (0 uses DefaultMaxTimeTravelPerProject; negative disables).
+	MaxTimeTravelPerProject int
+	// SlotCleaner drops logical replication slots on restored timelines
+	// and cleans inactive slots on logical-replication computes.
+	SlotCleaner SlotCleaner
+}
+
+// DefaultMaxTimeTravelPerProject is the default concurrent Time Travel
+// compute cap per project.
+const DefaultMaxTimeTravelPerProject = 4
+
+// SlotCleaner drops logical replication slots on a running primary compute.
+type SlotCleaner interface {
+	DropAllSlots(ctx context.Context, inst core.ComputeInstance) error
+	DropInactiveSlots(ctx context.Context, inst core.ComputeInstance, idleFor time.Duration) error
 }
 
 // Computes serves the synchronous data-plane paths: the proxy's
@@ -636,6 +652,9 @@ func (c *Computes) startAndWait(ctx context.Context, ep core.Endpoint, cold bool
 	inst, err = c.waitReady(ctx, ep, inst)
 	if err != nil {
 		return Wake{}, err
+	}
+	if ep.Type == core.EndpointReadWrite && c.cfg.SlotCleaner != nil {
+		c.dropPendingSlots(ctx, ep, inst)
 	}
 	// Losing the compare-and-set is fine: someone else marked it active,
 	// or a suspend that started since then will close the connection.

@@ -202,12 +202,24 @@ const TypeMaintenanceScheduled = "maintenance.scheduled"
 // MaintenanceScheduledMessage is the notice that maintenance will restart
 // the endpoints of a project in the window from start to end.
 func MaintenanceScheduledMessage(projectID string, start, end time.Time, endpointIDs []string, now time.Time) (core.WebhookMessage, error) {
+	return MaintenanceNoticeMessage(projectID, start, end, endpointIDs, false, false, now)
+}
+
+// MaintenanceNoticeMessage builds a maintenance.scheduled webhook with
+// optional urgent and manual_restart_required flags.
+func MaintenanceNoticeMessage(projectID string, start, end time.Time, endpointIDs []string, urgent, manualRestart bool, now time.Time) (core.WebhookMessage, error) {
 	id := uuid.NewV7().String()
 	m := &meteringv1.MaintenanceScheduled{}
 	m.SetProjectId(projectID)
 	m.SetScheduledFor(timestamppb.New(start))
 	m.SetEndTime(timestamppb.New(end))
 	m.SetEndpointIds(endpointIDs)
+	if urgent {
+		m.SetUrgent(true)
+	}
+	if manualRestart {
+		m.SetManualRestartRequired(true)
+	}
 	body, err := Envelope(TypeMaintenanceScheduled, now, m)
 	if err != nil {
 		return core.WebhookMessage{}, err

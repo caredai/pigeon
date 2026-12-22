@@ -14,6 +14,7 @@ func toTelemetryExport(r db.ProjectTelemetryExport) core.TelemetryExport {
 	e := core.TelemetryExport{
 		ProjectID:     r.ProjectID.String(),
 		OTLPEndpoint:  r.OtlpEndpoint,
+		Protocol:      core.TelemetryProtocol(r.Protocol),
 		HeaderNames:   slices.Clone(r.HeaderNames),
 		SealedHeaders: r.SealedHeaders,
 		Metrics:       r.Metrics,
@@ -51,7 +52,8 @@ func (t *Tx) PutTelemetryExport(ctx context.Context, e *core.TelemetryExport) er
 		names = []string{}
 	}
 	return mapErr(t.q.PutTelemetryExport(ctx, db.PutTelemetryExportParams{
-		ProjectID: pid, OtlpEndpoint: e.OTLPEndpoint, HeaderNames: names, SealedHeaders: e.SealedHeaders,
+		ProjectID: pid, OtlpEndpoint: e.OTLPEndpoint, Protocol: string(e.Protocol.Effective()),
+		HeaderNames: names, SealedHeaders: e.SealedHeaders,
 		Metrics: e.Metrics, Logs: e.Logs, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
 	}), "put telemetry export of project %s", e.ProjectID)
 }

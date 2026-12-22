@@ -13,3 +13,6 @@ SELECT * FROM time_travel_computes ORDER BY created_at, compute_id LIMIT @lim;
 
 -- name: DeleteTimeTravelCompute :exec
 DELETE FROM time_travel_computes WHERE compute_id = @compute_id;
+
+-- name: CountProjectTimeTravelComputes :one
+SELECT count(*) FROM time_travel_computes WHERE project_id = @project_id;

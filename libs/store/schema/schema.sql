@@ -41,6 +41,11 @@ CREATE TABLE projects (
     -- snapshots (bytes), updated by usage_aggregator for storage_quota_bytes
     -- enforcement.
     storage_used_bytes        bigint      NOT NULL DEFAULT 0 CHECK (storage_used_bytes >= 0),
+    -- Per-project shared_preload_libraries (after neon); NULL uses the
+    -- server's default --preload-libraries.
+    preload_libraries         text[],
+    -- Per-project cron.database_name GUC; empty uses the extension default.
+    cron_database_name        text        NOT NULL DEFAULT '',
     CONSTRAINT projects_purged_check CHECK (purged_at IS NULL OR deleted_at IS NOT NULL)
 );
 
@@ -63,6 +68,9 @@ CREATE TABLE timelines (
     -- creating: recorded, not yet created in storage; ready: created by
     -- the create_timeline Operation. deleted_at marks it gone from storage.
     state                text        NOT NULL DEFAULT 'creating' CHECK (state IN ('creating', 'ready')),
+    -- Set on restored timelines (and after 40h idle slot GC) so the next
+    -- primary compute drops inherited/stale logical replication slots.
+    drop_slots_pending   boolean     NOT NULL DEFAULT false,
     created_at           timestamptz NOT NULL,
     deleted_at           timestamptz,
     CHECK ((ancestor_timeline_id IS NULL) = (ancestor_lsn IS NULL))
@@ -178,6 +186,7 @@ CREATE TABLE ip_allow_rules (
 CREATE TABLE project_telemetry_exports (
     project_id     uuid        PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
     otlp_endpoint  text        NOT NULL CHECK (length(otlp_endpoint) BETWEEN 1 AND 2048),
+    protocol       text        NOT NULL DEFAULT 'otlp_http' CHECK (protocol IN ('otlp_http', 'otlp_grpc', 'datadog')),
     header_names   text[]      NOT NULL DEFAULT '{}',
     sealed_headers bytea,
     metrics        boolean     NOT NULL,
@@ -200,6 +209,7 @@ CREATE TABLE data_apis (
     jwks_urls                     text[]      NOT NULL DEFAULT '{}',
     jwks                          bytea,
     jwt_audience                  text        NOT NULL DEFAULT '',
+    jwt_audiences                 text[]      NOT NULL DEFAULT '{}',
     schemas                       text[]      NOT NULL CHECK (cardinality(schemas) > 0),
     anon_role                     text        NOT NULL,
     max_rows                      integer     NOT NULL DEFAULT 0 CHECK (max_rows >= 0),
@@ -307,7 +317,11 @@ CREATE TABLE snapshots (
     -- The logical size of its timeline, read by create_snapshot before it
     -- archives the timeline; reported as snapshot_storage_bytes. NULL
     -- while unknown (not read yet, or storage did not answer).
-    logical_size        bigint      CHECK (logical_size >= 0)
+    logical_size        bigint      CHECK (logical_size >= 0),
+    -- Incremental bytes of a scheduled snapshot relative to the prior
+    -- scheduled snapshot (or parent); when set, metered instead of full
+    -- logical_size.
+    incremental_size    bigint      CHECK (incremental_size >= 0)
 );
 
 CREATE INDEX snapshots_project_idx ON snapshots (project_id) WHERE deleted_at IS NULL;

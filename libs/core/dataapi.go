@@ -67,6 +67,8 @@ type DataAPI struct {
 	JWKS     []byte
 	// JWTAudience, if set, must be the JWT's aud claim.
 	JWTAudience string
+	// JWTAudiences lists all accepted JWT aud values (superset of JWTAudience).
+	JWTAudiences []string
 	// Schemas are the exposed schemas, the first one the default.
 	Schemas []string
 	// AnonRole is the role of requests without a JWT.

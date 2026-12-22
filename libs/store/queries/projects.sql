@@ -1,6 +1,6 @@
 -- name: CreateProject :exec
-INSERT INTO projects (id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, maintenance_window, owner_principal, created_at, updated_at)
-VALUES (@id, @name, @region_id, @tenant_id, @pg_version, @history_retention_seconds, @limits, @defaults, @maintenance_window, @owner_principal, @created_at, @created_at);
+INSERT INTO projects (id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, maintenance_window, owner_principal, preload_libraries, cron_database_name, created_at, updated_at)
+VALUES (@id, @name, @region_id, @tenant_id, @pg_version, @history_retention_seconds, @limits, @defaults, @maintenance_window, @owner_principal, @preload_libraries, @cron_database_name, @created_at, @created_at);
 
 -- name: GetProject :one
 SELECT * FROM projects WHERE id = @id;
@@ -64,6 +64,7 @@ UPDATE projects
 SET name = @name, history_retention_seconds = @history_retention_seconds, limits = @limits, defaults = @defaults,
     logical_replication = logical_replication OR @logical_replication,
     protected_child_passwords = @protected_child_passwords, maintenance_window = @maintenance_window,
+    preload_libraries = @preload_libraries, cron_database_name = @cron_database_name,
     updated_at = @updated_at
 WHERE id = @id AND deleted_at IS NULL;
 
@@ -85,6 +86,17 @@ WHERE p.deleted_at IS NULL AND (
           AND e.max_cu <= @max_cu AND e.image_version IS DISTINCT FROM @image::text
           AND e.last_started_at <= @started_before))
 ORDER BY p.id
+LIMIT @batch;
+
+-- Endpoints above MaintenanceMaxCU (16 CU) on an older image that need
+-- per-compute maintenance notices.
+-- name: ListLargeMaintenanceEndpoints :many
+SELECT e.* FROM endpoints e
+JOIN projects p ON p.id = e.project_id
+WHERE p.deleted_at IS NULL AND e.deleted_at IS NULL AND e.state = 'active'
+  AND e.max_cu > @max_cu AND e.image_version IS DISTINCT FROM @image::text
+  AND e.last_started_at <= @started_before
+ORDER BY e.project_id, e.id
 LIMIT @batch;
 
 -- name: GetProjectByTenant :one

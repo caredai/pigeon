@@ -37,6 +37,7 @@ import (
 	"github.com/caredai/pigeon/libs/neon/anonymize"
 	"github.com/caredai/pigeon/libs/neon/computespec"
 	"github.com/caredai/pigeon/libs/neon/schemaload"
+	"github.com/caredai/pigeon/libs/neon/slotclean"
 	"github.com/caredai/pigeon/libs/neon/storcon"
 	"github.com/caredai/pigeon/libs/pgident"
 	meteringv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/metering/v1"
@@ -349,8 +350,10 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		Anonymizer:    anonymize.Engine{},
 		Invalidator:   invalidator,
 
-		LogsExportHost: cfg.TenantTelemetry.LogsExportHost,
-		DataAPI:        computesDataAPI(cfg, dataAPIRT),
+		LogsExportHost:          cfg.TenantTelemetry.LogsExportHost,
+		DataAPI:                 computesDataAPI(cfg, dataAPIRT),
+		MaxTimeTravelPerProject: cfg.MaxTimeTravelPerProject,
+		SlotCleaner:             slotclean.Cleaner{},
 	})
 
 	var svc *control.Service
@@ -415,8 +418,11 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			MaintenanceWindow:      window,
 			MaintenanceAfter:       cfg.MaintenanceAfter,
 			MaintenanceNotice:      cfg.MaintenanceNotice,
-			OnMaintenanceScheduled: maintenanceWebhook(cfg.Metering),
-			OnMaintenanceCancelled: maintenanceCancelWebhook(cfg.Metering),
+			OnMaintenanceScheduled:   maintenanceWebhook(cfg.Metering),
+			OnLargeMaintenanceNotice: maintenanceWebhook(cfg.Metering),
+			OnMaintenanceCancelled:   maintenanceCancelWebhook(cfg.Metering),
+			SlotCleaner:            slotclean.Cleaner{},
+			SlotIdleTimeout:        cfg.SlotIdleTimeout,
 			Log:                    log,
 		})
 	}
@@ -606,7 +612,7 @@ func maintenanceWebhook(cfg MeteringConfig) control.MaintenanceHook {
 		return nil
 	}
 	return func(ctx context.Context, tx core.Tx, n control.MaintenanceScheduled) error {
-		msg, err := metering.MaintenanceScheduledMessage(n.ProjectID, n.Start, n.End, n.EndpointIDs, time.Now())
+		msg, err := metering.MaintenanceNoticeMessage(n.ProjectID, n.Start, n.End, n.EndpointIDs, n.Urgent, n.ManualRestartRequired, time.Now())
 		if err != nil {
 			return err
 		}
@@ -729,6 +735,7 @@ func periodicTasks(cfg Config, sweeper func() *control.Sweeper, client func() *j
 	add("timeline_reaper", cfg.TimelineReapInterval, func(ctx context.Context) (int, error) { return sweeper().ReapTimelines(ctx) })
 	add("time_travel_reaper", cfg.TimeTravelReapInterval, func(ctx context.Context) (int, error) { return sweeper().ReapTimeTravel(ctx) })
 	add("maintenance", cfg.MaintenanceInterval, func(ctx context.Context) (int, error) { return sweeper().Maintain(ctx) })
+	add("slot_gc", cfg.SlotGCInterval, func(ctx context.Context) (int, error) { return sweeper().CleanInactiveSlots(ctx) })
 	add("stuck_operations", cfg.StuckOperationInterval, func(ctx context.Context) (int, error) {
 		return client().FailStuckOperations(ctx, cfg.StuckOperationAfter)
 	})

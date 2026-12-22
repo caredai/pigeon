@@ -12,6 +12,17 @@ import (
 	"github.com/google/uuid"
 )
 
+const countProjectTimeTravelComputes = `-- name: CountProjectTimeTravelComputes :one
+SELECT count(*) FROM time_travel_computes WHERE project_id = $1
+`
+
+func (q *Queries) CountProjectTimeTravelComputes(ctx context.Context, projectID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countProjectTimeTravelComputes, projectID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createTimeTravelCompute = `-- name: CreateTimeTravelCompute :exec
 INSERT INTO time_travel_computes (compute_id, endpoint_id, project_id, branch_id, timeline_id, lsn, runtime_key, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)

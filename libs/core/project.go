@@ -84,6 +84,12 @@ type Project struct {
 	// StorageUsedBytes is the latest metered storage total across the
 	// project's timelines and snapshots.
 	StorageUsedBytes int64
+	// PreloadLibraries overrides the server's default shared_preload_libraries
+	// (after neon); nil uses the server default.
+	PreloadLibraries []string
+	// CronDatabaseName sets cron.database_name on computes; empty uses
+	// pg_cron's default.
+	CronDatabaseName string
 }
 
 // IsDeleted reports whether the project was soft-deleted.

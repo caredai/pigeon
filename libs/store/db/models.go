@@ -93,6 +93,7 @@ type DataApi struct {
 	JwksUrls                    []string
 	Jwks                        []byte
 	JwtAudience                 string
+	JwtAudiences                []string
 	Schemas                     []string
 	AnonRole                    string
 	MaxRows                     int32
@@ -184,11 +185,14 @@ type Project struct {
 	MaintenanceScheduledFor *time.Time
 	OwnerPrincipal          string
 	StorageUsedBytes        int64
+	PreloadLibraries        []string
+	CronDatabaseName        string
 }
 
 type ProjectTelemetryExport struct {
 	ProjectID     uuid.UUID
 	OtlpEndpoint  string
+	Protocol      string
 	HeaderNames   []string
 	SealedHeaders []byte
 	Metrics       bool
@@ -237,6 +241,7 @@ type Snapshot struct {
 	UpdatedAt         time.Time
 	DeletedAt         *time.Time
 	LogicalSize       *int64
+	IncrementalSize   *int64
 }
 
 type TenantShard struct {
@@ -269,6 +274,7 @@ type Timeline struct {
 	Archived           bool
 	SourceSnapshotID   *uuid.UUID
 	State              string
+	DropSlotsPending   bool
 	CreatedAt          time.Time
 	DeletedAt          *time.Time
 }

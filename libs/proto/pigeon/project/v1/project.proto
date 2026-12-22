@@ -47,6 +47,11 @@ message Project {
   // Output only. Latest metered storage usage across the project's
   // timelines and snapshots, in bytes.
   int64 storage_used_bytes = 15;
+  // Per-project shared_preload_libraries (after neon); empty uses the
+  // server's default set.
+  repeated string preload_libraries = 16;
+  // Per-project cron.database_name GUC; empty uses the extension default.
+  string cron_database_name = 17;
 }
 
 // A weekly maintenance window in UTC, as in Neon's maintenance_window:
@@ -244,6 +249,10 @@ message CreateProjectRequest {
   string role_name = 8 [(buf.validate.field).string.max_bytes = 63];
   // Unset uses the server's default window.
   MaintenanceWindow maintenance_window = 9;
+  // Optional per-project shared_preload_libraries (after neon).
+  repeated string preload_libraries = 10 [(buf.validate.field).repeated.max_items = 16];
+  // Optional cron.database_name GUC.
+  string cron_database_name = 11 [(buf.validate.field).string.max_len = 63];
 }
 
 // ConnectionURI is a postgresql:// URI of the default database through the
@@ -324,6 +333,13 @@ message UpdateProjectRequest {
   // different window clears maintenance_scheduled_for, so maintenance is
   // scheduled again, with new notice, in the new window.
   MaintenanceWindow maintenance_window = 8;
+  // Replaces Project.preload_libraries when set_preload_libraries is true;
+  // changing it restarts running computes.
+  repeated string preload_libraries = 9 [(buf.validate.field).repeated.max_items = 16];
+  bool set_preload_libraries = 10;
+  // Replaces Project.cron_database_name when set; changing it restarts
+  // running computes.
+  string cron_database_name = 11 [(buf.validate.field).string.max_len = 63];
 }
 
 message UpdateProjectResponse {

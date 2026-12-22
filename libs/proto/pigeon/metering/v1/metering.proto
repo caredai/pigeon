@@ -84,6 +84,12 @@ message MaintenanceScheduled {
   google.protobuf.Timestamp scheduled_for = 2;
   google.protobuf.Timestamp end_time = 3;
   repeated string endpoint_ids = 4;
+  // True when maintenance restarts computes immediately outside the window
+  // (urgent security/defect rollout).
+  bool urgent = 5;
+  // True for >16 CU computes that require an operator- or user-initiated
+  // restart rather than automatic window restart.
+  bool manual_restart_required = 6;
 }
 
 // MaintenanceCancelled is the data of a maintenance.cancelled webhook

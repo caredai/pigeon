@@ -30,6 +30,9 @@ UPDATE branches SET archived = @archived WHERE current_timeline_id = @timeline_i
 -- name: DetachTimeline :execrows
 UPDATE timelines SET ancestor_timeline_id = NULL, ancestor_lsn = NULL WHERE timeline_id = @timeline_id;
 
+-- name: SetTimelineDropSlotsPending :execrows
+UPDATE timelines SET drop_slots_pending = @pending WHERE timeline_id = @timeline_id;
+
 -- name: MarkProjectTimelinesDeleted :execrows
 UPDATE timelines SET deleted_at = @deleted_at WHERE project_id = @project_id AND deleted_at IS NULL;
 
@@ -155,6 +158,16 @@ LIMIT @batch;
 UPDATE branches
 SET name = @name, protected = @protected, expires_at = @expires_at, ttl_seconds = @ttl_seconds, updated_at = @updated_at
 WHERE id = @id AND deleted_at IS NULL;
+
+-- name: ListProjectArchivableBranches :many
+SELECT b.* FROM branches b
+WHERE b.project_id = @project_id AND b.deleted_at IS NULL
+  AND NOT b.archived AND NOT b.is_default AND NOT b.protected
+  AND NOT EXISTS (SELECT 1 FROM branches c WHERE c.parent_id = b.id AND c.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM endpoints e WHERE e.branch_id = b.id AND e.deleted_at IS NULL
+                  AND e.state IN ('starting', 'active', 'restarting', 'suspending'))
+ORDER BY b.updated_at, b.id
+LIMIT @batch;
 
 -- Branches the archiver may archive (core.Tx.ListArchivableBranches).
 -- name: ListArchivableBranches :many

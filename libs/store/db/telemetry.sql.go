@@ -25,7 +25,7 @@ func (q *Queries) DeleteTelemetryExport(ctx context.Context, projectID uuid.UUID
 }
 
 const getTelemetryExport = `-- name: GetTelemetryExport :one
-SELECT project_id, otlp_endpoint, header_names, sealed_headers, metrics, logs, created_at, updated_at FROM project_telemetry_exports WHERE project_id = $1
+SELECT project_id, otlp_endpoint, protocol, header_names, sealed_headers, metrics, logs, created_at, updated_at FROM project_telemetry_exports WHERE project_id = $1
 `
 
 func (q *Queries) GetTelemetryExport(ctx context.Context, projectID uuid.UUID) (ProjectTelemetryExport, error) {
@@ -34,6 +34,7 @@ func (q *Queries) GetTelemetryExport(ctx context.Context, projectID uuid.UUID) (
 	err := row.Scan(
 		&i.ProjectID,
 		&i.OtlpEndpoint,
+		&i.Protocol,
 		&i.HeaderNames,
 		&i.SealedHeaders,
 		&i.Metrics,
@@ -45,7 +46,7 @@ func (q *Queries) GetTelemetryExport(ctx context.Context, projectID uuid.UUID) (
 }
 
 const listTelemetryExports = `-- name: ListTelemetryExports :many
-SELECT e.project_id, e.otlp_endpoint, e.header_names, e.sealed_headers, e.metrics, e.logs, e.created_at, e.updated_at FROM project_telemetry_exports e JOIN projects p ON p.id = e.project_id
+SELECT e.project_id, e.otlp_endpoint, e.protocol, e.header_names, e.sealed_headers, e.metrics, e.logs, e.created_at, e.updated_at FROM project_telemetry_exports e JOIN projects p ON p.id = e.project_id
 WHERE p.deleted_at IS NULL AND ($1::uuid IS NULL OR e.project_id > $1)
 ORDER BY e.project_id
 LIMIT $2
@@ -69,6 +70,7 @@ func (q *Queries) ListTelemetryExports(ctx context.Context, arg ListTelemetryExp
 		if err := rows.Scan(
 			&i.ProjectID,
 			&i.OtlpEndpoint,
+			&i.Protocol,
 			&i.HeaderNames,
 			&i.SealedHeaders,
 			&i.Metrics,
@@ -87,16 +89,17 @@ func (q *Queries) ListTelemetryExports(ctx context.Context, arg ListTelemetryExp
 }
 
 const putTelemetryExport = `-- name: PutTelemetryExport :exec
-INSERT INTO project_telemetry_exports (project_id, otlp_endpoint, header_names, sealed_headers, metrics, logs, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO project_telemetry_exports (project_id, otlp_endpoint, protocol, header_names, sealed_headers, metrics, logs, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (project_id) DO UPDATE
-SET otlp_endpoint = excluded.otlp_endpoint, header_names = excluded.header_names, sealed_headers = excluded.sealed_headers,
+SET otlp_endpoint = excluded.otlp_endpoint, protocol = excluded.protocol, header_names = excluded.header_names, sealed_headers = excluded.sealed_headers,
     metrics = excluded.metrics, logs = excluded.logs, updated_at = excluded.updated_at
 `
 
 type PutTelemetryExportParams struct {
 	ProjectID     uuid.UUID
 	OtlpEndpoint  string
+	Protocol      string
 	HeaderNames   []string
 	SealedHeaders []byte
 	Metrics       bool
@@ -109,6 +112,7 @@ func (q *Queries) PutTelemetryExport(ctx context.Context, arg PutTelemetryExport
 	_, err := q.db.Exec(ctx, putTelemetryExport,
 		arg.ProjectID,
 		arg.OtlpEndpoint,
+		arg.Protocol,
 		arg.HeaderNames,
 		arg.SealedHeaders,
 		arg.Metrics,

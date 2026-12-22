@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/caredai/pigeon/libs/computeplan"
@@ -59,9 +60,19 @@ type SweeperConfig struct {
 	// OnMaintenanceScheduled, if set, is called in the transaction that
 	// schedules maintenance for a project, to send the notice.
 	OnMaintenanceScheduled MaintenanceHook
+	// OnLargeMaintenanceNotice, if set, is called once per active compute
+	// above MaintenanceMaxCU (>16 CU) on an older image to request a
+	// manual/operator-scheduled restart.
+	OnLargeMaintenanceNotice MaintenanceHook
 	// OnMaintenanceCancelled, if set, is told in the same transaction
 	// when the sweep withdraws a schedule.
 	OnMaintenanceCancelled MaintenanceCancelHook
+	// SlotCleaner drops inactive logical replication slots on active
+	// primary computes during CleanInactiveSlots.
+	SlotCleaner SlotCleaner
+	// SlotIdleTimeout is how long an inactive logical replication slot may
+	// sit unused before GC; defaults to DefaultSlotIdleTimeout (40 h).
+	SlotIdleTimeout time.Duration
 	// Log defaults to slog.Default().
 	Log *slog.Logger
 	// Now defaults to the wall clock; tests override it.
@@ -71,14 +82,17 @@ type SweeperConfig struct {
 // Sweeper runs the lifecycle sweeps the worker schedules periodically:
 // scale-to-zero (SuspendIdle), the reaper (Reap), the project purge
 // (Purge), the branch expiry (ExpireBranches), the orphan sweep
-// (ReapTimelines), the archiver (ArchiveBranches) and compute maintenance
-// (Maintain). They change state only through Operations scheduled
-// with the conflict check, so they never race an Operation on the same
-// resource.
+// (ReapTimelines), the archiver (ArchiveBranches), inactive slot GC
+// (CleanInactiveSlots) and compute maintenance (Maintain). They change
+// state only through Operations scheduled with the conflict check, so
+// they never race an Operation on the same resource.
 type Sweeper struct {
 	svc     *Service
 	runtime core.ComputeRuntime
 	cfg     SweeperConfig
+
+	mu           sync.Mutex
+	largeNoticed map[string]string // endpointID -> computeID + "@" + targetImage
 }
 
 // NewSweeper returns a Sweeper that schedules through svc and resolves

@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/caredai/pigeon/libs/core"
@@ -97,7 +98,8 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 				return BranchResult{}, err
 			}
 		}
-		if err := checkBranchCounts(ctx, tx, &p, in.SchemaOnly); err != nil {
+		archiveOps, err := s.ensureBranchCapacity(ctx, tx, &p, in.SchemaOnly, at)
+		if err != nil {
 			return BranchResult{}, err
 		}
 
@@ -127,7 +129,7 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 			// A new root timeline (bootstrapped by create_timeline); the
 			// source is only recorded in the schema copy.
 			tl.AncestorTimelineID, tl.AncestorLsn = pgident.TimelineID{}, 0
-			b.Kind, b.ParentID = core.BranchSchemaOnly, ""
+			b.Kind, b.ParentID, b.SourceBranchID = core.BranchSchemaOnly, "", parent.ID
 		}
 		if in.Anonymized != nil {
 			b.Kind = core.BranchAnonymized
@@ -135,8 +137,9 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 		if err := b.SetExpiry(in.ExpiresIn, at, false); err != nil {
 			return BranchResult{}, err
 		}
+		ops := append([]pendingOp{}, archiveOps...)
 		first := newOp(at, p.ID, b.ID, "", core.ActionCreateTimeline).withParent(b.ParentID)
-		ops := []pendingOp{first}
+		ops = append(ops, first)
 		last := first
 		if in.SchemaOnly {
 			last = newOp(at, p.ID, b.ID, "", core.ActionCreateSchemaBranch).withParent(parent.ID).after(first)
@@ -270,6 +273,49 @@ func checkBranchCounts(ctx context.Context, tx core.Tx, p *core.Project, root bo
 	return nil
 }
 
+// ensureBranchCapacity checks that one more unarchived branch (and root
+// branch if root is set) fits the project's limits. When max_unarchived_branches
+// is reached, it automatically archives the oldest eligible idle branch (not
+// default, not protected, childless, no running compute, no conflicting
+// Operation) instead of refusing the request.
+func (s *Service) ensureBranchCapacity(ctx context.Context, tx core.Tx, p *core.Project, root bool, at time.Time) ([]pendingOp, error) {
+	l := p.Limits
+	if l.MaxBranches == 0 && l.MaxUnarchivedBranches == 0 && (!root || l.MaxRootBranches == 0) {
+		return nil, nil
+	}
+	c, err := tx.CountBranches(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	if l.MaxBranches > 0 && c.Total >= l.MaxBranches {
+		return nil, limitf("project %s already has %d branches", p.ID, c.Total)
+	}
+	if root && l.MaxRootBranches > 0 && c.Roots >= l.MaxRootBranches {
+		return nil, limitf("project %s already has %d root branches", p.ID, c.Roots)
+	}
+	if l.MaxUnarchivedBranches > 0 && c.Unarchived >= l.MaxUnarchivedBranches {
+		cands, err := tx.ListProjectArchivableBranches(ctx, p.ID, 8)
+		if err != nil {
+			return nil, err
+		}
+		for _, cand := range cands {
+			op := newOp(at, p.ID, cand.ID, "", core.ActionArchiveTimeline)
+			if err := checkConflicts(ctx, tx, p.ID, []pendingOp{op}); err != nil {
+				if errors.Is(err, ErrLocked) {
+					continue
+				}
+				return nil, err
+			}
+			if err := tx.SetTimelineArchived(ctx, cand.CurrentTimelineID, true); err != nil {
+				return nil, err
+			}
+			return []pendingOp{op}, nil
+		}
+		return nil, limitf("project %s already has %d unarchived branches", p.ID, c.Unarchived)
+	}
+	return nil, nil
+}
+
 // projectBranch returns a live branch and checks that it belongs to the
 // project.
 func projectBranch(ctx context.Context, tx core.Tx, projectID, id string) (core.Branch, error) {
@@ -293,6 +339,9 @@ func (s *Service) GetBranch(ctx context.Context, projectID, id string) (BranchRe
 		if err != nil {
 			return BranchResult{}, err
 		}
+		if err := populateSchemaSource(ctx, tx, &b); err != nil {
+			return BranchResult{}, err
+		}
 		eps, err := tx.ListEndpoints(ctx, projectID, b.ID)
 		if err != nil {
 			return BranchResult{}, err
@@ -307,8 +356,32 @@ func (s *Service) ListBranches(ctx context.Context, projectID string) ([]core.Br
 		if _, err := liveProject(ctx, tx, projectID); err != nil {
 			return nil, err
 		}
-		return tx.ListBranches(ctx, projectID)
+		bs, err := tx.ListBranches(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		for i := range bs {
+			if err := populateSchemaSource(ctx, tx, &bs[i]); err != nil {
+				return nil, err
+			}
+		}
+		return bs, nil
 	})
+}
+
+func populateSchemaSource(ctx context.Context, tx core.Tx, b *core.Branch) error {
+	if b.Kind != core.BranchSchemaOnly {
+		return nil
+	}
+	cp, err := tx.GetSchemaCopy(ctx, b.ID)
+	if isNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	b.SourceBranchID = cp.SourceBranchID
+	return nil
 }
 
 // UpdateBranchInput changes a branch. Nil fields stay unchanged.

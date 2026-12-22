@@ -9,17 +9,44 @@ import (
 	"time"
 )
 
+// TelemetryProtocol selects the wire format of a TelemetryExport.
+type TelemetryProtocol string
+
+const (
+	TelemetryProtocolOTLPHTTP TelemetryProtocol = "otlp_http"
+	TelemetryProtocolOTLPGRPC TelemetryProtocol = "otlp_grpc"
+	TelemetryProtocolDatadog  TelemetryProtocol = "datadog"
+)
+
+// Valid reports whether p is a known protocol.
+func (p TelemetryProtocol) Valid() bool {
+	switch p {
+	case "", TelemetryProtocolOTLPHTTP, TelemetryProtocolOTLPGRPC, TelemetryProtocolDatadog:
+		return true
+	}
+	return false
+}
+
+// Effective returns p, defaulting empty to TelemetryProtocolOTLPHTTP.
+func (p TelemetryProtocol) Effective() TelemetryProtocol {
+	if p == "" {
+		return TelemetryProtocolOTLPHTTP
+	}
+	return p
+}
+
 // TelemetryExport is where a project's tenant telemetry goes
 // (architecture §4.6): its computes' metrics, scraped from their
 // exporters, and its Postgres logs, both labeled with the project, branch
-// and endpoint and pushed over OTLP/HTTP. This is tenant data and kept
-// apart from Pigeon's own telemetry, whose metrics never carry these IDs.
+// and endpoint and pushed over OTLP/HTTP, OTLP/gRPC, or Datadog Intake.
+// This is tenant data and kept apart from Pigeon's own telemetry, whose
+// metrics never carry these IDs.
 type TelemetryExport struct {
 	ProjectID string
-	// OTLPEndpoint is the base URL of an OTLP/HTTP receiver: Pigeon
-	// appends /v1/metrics and /v1/logs, as Neon's OpenTelemetry
-	// integration does.
+	// OTLPEndpoint is the base URL of the receiver.
 	OTLPEndpoint string
+	// Protocol selects the wire format (default TelemetryProtocolOTLPHTTP).
+	Protocol TelemetryProtocol
 	// HeaderNames are the names of the headers sent with every request,
 	// in canonical form and sorted; the values are in SealedHeaders.
 	HeaderNames []string

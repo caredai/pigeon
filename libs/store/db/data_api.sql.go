@@ -22,7 +22,7 @@ func (q *Queries) DeleteDataAPI(ctx context.Context, branchID uuid.UUID) error {
 }
 
 const getDataAPI = `-- name: GetDataAPI :one
-SELECT branch_id, project_id, database, provider_name, jwks_urls, jwks, jwt_audience, schemas, anon_role, max_rows, schema_auto_reload, status, error, generation, authenticator_verifier, sealed_authenticator_password, admin_verifier, sealed_admin_password, created_at, updated_at FROM data_apis WHERE branch_id = $1
+SELECT branch_id, project_id, database, provider_name, jwks_urls, jwks, jwt_audience, jwt_audiences, schemas, anon_role, max_rows, schema_auto_reload, status, error, generation, authenticator_verifier, sealed_authenticator_password, admin_verifier, sealed_admin_password, created_at, updated_at FROM data_apis WHERE branch_id = $1
 `
 
 func (q *Queries) GetDataAPI(ctx context.Context, branchID uuid.UUID) (DataApi, error) {
@@ -36,6 +36,7 @@ func (q *Queries) GetDataAPI(ctx context.Context, branchID uuid.UUID) (DataApi, 
 		&i.JwksUrls,
 		&i.Jwks,
 		&i.JwtAudience,
+		&i.JwtAudiences,
 		&i.Schemas,
 		&i.AnonRole,
 		&i.MaxRows,
@@ -54,7 +55,7 @@ func (q *Queries) GetDataAPI(ctx context.Context, branchID uuid.UUID) (DataApi, 
 }
 
 const listDataAPIs = `-- name: ListDataAPIs :many
-SELECT branch_id, project_id, database, provider_name, jwks_urls, jwks, jwt_audience, schemas, anon_role, max_rows, schema_auto_reload, status, error, generation, authenticator_verifier, sealed_authenticator_password, admin_verifier, sealed_admin_password, created_at, updated_at FROM data_apis WHERE project_id = $1 ORDER BY branch_id
+SELECT branch_id, project_id, database, provider_name, jwks_urls, jwks, jwt_audience, jwt_audiences, schemas, anon_role, max_rows, schema_auto_reload, status, error, generation, authenticator_verifier, sealed_authenticator_password, admin_verifier, sealed_admin_password, created_at, updated_at FROM data_apis WHERE project_id = $1 ORDER BY branch_id
 `
 
 func (q *Queries) ListDataAPIs(ctx context.Context, projectID uuid.UUID) ([]DataApi, error) {
@@ -74,6 +75,7 @@ func (q *Queries) ListDataAPIs(ctx context.Context, projectID uuid.UUID) ([]Data
 			&i.JwksUrls,
 			&i.Jwks,
 			&i.JwtAudience,
+			&i.JwtAudiences,
 			&i.Schemas,
 			&i.AnonRole,
 			&i.MaxRows,
@@ -100,16 +102,16 @@ func (q *Queries) ListDataAPIs(ctx context.Context, projectID uuid.UUID) ([]Data
 
 const putDataAPI = `-- name: PutDataAPI :exec
 INSERT INTO data_apis (
-    branch_id, project_id, database, provider_name, jwks_urls, jwks, jwt_audience, schemas, anon_role,
+    branch_id, project_id, database, provider_name, jwks_urls, jwks, jwt_audience, jwt_audiences, schemas, anon_role,
     max_rows, schema_auto_reload, status, error, generation, authenticator_verifier,
     sealed_authenticator_password, admin_verifier, sealed_admin_password, created_at, updated_at)
 VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9,
-    $10, $11, $12, $13, $14, $15,
-    $16, $17, $18, $19, $20)
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+    $11, $12, $13, $14, $15, $16,
+    $17, $18, $19, $20, $21)
 ON CONFLICT (branch_id) DO UPDATE
 SET database = excluded.database, provider_name = excluded.provider_name, jwks_urls = excluded.jwks_urls,
-    jwks = excluded.jwks, jwt_audience = excluded.jwt_audience, schemas = excluded.schemas,
+    jwks = excluded.jwks, jwt_audience = excluded.jwt_audience, jwt_audiences = excluded.jwt_audiences, schemas = excluded.schemas,
     anon_role = excluded.anon_role, max_rows = excluded.max_rows, schema_auto_reload = excluded.schema_auto_reload,
     status = excluded.status, error = excluded.error, generation = excluded.generation,
     authenticator_verifier = excluded.authenticator_verifier,
@@ -126,6 +128,7 @@ type PutDataAPIParams struct {
 	JwksUrls                    []string
 	Jwks                        []byte
 	JwtAudience                 string
+	JwtAudiences                []string
 	Schemas                     []string
 	AnonRole                    string
 	MaxRows                     int32
@@ -150,6 +153,7 @@ func (q *Queries) PutDataAPI(ctx context.Context, arg PutDataAPIParams) error {
 		arg.JwksUrls,
 		arg.Jwks,
 		arg.JwtAudience,
+		arg.JwtAudiences,
 		arg.Schemas,
 		arg.AnonRole,
 		arg.MaxRows,

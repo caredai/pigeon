@@ -143,6 +143,7 @@ type DataAPI struct {
 	xxx_hidden_Error            *string                `protobuf:"bytes,15,opt,name=error"`
 	xxx_hidden_CreateTime       *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=create_time,json=createTime"`
 	xxx_hidden_UpdateTime       *timestamppb.Timestamp `protobuf:"bytes,17,opt,name=update_time,json=updateTime"`
+	xxx_hidden_JwtAudiences     []string               `protobuf:"bytes,18,rep,name=jwt_audiences,json=jwtAudiences"`
 	XXX_raceDetectHookData      protoimpl.RaceDetectHookData
 	XXX_presence                [1]uint32
 	unknownFields               protoimpl.UnknownFields
@@ -322,34 +323,41 @@ func (x *DataAPI) GetUpdateTime() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *DataAPI) GetJwtAudiences() []string {
+	if x != nil {
+		return x.xxx_hidden_JwtAudiences
+	}
+	return nil
+}
+
 func (x *DataAPI) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 17)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 18)
 }
 
 func (x *DataAPI) SetBranchId(v string) {
 	x.xxx_hidden_BranchId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 17)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 18)
 }
 
 func (x *DataAPI) SetDatabase(v string) {
 	x.xxx_hidden_Database = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 17)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 18)
 }
 
 func (x *DataAPI) SetEndpointId(v string) {
 	x.xxx_hidden_EndpointId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 17)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 18)
 }
 
 func (x *DataAPI) SetUrl(v string) {
 	x.xxx_hidden_Url = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 17)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 18)
 }
 
 func (x *DataAPI) SetProviderName(v string) {
 	x.xxx_hidden_ProviderName = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 17)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 18)
 }
 
 func (x *DataAPI) SetJwksUrls(v []string) {
@@ -361,12 +369,12 @@ func (x *DataAPI) SetJwks(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_Jwks = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 17)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 18)
 }
 
 func (x *DataAPI) SetJwtAudience(v string) {
 	x.xxx_hidden_JwtAudience = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 8, 17)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 8, 18)
 }
 
 func (x *DataAPI) SetSchemas(v []string) {
@@ -375,27 +383,27 @@ func (x *DataAPI) SetSchemas(v []string) {
 
 func (x *DataAPI) SetAnonRole(v string) {
 	x.xxx_hidden_AnonRole = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 17)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 18)
 }
 
 func (x *DataAPI) SetMaxRows(v int32) {
 	x.xxx_hidden_MaxRows = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 11, 17)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 11, 18)
 }
 
 func (x *DataAPI) SetSchemaAutoReload(v bool) {
 	x.xxx_hidden_SchemaAutoReload = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 12, 17)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 12, 18)
 }
 
 func (x *DataAPI) SetStatus(v DataAPI_Status) {
 	x.xxx_hidden_Status = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 13, 17)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 13, 18)
 }
 
 func (x *DataAPI) SetError(v string) {
 	x.xxx_hidden_Error = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 14, 17)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 14, 18)
 }
 
 func (x *DataAPI) SetCreateTime(v *timestamppb.Timestamp) {
@@ -404,6 +412,10 @@ func (x *DataAPI) SetCreateTime(v *timestamppb.Timestamp) {
 
 func (x *DataAPI) SetUpdateTime(v *timestamppb.Timestamp) {
 	x.xxx_hidden_UpdateTime = v
+}
+
+func (x *DataAPI) SetJwtAudiences(v []string) {
+	x.xxx_hidden_JwtAudiences = v
 }
 
 func (x *DataAPI) HasProjectId() bool {
@@ -608,6 +620,9 @@ type DataAPI_builder struct {
 	Error            *string
 	CreateTime       *timestamppb.Timestamp
 	UpdateTime       *timestamppb.Timestamp
+	// Accepted JWT audiences; when non-empty, takes precedence over
+	// jwt_audience (the first entry is mirrored into jwt_audience).
+	JwtAudiences []string
 }
 
 func (b0 DataAPI_builder) Build() *DataAPI {
@@ -615,61 +630,62 @@ func (b0 DataAPI_builder) Build() *DataAPI {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 17)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 18)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	if b.BranchId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 17)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 18)
 		x.xxx_hidden_BranchId = b.BranchId
 	}
 	if b.Database != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 17)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 18)
 		x.xxx_hidden_Database = b.Database
 	}
 	if b.EndpointId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 17)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 18)
 		x.xxx_hidden_EndpointId = b.EndpointId
 	}
 	if b.Url != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 17)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 18)
 		x.xxx_hidden_Url = b.Url
 	}
 	if b.ProviderName != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 17)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 18)
 		x.xxx_hidden_ProviderName = b.ProviderName
 	}
 	x.xxx_hidden_JwksUrls = b.JwksUrls
 	if b.Jwks != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 17)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 18)
 		x.xxx_hidden_Jwks = b.Jwks
 	}
 	if b.JwtAudience != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 8, 17)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 8, 18)
 		x.xxx_hidden_JwtAudience = b.JwtAudience
 	}
 	x.xxx_hidden_Schemas = b.Schemas
 	if b.AnonRole != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 17)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 18)
 		x.xxx_hidden_AnonRole = b.AnonRole
 	}
 	if b.MaxRows != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 11, 17)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 11, 18)
 		x.xxx_hidden_MaxRows = *b.MaxRows
 	}
 	if b.SchemaAutoReload != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 12, 17)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 12, 18)
 		x.xxx_hidden_SchemaAutoReload = *b.SchemaAutoReload
 	}
 	if b.Status != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 13, 17)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 13, 18)
 		x.xxx_hidden_Status = *b.Status
 	}
 	if b.Error != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 14, 17)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 14, 18)
 		x.xxx_hidden_Error = b.Error
 	}
 	x.xxx_hidden_CreateTime = b.CreateTime
 	x.xxx_hidden_UpdateTime = b.UpdateTime
+	x.xxx_hidden_JwtAudiences = b.JwtAudiences
 	return m0
 }
 
@@ -686,6 +702,7 @@ type EnableDataAPIRequest struct {
 	xxx_hidden_AnonRole         *string                `protobuf:"bytes,9,opt,name=anon_role,json=anonRole"`
 	xxx_hidden_MaxRows          int32                  `protobuf:"varint,10,opt,name=max_rows,json=maxRows"`
 	xxx_hidden_SchemaAutoReload bool                   `protobuf:"varint,11,opt,name=schema_auto_reload,json=schemaAutoReload"`
+	xxx_hidden_JwtAudiences     []string               `protobuf:"bytes,12,rep,name=jwt_audiences,json=jwtAudiences"`
 	XXX_raceDetectHookData      protoimpl.RaceDetectHookData
 	XXX_presence                [1]uint32
 	unknownFields               protoimpl.UnknownFields
@@ -812,24 +829,31 @@ func (x *EnableDataAPIRequest) GetSchemaAutoReload() bool {
 	return false
 }
 
+func (x *EnableDataAPIRequest) GetJwtAudiences() []string {
+	if x != nil {
+		return x.xxx_hidden_JwtAudiences
+	}
+	return nil
+}
+
 func (x *EnableDataAPIRequest) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 12)
 }
 
 func (x *EnableDataAPIRequest) SetBranchId(v string) {
 	x.xxx_hidden_BranchId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 12)
 }
 
 func (x *EnableDataAPIRequest) SetDatabase(v string) {
 	x.xxx_hidden_Database = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 12)
 }
 
 func (x *EnableDataAPIRequest) SetProviderName(v string) {
 	x.xxx_hidden_ProviderName = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 12)
 }
 
 func (x *EnableDataAPIRequest) SetJwksUrls(v []string) {
@@ -841,12 +865,12 @@ func (x *EnableDataAPIRequest) SetJwks(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_Jwks = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 12)
 }
 
 func (x *EnableDataAPIRequest) SetJwtAudience(v string) {
 	x.xxx_hidden_JwtAudience = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 12)
 }
 
 func (x *EnableDataAPIRequest) SetSchemas(v []string) {
@@ -855,17 +879,21 @@ func (x *EnableDataAPIRequest) SetSchemas(v []string) {
 
 func (x *EnableDataAPIRequest) SetAnonRole(v string) {
 	x.xxx_hidden_AnonRole = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 8, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 8, 12)
 }
 
 func (x *EnableDataAPIRequest) SetMaxRows(v int32) {
 	x.xxx_hidden_MaxRows = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 9, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 9, 12)
 }
 
 func (x *EnableDataAPIRequest) SetSchemaAutoReload(v bool) {
 	x.xxx_hidden_SchemaAutoReload = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 11)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 12)
+}
+
+func (x *EnableDataAPIRequest) SetJwtAudiences(v []string) {
+	x.xxx_hidden_JwtAudiences = v
 }
 
 func (x *EnableDataAPIRequest) HasProjectId() bool {
@@ -1003,6 +1031,8 @@ type EnableDataAPIRequest_builder struct {
 	// PostgREST then holds a listening connection, so the endpoint never
 	// suspends.
 	SchemaAutoReload *bool
+	// Optional list of accepted JWT audiences (superset of jwt_audience).
+	JwtAudiences []string
 }
 
 func (b0 EnableDataAPIRequest_builder) Build() *EnableDataAPIRequest {
@@ -1010,43 +1040,44 @@ func (b0 EnableDataAPIRequest_builder) Build() *EnableDataAPIRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 12)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	if b.BranchId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 12)
 		x.xxx_hidden_BranchId = b.BranchId
 	}
 	if b.Database != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 12)
 		x.xxx_hidden_Database = b.Database
 	}
 	if b.ProviderName != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 12)
 		x.xxx_hidden_ProviderName = b.ProviderName
 	}
 	x.xxx_hidden_JwksUrls = b.JwksUrls
 	if b.Jwks != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 12)
 		x.xxx_hidden_Jwks = b.Jwks
 	}
 	if b.JwtAudience != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 12)
 		x.xxx_hidden_JwtAudience = b.JwtAudience
 	}
 	x.xxx_hidden_Schemas = b.Schemas
 	if b.AnonRole != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 8, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 8, 12)
 		x.xxx_hidden_AnonRole = b.AnonRole
 	}
 	if b.MaxRows != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 9, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 9, 12)
 		x.xxx_hidden_MaxRows = *b.MaxRows
 	}
 	if b.SchemaAutoReload != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 11)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 12)
 		x.xxx_hidden_SchemaAutoReload = *b.SchemaAutoReload
 	}
+	x.xxx_hidden_JwtAudiences = b.JwtAudiences
 	return m0
 }
 
@@ -2122,7 +2153,7 @@ var File_pigeon_branch_v1_data_api_proto protoreflect.FileDescriptor
 
 const file_pigeon_branch_v1_data_api_proto_rawDesc = "" +
 	"\n" +
-	"\x1fpigeon/branch/v1/data_api.proto\x12\x10pigeon.branch.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a#pigeon/operation/v1/operation.proto\"\xcc\x05\n" +
+	"\x1fpigeon/branch/v1/data_api.proto\x12\x10pigeon.branch.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a#pigeon/operation/v1/operation.proto\"\xf1\x05\n" +
 	"\aDataAPI\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1b\n" +
@@ -2145,13 +2176,14 @@ const file_pigeon_branch_v1_data_api_proto_rawDesc = "" +
 	"\vcreate_time\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"createTime\x12;\n" +
 	"\vupdate_time\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"updateTime\"s\n" +
+	"updateTime\x12#\n" +
+	"\rjwt_audiences\x18\x12 \x03(\tR\fjwtAudiences\"s\n" +
 	"\x06Status\x12\x16\n" +
 	"\x12STATUS_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13STATUS_PROVISIONING\x10\x01\x12\x10\n" +
 	"\fSTATUS_READY\x10\x02\x12\x11\n" +
 	"\rSTATUS_FAILED\x10\x03\x12\x13\n" +
-	"\x0fSTATUS_DISABLED\x10\x04\"\xd0\x04\n" +
+	"\x0fSTATUS_DISABLED\x10\x04\"\x88\x05\n" +
 	"\x14EnableDataAPIRequest\x12*\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x12(\n" +
@@ -2166,7 +2198,8 @@ const file_pigeon_branch_v1_data_api_proto_rawDesc = "" +
 	"\tanon_role\x18\t \x01(\tB\a\xbaH\x04r\x02\x18?R\banonRole\x12&\n" +
 	"\bmax_rows\x18\n" +
 	" \x01(\x05B\v\xbaH\b\x1a\x06\x18\xc0\x84=(\x00R\amaxRows\x12,\n" +
-	"\x12schema_auto_reload\x18\v \x01(\bR\x10schemaAutoReload:j\xbaHg\x1ae\n" +
+	"\x12schema_auto_reload\x18\v \x01(\bR\x10schemaAutoReload\x126\n" +
+	"\rjwt_audiences\x18\f \x03(\tB\x11\xbaH\x0e\x92\x01\v\x10\x10\"\ar\x05\x10\x01\x18\x80\x02R\fjwtAudiences:j\xbaHg\x1ae\n" +
 	"\x14enable_data_api.keys\x12\x1cgive jwks_urls, jwks or both\x1a/size(this.jwks_urls) > 0 || size(this.jwks) > 0\"\x8d\x01\n" +
 	"\x15EnableDataAPIResponse\x124\n" +
 	"\bdata_api\x18\x01 \x01(\v2\x19.pigeon.branch.v1.DataAPIR\adataApi\x12>\n" +

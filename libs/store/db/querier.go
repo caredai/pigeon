@@ -21,6 +21,7 @@ type Querier interface {
 	// Admission control counts running computes on non-default branches only.
 	CountActiveComputes(ctx context.Context, projectID uuid.UUID) (int64, error)
 	CountBranches(ctx context.Context, projectID uuid.UUID) (CountBranchesRow, error)
+	CountProjectTimeTravelComputes(ctx context.Context, projectID uuid.UUID) (int64, error)
 	CountRoles(ctx context.Context, branchID uuid.UUID) (int64, error)
 	CountSnapshots(ctx context.Context, projectID uuid.UUID) (int64, error)
 	CreateAnonymization(ctx context.Context, arg CreateAnonymizationParams) error
@@ -123,6 +124,9 @@ type Querier interface {
 	// The snapshot expiry: live snapshots of live projects whose expiry passed.
 	ListExpiredSnapshots(ctx context.Context, arg ListExpiredSnapshotsParams) ([]ListExpiredSnapshotsRow, error)
 	ListIPAllowRules(ctx context.Context, projectID uuid.UUID) ([]IpAllowRule, error)
+	// Endpoints above MaintenanceMaxCU (16 CU) on an older image that need
+	// per-compute maintenance notices.
+	ListLargeMaintenanceEndpoints(ctx context.Context, arg ListLargeMaintenanceEndpointsParams) ([]Endpoint, error)
 	// Projects the maintenance sweep looks at (core.Tx.ListMaintenanceCandidates).
 	ListMaintenanceCandidates(ctx context.Context, arg ListMaintenanceCandidatesParams) ([]uuid.UUID, error)
 	// Newest first. Pass the last id of the previous page, or the max UUID.
@@ -130,6 +134,7 @@ type Querier interface {
 	// The orphan sweep: orphans created before @before, oldest first, each
 	// with one owner branch (the smallest ID if it has several).
 	ListOrphanedTimelines(ctx context.Context, arg ListOrphanedTimelinesParams) ([]ListOrphanedTimelinesRow, error)
+	ListProjectArchivableBranches(ctx context.Context, arg ListProjectArchivableBranchesParams) ([]Branch, error)
 	// Keyset pagination: pass the last id of the previous page, or the nil
 	// UUID for the first page.
 	ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error)
@@ -137,7 +142,8 @@ type Querier interface {
 	ListRoles(ctx context.Context, branchID uuid.UUID) ([]Role, error)
 	// Snapshot storage for the usage aggregator: live snapshots with a known
 	// size, of those of the given projects that are live, on timelines not
-	// deleted.
+	// deleted. Scheduled snapshots with an incremental_size report that instead
+	// of the full logical_size.
 	ListSnapshotSizes(ctx context.Context, projectIds []uuid.UUID) ([]ListSnapshotSizesRow, error)
 	ListSnapshots(ctx context.Context, projectID uuid.UUID) ([]ListSnapshotsRow, error)
 	ListStaleOperations(ctx context.Context, arg ListStaleOperationsParams) ([]Operation, error)
@@ -176,8 +182,10 @@ type Querier interface {
 	SetDataAPIStatus(ctx context.Context, arg SetDataAPIStatusParams) (int64, error)
 	SetMaintenanceScheduledFor(ctx context.Context, arg SetMaintenanceScheduledForParams) (int64, error)
 	SetProjectStorageUsed(ctx context.Context, arg SetProjectStorageUsedParams) error
+	SetSnapshotIncrementalSize(ctx context.Context, arg SetSnapshotIncrementalSizeParams) (int64, error)
 	SetSnapshotLogicalSize(ctx context.Context, arg SetSnapshotLogicalSizeParams) (int64, error)
 	SetTimelineArchived(ctx context.Context, arg SetTimelineArchivedParams) (int64, error)
+	SetTimelineDropSlotsPending(ctx context.Context, arg SetTimelineDropSlotsPendingParams) (int64, error)
 	SoftDeleteBranch(ctx context.Context, arg SoftDeleteBranchParams) (int64, error)
 	SoftDeleteDatabase(ctx context.Context, arg SoftDeleteDatabaseParams) (int64, error)
 	SoftDeleteEndpoint(ctx context.Context, arg SoftDeleteEndpointParams) (int64, error)

@@ -52,6 +52,9 @@ type Branch struct {
 	// Its children cannot be reset from it during the snapshot restore
 	// cooldown (ResetFromSnapshotCooldown).
 	SnapshotRestoredAt *time.Time
+	// SourceBranchID is set on schema-only branches (read from
+	// schema_branch_copies) so the API can report which branch was copied.
+	SourceBranchID string
 }
 
 // DefaultSnapshotRestoreCooldown is how long after a restore from a
@@ -207,6 +210,9 @@ type Timeline struct {
 	// snapshot created the timeline with; it stays set after the timeline
 	// is detached from the snapshot's.
 	SourceSnapshotID string
+	// DropSlotsPending requests that the next primary compute on this
+	// timeline drop inherited or stale logical replication slots.
+	DropSlotsPending bool
 	CreatedAt        time.Time
 	// DeletedAt is set once delete_timeline (or delete_tenant) removed
 	// the timeline from storage.

@@ -35,12 +35,22 @@ service TelemetryService {
   }
 }
 
+// Wire protocol used to push tenant telemetry.
+enum TelemetryProtocol {
+  TELEMETRY_PROTOCOL_UNSPECIFIED = 0;
+  // OTLP/HTTP protobuf (/v1/metrics and /v1/logs under otlp_endpoint).
+  TELEMETRY_PROTOCOL_OTLP_HTTP = 1;
+  // OTLP/gRPC (gRPC over HTTP/2 to otlp_endpoint).
+  TELEMETRY_PROTOCOL_OTLP_GRPC = 2;
+  // Datadog Intake HTTP API (DD-API-KEY header; /api/v2/series and /api/v2/logs).
+  TELEMETRY_PROTOCOL_DATADOG = 3;
+}
+
 // A project's telemetry export. Header values are write-only: only their
 // names are returned.
 message TelemetryExport {
   string project_id = 1;
-  // OTLP/HTTP base URL; Pigeon posts protobuf to /v1/metrics and /v1/logs
-  // under it.
+  // Receiver base URL (OTLP/HTTP, OTLP/gRPC or Datadog intake).
   string otlp_endpoint = 2;
   // Names of the headers sent with every export request, canonicalized.
   repeated string header_names = 3;
@@ -48,6 +58,8 @@ message TelemetryExport {
   bool logs = 5;
   google.protobuf.Timestamp create_time = 6;
   google.protobuf.Timestamp update_time = 7;
+  // Wire protocol; defaults to TELEMETRY_PROTOCOL_OTLP_HTTP.
+  TelemetryProtocol protocol = 8;
 }
 
 message SetTelemetryExportRequest {
@@ -80,6 +92,8 @@ message SetTelemetryExportRequest {
   bool keep_headers = 4;
   bool metrics = 5;
   bool logs = 6;
+  // Wire protocol; unspecified defaults to TELEMETRY_PROTOCOL_OTLP_HTTP.
+  TelemetryProtocol protocol = 7 [(buf.validate.field).enum.defined_only = true];
 
   option (buf.validate.message).cel = {
     id: "set_telemetry_export.signals"

@@ -145,6 +145,7 @@ type Branch struct {
 	xxx_hidden_CreateTime          *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=create_time,json=createTime"`
 	xxx_hidden_UpdateTime          *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=update_time,json=updateTime"`
 	xxx_hidden_SnapshotRestoreTime *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=snapshot_restore_time,json=snapshotRestoreTime"`
+	xxx_hidden_SourceBranchId      *string                `protobuf:"bytes,13,opt,name=source_branch_id,json=sourceBranchId"`
 	XXX_raceDetectHookData         protoimpl.RaceDetectHookData
 	XXX_presence                   [1]uint32
 	unknownFields                  protoimpl.UnknownFields
@@ -274,44 +275,54 @@ func (x *Branch) GetSnapshotRestoreTime() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Branch) GetSourceBranchId() string {
+	if x != nil {
+		if x.xxx_hidden_SourceBranchId != nil {
+			return *x.xxx_hidden_SourceBranchId
+		}
+		return ""
+	}
+	return ""
+}
+
 func (x *Branch) SetId(v string) {
 	x.xxx_hidden_Id = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 13)
 }
 
 func (x *Branch) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 13)
 }
 
 func (x *Branch) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 13)
 }
 
 func (x *Branch) SetKind(v Kind) {
 	x.xxx_hidden_Kind = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 13)
 }
 
 func (x *Branch) SetParentId(v string) {
 	x.xxx_hidden_ParentId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 13)
 }
 
 func (x *Branch) SetDefault(v bool) {
 	x.xxx_hidden_Default = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 13)
 }
 
 func (x *Branch) SetProtected(v bool) {
 	x.xxx_hidden_Protected = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 13)
 }
 
 func (x *Branch) SetArchived(v bool) {
 	x.xxx_hidden_Archived = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 12)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 13)
 }
 
 func (x *Branch) SetExpireTime(v *timestamppb.Timestamp) {
@@ -328,6 +339,11 @@ func (x *Branch) SetUpdateTime(v *timestamppb.Timestamp) {
 
 func (x *Branch) SetSnapshotRestoreTime(v *timestamppb.Timestamp) {
 	x.xxx_hidden_SnapshotRestoreTime = v
+}
+
+func (x *Branch) SetSourceBranchId(v string) {
+	x.xxx_hidden_SourceBranchId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 12, 13)
 }
 
 func (x *Branch) HasId() bool {
@@ -414,6 +430,13 @@ func (x *Branch) HasSnapshotRestoreTime() bool {
 	return x.xxx_hidden_SnapshotRestoreTime != nil
 }
 
+func (x *Branch) HasSourceBranchId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 12)
+}
+
 func (x *Branch) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Id = nil
@@ -470,6 +493,11 @@ func (x *Branch) ClearSnapshotRestoreTime() {
 	x.xxx_hidden_SnapshotRestoreTime = nil
 }
 
+func (x *Branch) ClearSourceBranchId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 12)
+	x.xxx_hidden_SourceBranchId = nil
+}
+
 type Branch_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -492,6 +520,9 @@ type Branch_builder struct {
 	// be reset from it until the server's snapshot restore cooldown (24 h
 	// by default) has passed.
 	SnapshotRestoreTime *timestamppb.Timestamp
+	// Output only. For a schema-only branch (KIND_SCHEMA_ONLY), the branch
+	// whose schema was copied; empty for all other kinds.
+	SourceBranchId *string
 }
 
 func (b0 Branch_builder) Build() *Branch {
@@ -499,41 +530,45 @@ func (b0 Branch_builder) Build() *Branch {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Id != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 13)
 		x.xxx_hidden_Id = b.Id
 	}
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 13)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 13)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.Kind != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 13)
 		x.xxx_hidden_Kind = *b.Kind
 	}
 	if b.ParentId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 13)
 		x.xxx_hidden_ParentId = b.ParentId
 	}
 	if b.Default != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 13)
 		x.xxx_hidden_Default = *b.Default
 	}
 	if b.Protected != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 13)
 		x.xxx_hidden_Protected = *b.Protected
 	}
 	if b.Archived != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 12)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 13)
 		x.xxx_hidden_Archived = *b.Archived
 	}
 	x.xxx_hidden_ExpireTime = b.ExpireTime
 	x.xxx_hidden_CreateTime = b.CreateTime
 	x.xxx_hidden_UpdateTime = b.UpdateTime
 	x.xxx_hidden_SnapshotRestoreTime = b.SnapshotRestoreTime
+	if b.SourceBranchId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 12, 13)
+		x.xxx_hidden_SourceBranchId = b.SourceBranchId
+	}
 	return m0
 }
 
@@ -2490,7 +2525,7 @@ var File_pigeon_branch_v1_branch_proto protoreflect.FileDescriptor
 
 const file_pigeon_branch_v1_branch_proto_rawDesc = "" +
 	"\n" +
-	"\x1dpigeon/branch/v1/branch.proto\x12\x10pigeon.branch.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a!pigeon/endpoint/v1/endpoint.proto\x1a#pigeon/operation/v1/operation.proto\"\xef\x03\n" +
+	"\x1dpigeon/branch/v1/branch.proto\x12\x10pigeon.branch.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a!pigeon/endpoint/v1/endpoint.proto\x1a#pigeon/operation/v1/operation.proto\"\x99\x04\n" +
 	"\x06Branch\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -2508,7 +2543,8 @@ const file_pigeon_branch_v1_branch_proto_rawDesc = "" +
 	"createTime\x12;\n" +
 	"\vupdate_time\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"updateTime\x12N\n" +
-	"\x15snapshot_restore_time\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\x13snapshotRestoreTime\"\xbf\x03\n" +
+	"\x15snapshot_restore_time\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\x13snapshotRestoreTime\x12(\n" +
+	"\x10source_branch_id\x18\r \x01(\tR\x0esourceBranchId\"\xbf\x03\n" +
 	"\x13CreateBranchRequest\x12*\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x12\x1e\n" +

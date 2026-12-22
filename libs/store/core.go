@@ -289,6 +289,8 @@ func toProject(r db.Project) (core.Project, error) {
 		MaintenanceScheduledFor: utcPtr(r.MaintenanceScheduledFor),
 		OwnerPrincipal:          r.OwnerPrincipal,
 		StorageUsedBytes:        r.StorageUsedBytes,
+		PreloadLibraries:        r.PreloadLibraries,
+		CronDatabaseName:        r.CronDatabaseName,
 	}, nil
 }
 
@@ -313,7 +315,8 @@ func (t *Tx) CreateProject(ctx context.Context, p *core.Project) error {
 	return mapErr(t.q.CreateProject(ctx, db.CreateProjectParams{
 		ID: id, Name: p.Name, RegionID: p.RegionID, TenantID: p.TenantID.String(), PgVersion: int32(p.PgVersion),
 		HistoryRetentionSeconds: seconds(p.HistoryRetention), Limits: limits, Defaults: defaults,
-		MaintenanceWindow: window, OwnerPrincipal: p.OwnerPrincipal, CreatedAt: p.CreatedAt,
+		MaintenanceWindow: window, OwnerPrincipal: p.OwnerPrincipal,
+		PreloadLibraries: p.PreloadLibraries, CronDatabaseName: p.CronDatabaseName, CreatedAt: p.CreatedAt,
 	}), "create project %s", p.ID)
 }
 
@@ -394,7 +397,8 @@ func (t *Tx) UpdateProject(ctx context.Context, p *core.Project) error {
 	n, err := t.q.UpdateProject(ctx, db.UpdateProjectParams{
 		Name: p.Name, HistoryRetentionSeconds: seconds(p.HistoryRetention), Limits: limits, Defaults: defaults,
 		LogicalReplication: p.LogicalReplication, ProtectedChildPasswords: p.ProtectedChildPasswords,
-		MaintenanceWindow: window, UpdatedAt: p.UpdatedAt, ID: id,
+		MaintenanceWindow: window, PreloadLibraries: p.PreloadLibraries, CronDatabaseName: p.CronDatabaseName,
+		UpdatedAt: p.UpdatedAt, ID: id,
 	})
 	return affected(n, err, "update project %s", p.ID)
 }
@@ -432,6 +436,21 @@ func (t *Tx) ListMaintenanceCandidates(ctx context.Context, f core.MaintenanceFi
 	out := make([]string, len(ids))
 	for i, id := range ids {
 		out[i] = id.String()
+	}
+	return out, nil
+}
+
+// ListLargeMaintenanceEndpoints implements core.Tx.
+func (t *Tx) ListLargeMaintenanceEndpoints(ctx context.Context, f core.MaintenanceFilter) ([]core.Endpoint, error) {
+	rows, err := t.q.ListLargeMaintenanceEndpoints(ctx, db.ListLargeMaintenanceEndpointsParams{
+		MaxCu: float64(f.MaxCU), Image: f.Image, StartedBefore: &f.StartedBefore, Batch: int32(min(f.Limit, 1<<20)),
+	})
+	if err != nil {
+		return nil, mapErr(err, "list large maintenance endpoints")
+	}
+	out := make([]core.Endpoint, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toEndpoint(r))
 	}
 	return out, nil
 }
@@ -550,6 +569,7 @@ func toTimeline(r db.Timeline) (core.Timeline, error) {
 		DeletedAt: utcPtr(r.DeletedAt),
 
 		SourceSnapshotID: idString(r.SourceSnapshotID),
+		DropSlotsPending: r.DropSlotsPending,
 	}
 	if r.AncestorTimelineID != nil {
 		if tl.AncestorTimelineID, err = pgident.ParseTimelineID(*r.AncestorTimelineID); err != nil {
@@ -596,6 +616,14 @@ func (t *Tx) IsRestoredTimeline(ctx context.Context, id pgident.TimelineID) (boo
 // DetachTimeline implements core.Tx.
 func (t *Tx) DetachTimeline(ctx context.Context, id pgident.TimelineID) error {
 	n, err := t.q.DetachTimeline(ctx, id.String())
+	return affected(n, err, "timeline %s", id)
+}
+
+// SetTimelineDropSlotsPending implements core.Tx.
+func (t *Tx) SetTimelineDropSlotsPending(ctx context.Context, id pgident.TimelineID, pending bool) error {
+	n, err := t.q.SetTimelineDropSlotsPending(ctx, db.SetTimelineDropSlotsPendingParams{
+		Pending: pending, TimelineID: id.String(),
+	})
 	return affected(n, err, "timeline %s", id)
 }
 
@@ -756,6 +784,29 @@ func (t *Tx) ListArchivableBranches(ctx context.Context, f core.ArchivableFilter
 	rows, err := t.q.ListArchivableBranches(ctx, arg)
 	if err != nil {
 		return nil, mapErr(err, "list archivable branches")
+	}
+	out := make([]core.Branch, 0, len(rows))
+	for _, r := range rows {
+		b, err := toBranch(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// ListProjectArchivableBranches implements core.Tx.
+func (t *Tx) ListProjectArchivableBranches(ctx context.Context, projectID string, limit int) ([]core.Branch, error) {
+	pid, err := parseID("project", projectID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.q.ListProjectArchivableBranches(ctx, db.ListProjectArchivableBranchesParams{
+		ProjectID: pid, Batch: int32(min(limit, 1<<20)),
+	})
+	if err != nil {
+		return nil, mapErr(err, "list project archivable branches %s", projectID)
 	}
 	out := make([]core.Branch, 0, len(rows))
 	for _, r := range rows {

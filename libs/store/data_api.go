@@ -18,6 +18,7 @@ func toDataAPI(r db.DataApi) core.DataAPI {
 		JWKSURLs:                    slices.Clone(r.JwksUrls),
 		JWKS:                        r.Jwks,
 		JWTAudience:                 r.JwtAudience,
+		JWTAudiences:                slices.Clone(r.JwtAudiences),
 		Schemas:                     slices.Clone(r.Schemas),
 		AnonRole:                    r.AnonRole,
 		MaxRows:                     r.MaxRows,
@@ -34,6 +35,9 @@ func toDataAPI(r db.DataApi) core.DataAPI {
 	}
 	if len(d.JWKSURLs) == 0 {
 		d.JWKSURLs = nil
+	}
+	if len(d.JWTAudiences) == 0 {
+		d.JWTAudiences = nil
 	}
 	return d
 }
@@ -65,9 +69,13 @@ func (t *Tx) PutDataAPI(ctx context.Context, d *core.DataAPI) error {
 	if urls == nil {
 		urls = []string{}
 	}
+	auds := d.JWTAudiences
+	if auds == nil {
+		auds = []string{}
+	}
 	return mapErr(t.q.PutDataAPI(ctx, db.PutDataAPIParams{
 		BranchID: bid, ProjectID: pid, Database: d.Database, ProviderName: d.ProviderName, JwksUrls: urls,
-		Jwks: d.JWKS, JwtAudience: d.JWTAudience, Schemas: d.Schemas, AnonRole: d.AnonRole, MaxRows: d.MaxRows,
+		Jwks: d.JWKS, JwtAudience: d.JWTAudience, JwtAudiences: auds, Schemas: d.Schemas, AnonRole: d.AnonRole, MaxRows: d.MaxRows,
 		SchemaAutoReload: d.SchemaAutoReload, Status: string(d.Status), Error: d.Error, Generation: d.Generation,
 		AuthenticatorVerifier: d.AuthenticatorVerifier, SealedAuthenticatorPassword: d.SealedAuthenticatorPassword,
 		AdminVerifier: d.AdminVerifier, SealedAdminPassword: d.SealedAdminPassword,

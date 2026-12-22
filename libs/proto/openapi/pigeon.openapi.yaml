@@ -559,6 +559,12 @@ components:
              be reset from it until the server's snapshot restore cooldown (24 h
              by default) has passed.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        sourceBranchId:
+          type: string
+          title: source_branch_id
+          description: |-
+            Output only. For a schema-only branch (KIND_SCHEMA_ONLY), the branch
+             whose schema was copied; empty for all other kinds.
       title: Branch
       additionalProperties: false
       description: |-
@@ -777,6 +783,14 @@ components:
         updateTime:
           title: update_time
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        jwtAudiences:
+          type: array
+          items:
+            type: string
+          title: jwt_audiences
+          description: |-
+            Accepted JWT audiences; when non-empty, takes precedence over
+             jwt_audience (the first entry is mirrored into jwt_audience).
       title: DataAPI
       additionalProperties: false
       description: A branch's Data API.
@@ -925,6 +939,15 @@ components:
             Reloads the schema cache after every DDL through an event trigger.
              PostgREST then holds a listening connection, so the endpoint never
              suspends.
+        jwtAudiences:
+          type: array
+          items:
+            type: string
+            maxLength: 256
+            minLength: 1
+          title: jwt_audiences
+          maxItems: 16
+          description: Optional list of accepted JWT audiences (superset of jwt_audience).
       title: EnableDataAPIRequest
       required:
         - projectId
@@ -2209,6 +2232,18 @@ components:
           title: maintenance_window
           description: Unset uses the server's default window.
           $ref: '#/components/schemas/pigeon.project.v1.MaintenanceWindow'
+        preloadLibraries:
+          type: array
+          items:
+            type: string
+          title: preload_libraries
+          maxItems: 16
+          description: Optional per-project shared_preload_libraries (after neon).
+        cronDatabaseName:
+          type: string
+          title: cron_database_name
+          maxLength: 63
+          description: Optional cron.database_name GUC.
       title: CreateProjectRequest
       required:
         - name
@@ -2482,6 +2517,18 @@ components:
           description: |-
             Output only. Latest metered storage usage across the project's
              timelines and snapshots, in bytes.
+        preloadLibraries:
+          type: array
+          items:
+            type: string
+          title: preload_libraries
+          description: |-
+            Per-project shared_preload_libraries (after neon); empty uses the
+             server's default set.
+        cronDatabaseName:
+          type: string
+          title: cron_database_name
+          description: Per-project cron.database_name GUC; empty uses the extension default.
       title: Project
       additionalProperties: false
       description: |-
@@ -2693,6 +2740,10 @@ components:
         logs:
           type: boolean
           title: logs
+        protocol:
+          title: protocol
+          description: Wire protocol; unspecified defaults to TELEMETRY_PROTOCOL_OTLP_HTTP.
+          $ref: '#/components/schemas/pigeon.project.v1.TelemetryProtocol'
       title: SetTelemetryExportRequest
       required:
         - projectId
@@ -2723,9 +2774,7 @@ components:
         otlpEndpoint:
           type: string
           title: otlp_endpoint
-          description: |-
-            OTLP/HTTP base URL; Pigeon posts protobuf to /v1/metrics and /v1/logs
-             under it.
+          description: Receiver base URL (OTLP/HTTP, OTLP/gRPC or Datadog intake).
         headerNames:
           type: array
           items:
@@ -2744,11 +2793,24 @@ components:
         updateTime:
           title: update_time
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        protocol:
+          title: protocol
+          description: Wire protocol; defaults to TELEMETRY_PROTOCOL_OTLP_HTTP.
+          $ref: '#/components/schemas/pigeon.project.v1.TelemetryProtocol'
       title: TelemetryExport
       additionalProperties: false
       description: |-
         A project's telemetry export. Header values are write-only: only their
          names are returned.
+    pigeon.project.v1.TelemetryProtocol:
+      type: string
+      title: TelemetryProtocol
+      enum:
+        - TELEMETRY_PROTOCOL_UNSPECIFIED
+        - TELEMETRY_PROTOCOL_OTLP_HTTP
+        - TELEMETRY_PROTOCOL_OTLP_GRPC
+        - TELEMETRY_PROTOCOL_DATADOG
+      description: Wire protocol used to push tenant telemetry.
     pigeon.project.v1.UpdateProjectRequest:
       type: object
       properties:
@@ -2795,6 +2857,25 @@ components:
              different window clears maintenance_scheduled_for, so maintenance is
              scheduled again, with new notice, in the new window.
           $ref: '#/components/schemas/pigeon.project.v1.MaintenanceWindow'
+        preloadLibraries:
+          type: array
+          items:
+            type: string
+          title: preload_libraries
+          maxItems: 16
+          description: |-
+            Replaces Project.preload_libraries when set_preload_libraries is true;
+             changing it restarts running computes.
+        setPreloadLibraries:
+          type: boolean
+          title: set_preload_libraries
+        cronDatabaseName:
+          type: string
+          title: cron_database_name
+          maxLength: 63
+          description: |-
+            Replaces Project.cron_database_name when set; changing it restarts
+             running computes.
       title: UpdateProjectRequest
       required:
         - projectId
@@ -3432,6 +3513,25 @@ paths:
                      different window clears maintenance_scheduled_for, so maintenance is
                      scheduled again, with new notice, in the new window.
                   $ref: '#/components/schemas/pigeon.project.v1.MaintenanceWindow'
+                preloadLibraries:
+                  type: array
+                  items:
+                    type: string
+                  title: preload_libraries
+                  maxItems: 16
+                  description: |-
+                    Replaces Project.preload_libraries when set_preload_libraries is true;
+                     changing it restarts running computes.
+                setPreloadLibraries:
+                  type: boolean
+                  title: set_preload_libraries
+                cronDatabaseName:
+                  type: string
+                  title: cron_database_name
+                  maxLength: 63
+                  description: |-
+                    Replaces Project.cron_database_name when set; changing it restarts
+                     running computes.
               title: UpdateProjectRequest
               additionalProperties: false
         required: true
@@ -4042,6 +4142,15 @@ paths:
                     Reloads the schema cache after every DDL through an event trigger.
                      PostgREST then holds a listening connection, so the endpoint never
                      suspends.
+                jwtAudiences:
+                  type: array
+                  items:
+                    type: string
+                    maxLength: 256
+                    minLength: 1
+                  title: jwt_audiences
+                  maxItems: 16
+                  description: Optional list of accepted JWT audiences (superset of jwt_audience).
               title: EnableDataAPIRequest
               additionalProperties: false
               description: |
@@ -5538,6 +5647,10 @@ paths:
                 logs:
                   type: boolean
                   title: logs
+                protocol:
+                  title: protocol
+                  description: Wire protocol; unspecified defaults to TELEMETRY_PROTOCOL_OTLP_HTTP.
+                  $ref: '#/components/schemas/pigeon.project.v1.TelemetryProtocol'
               title: SetTelemetryExportRequest
               required:
                 - otlpEndpoint

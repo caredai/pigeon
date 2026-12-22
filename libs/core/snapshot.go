@@ -90,6 +90,10 @@ type Snapshot struct {
 	// the data the snapshot holds, reported as snapshot storage. Nil while
 	// unknown (not read yet, or storage did not answer).
 	LogicalSize *int64
+	// IncrementalSize is the incremental storage size of a scheduled
+	// snapshot relative to the preceding snapshot; when set, metered
+	// instead of full LogicalSize.
+	IncrementalSize *int64
 }
 
 // SnapshotSize is a live snapshot's known logical size, for metering.

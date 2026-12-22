@@ -51,14 +51,18 @@ LIMIT @batch;
 -- name: SetSnapshotLogicalSize :execrows
 UPDATE snapshots SET logical_size = @logical_size WHERE id = @id;
 
+-- name: SetSnapshotIncrementalSize :execrows
+UPDATE snapshots SET incremental_size = @incremental_size WHERE id = @id;
+
 -- Snapshot storage for the usage aggregator: live snapshots with a known
 -- size, of those of the given projects that are live, on timelines not
--- deleted.
+-- deleted. Scheduled snapshots with an incremental_size report that instead
+-- of the full logical_size.
 -- name: ListSnapshotSizes :many
-SELECT s.project_id, s.id, s.timeline_id, s.logical_size::bigint AS logical_size FROM snapshots s
+SELECT s.project_id, s.id, s.timeline_id, COALESCE(s.incremental_size, s.logical_size)::bigint AS logical_size FROM snapshots s
 JOIN projects p ON p.id = s.project_id AND p.deleted_at IS NULL
 JOIN timelines t ON t.timeline_id = s.timeline_id AND t.deleted_at IS NULL
-WHERE s.project_id = ANY(@project_ids::uuid[]) AND s.deleted_at IS NULL AND s.logical_size IS NOT NULL
+WHERE s.project_id = ANY(@project_ids::uuid[]) AND s.deleted_at IS NULL AND COALESCE(s.incremental_size, s.logical_size) IS NOT NULL
 ORDER BY s.project_id, s.id;
 
 -- name: ListBackupSchedules :many

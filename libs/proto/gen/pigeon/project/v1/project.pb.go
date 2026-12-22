@@ -46,6 +46,8 @@ type Project struct {
 	xxx_hidden_MaintenanceWindow       *MaintenanceWindow     `protobuf:"bytes,13,opt,name=maintenance_window,json=maintenanceWindow"`
 	xxx_hidden_MaintenanceScheduledFor *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=maintenance_scheduled_for,json=maintenanceScheduledFor"`
 	xxx_hidden_StorageUsedBytes        int64                  `protobuf:"varint,15,opt,name=storage_used_bytes,json=storageUsedBytes"`
+	xxx_hidden_PreloadLibraries        []string               `protobuf:"bytes,16,rep,name=preload_libraries,json=preloadLibraries"`
+	xxx_hidden_CronDatabaseName        *string                `protobuf:"bytes,17,opt,name=cron_database_name,json=cronDatabaseName"`
 	XXX_raceDetectHookData             protoimpl.RaceDetectHookData
 	XXX_presence                       [1]uint32
 	unknownFields                      protoimpl.UnknownFields
@@ -191,29 +193,46 @@ func (x *Project) GetStorageUsedBytes() int64 {
 	return 0
 }
 
+func (x *Project) GetPreloadLibraries() []string {
+	if x != nil {
+		return x.xxx_hidden_PreloadLibraries
+	}
+	return nil
+}
+
+func (x *Project) GetCronDatabaseName() string {
+	if x != nil {
+		if x.xxx_hidden_CronDatabaseName != nil {
+			return *x.xxx_hidden_CronDatabaseName
+		}
+		return ""
+	}
+	return ""
+}
+
 func (x *Project) SetId(v string) {
 	x.xxx_hidden_Id = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 15)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 17)
 }
 
 func (x *Project) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 15)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 17)
 }
 
 func (x *Project) SetRegionId(v string) {
 	x.xxx_hidden_RegionId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 15)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 17)
 }
 
 func (x *Project) SetPgVersion(v int32) {
 	x.xxx_hidden_PgVersion = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 15)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 17)
 }
 
 func (x *Project) SetHistoryRetentionSeconds(v int64) {
 	x.xxx_hidden_HistoryRetentionSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 15)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 17)
 }
 
 func (x *Project) SetLimits(v *ProjectLimits) {
@@ -238,12 +257,12 @@ func (x *Project) SetDeleteTime(v *timestamppb.Timestamp) {
 
 func (x *Project) SetLogicalReplication(v bool) {
 	x.xxx_hidden_LogicalReplication = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 15)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 17)
 }
 
 func (x *Project) SetProtectedChildPasswords(v bool) {
 	x.xxx_hidden_ProtectedChildPasswords = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 11, 15)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 11, 17)
 }
 
 func (x *Project) SetMaintenanceWindow(v *MaintenanceWindow) {
@@ -256,7 +275,16 @@ func (x *Project) SetMaintenanceScheduledFor(v *timestamppb.Timestamp) {
 
 func (x *Project) SetStorageUsedBytes(v int64) {
 	x.xxx_hidden_StorageUsedBytes = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 14, 15)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 14, 17)
+}
+
+func (x *Project) SetPreloadLibraries(v []string) {
+	x.xxx_hidden_PreloadLibraries = v
+}
+
+func (x *Project) SetCronDatabaseName(v string) {
+	x.xxx_hidden_CronDatabaseName = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 16, 17)
 }
 
 func (x *Project) HasId() bool {
@@ -364,6 +392,13 @@ func (x *Project) HasStorageUsedBytes() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 14)
 }
 
+func (x *Project) HasCronDatabaseName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 16)
+}
+
 func (x *Project) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Id = nil
@@ -432,6 +467,11 @@ func (x *Project) ClearStorageUsedBytes() {
 	x.xxx_hidden_StorageUsedBytes = 0
 }
 
+func (x *Project) ClearCronDatabaseName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 16)
+	x.xxx_hidden_CronDatabaseName = nil
+}
+
 type Project_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -469,6 +509,11 @@ type Project_builder struct {
 	// Output only. Latest metered storage usage across the project's
 	// timelines and snapshots, in bytes.
 	StorageUsedBytes *int64
+	// Per-project shared_preload_libraries (after neon); empty uses the
+	// server's default set.
+	PreloadLibraries []string
+	// Per-project cron.database_name GUC; empty uses the extension default.
+	CronDatabaseName *string
 }
 
 func (b0 Project_builder) Build() *Project {
@@ -476,23 +521,23 @@ func (b0 Project_builder) Build() *Project {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Id != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 15)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 17)
 		x.xxx_hidden_Id = b.Id
 	}
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 15)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 17)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.RegionId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 15)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 17)
 		x.xxx_hidden_RegionId = b.RegionId
 	}
 	if b.PgVersion != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 15)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 17)
 		x.xxx_hidden_PgVersion = *b.PgVersion
 	}
 	if b.HistoryRetentionSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 15)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 17)
 		x.xxx_hidden_HistoryRetentionSeconds = *b.HistoryRetentionSeconds
 	}
 	x.xxx_hidden_Limits = b.Limits
@@ -501,18 +546,23 @@ func (b0 Project_builder) Build() *Project {
 	x.xxx_hidden_UpdateTime = b.UpdateTime
 	x.xxx_hidden_DeleteTime = b.DeleteTime
 	if b.LogicalReplication != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 15)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 17)
 		x.xxx_hidden_LogicalReplication = *b.LogicalReplication
 	}
 	if b.ProtectedChildPasswords != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 11, 15)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 11, 17)
 		x.xxx_hidden_ProtectedChildPasswords = *b.ProtectedChildPasswords
 	}
 	x.xxx_hidden_MaintenanceWindow = b.MaintenanceWindow
 	x.xxx_hidden_MaintenanceScheduledFor = b.MaintenanceScheduledFor
 	if b.StorageUsedBytes != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 14, 15)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 14, 17)
 		x.xxx_hidden_StorageUsedBytes = *b.StorageUsedBytes
+	}
+	x.xxx_hidden_PreloadLibraries = b.PreloadLibraries
+	if b.CronDatabaseName != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 16, 17)
+		x.xxx_hidden_CronDatabaseName = b.CronDatabaseName
 	}
 	return m0
 }
@@ -1369,6 +1419,8 @@ type CreateProjectRequest struct {
 	xxx_hidden_DatabaseName            *string                `protobuf:"bytes,7,opt,name=database_name,json=databaseName"`
 	xxx_hidden_RoleName                *string                `protobuf:"bytes,8,opt,name=role_name,json=roleName"`
 	xxx_hidden_MaintenanceWindow       *MaintenanceWindow     `protobuf:"bytes,9,opt,name=maintenance_window,json=maintenanceWindow"`
+	xxx_hidden_PreloadLibraries        []string               `protobuf:"bytes,10,rep,name=preload_libraries,json=preloadLibraries"`
+	xxx_hidden_CronDatabaseName        *string                `protobuf:"bytes,11,opt,name=cron_database_name,json=cronDatabaseName"`
 	XXX_raceDetectHookData             protoimpl.RaceDetectHookData
 	XXX_presence                       [1]uint32
 	unknownFields                      protoimpl.UnknownFields
@@ -1475,19 +1527,36 @@ func (x *CreateProjectRequest) GetMaintenanceWindow() *MaintenanceWindow {
 	return nil
 }
 
+func (x *CreateProjectRequest) GetPreloadLibraries() []string {
+	if x != nil {
+		return x.xxx_hidden_PreloadLibraries
+	}
+	return nil
+}
+
+func (x *CreateProjectRequest) GetCronDatabaseName() string {
+	if x != nil {
+		if x.xxx_hidden_CronDatabaseName != nil {
+			return *x.xxx_hidden_CronDatabaseName
+		}
+		return ""
+	}
+	return ""
+}
+
 func (x *CreateProjectRequest) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 11)
 }
 
 func (x *CreateProjectRequest) SetPgVersion(v int32) {
 	x.xxx_hidden_PgVersion = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 11)
 }
 
 func (x *CreateProjectRequest) SetHistoryRetentionSeconds(v int64) {
 	x.xxx_hidden_HistoryRetentionSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 11)
 }
 
 func (x *CreateProjectRequest) SetLimits(v *ProjectLimits) {
@@ -1500,21 +1569,30 @@ func (x *CreateProjectRequest) SetDefaults(v *ProjectDefaults) {
 
 func (x *CreateProjectRequest) SetBranchName(v string) {
 	x.xxx_hidden_BranchName = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 11)
 }
 
 func (x *CreateProjectRequest) SetDatabaseName(v string) {
 	x.xxx_hidden_DatabaseName = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 11)
 }
 
 func (x *CreateProjectRequest) SetRoleName(v string) {
 	x.xxx_hidden_RoleName = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 11)
 }
 
 func (x *CreateProjectRequest) SetMaintenanceWindow(v *MaintenanceWindow) {
 	x.xxx_hidden_MaintenanceWindow = v
+}
+
+func (x *CreateProjectRequest) SetPreloadLibraries(v []string) {
+	x.xxx_hidden_PreloadLibraries = v
+}
+
+func (x *CreateProjectRequest) SetCronDatabaseName(v string) {
+	x.xxx_hidden_CronDatabaseName = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 11)
 }
 
 func (x *CreateProjectRequest) HasName() bool {
@@ -1580,6 +1658,13 @@ func (x *CreateProjectRequest) HasMaintenanceWindow() bool {
 	return x.xxx_hidden_MaintenanceWindow != nil
 }
 
+func (x *CreateProjectRequest) HasCronDatabaseName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 10)
+}
+
 func (x *CreateProjectRequest) ClearName() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Name = nil
@@ -1622,6 +1707,11 @@ func (x *CreateProjectRequest) ClearMaintenanceWindow() {
 	x.xxx_hidden_MaintenanceWindow = nil
 }
 
+func (x *CreateProjectRequest) ClearCronDatabaseName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 10)
+	x.xxx_hidden_CronDatabaseName = nil
+}
+
 type CreateProjectRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -1642,6 +1732,10 @@ type CreateProjectRequest_builder struct {
 	RoleName *string
 	// Unset uses the server's default window.
 	MaintenanceWindow *MaintenanceWindow
+	// Optional per-project shared_preload_libraries (after neon).
+	PreloadLibraries []string
+	// Optional cron.database_name GUC.
+	CronDatabaseName *string
 }
 
 func (b0 CreateProjectRequest_builder) Build() *CreateProjectRequest {
@@ -1649,32 +1743,37 @@ func (b0 CreateProjectRequest_builder) Build() *CreateProjectRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 11)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.PgVersion != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 11)
 		x.xxx_hidden_PgVersion = *b.PgVersion
 	}
 	if b.HistoryRetentionSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 11)
 		x.xxx_hidden_HistoryRetentionSeconds = *b.HistoryRetentionSeconds
 	}
 	x.xxx_hidden_Limits = b.Limits
 	x.xxx_hidden_Defaults = b.Defaults
 	if b.BranchName != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 11)
 		x.xxx_hidden_BranchName = b.BranchName
 	}
 	if b.DatabaseName != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 11)
 		x.xxx_hidden_DatabaseName = b.DatabaseName
 	}
 	if b.RoleName != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 11)
 		x.xxx_hidden_RoleName = b.RoleName
 	}
 	x.xxx_hidden_MaintenanceWindow = b.MaintenanceWindow
+	x.xxx_hidden_PreloadLibraries = b.PreloadLibraries
+	if b.CronDatabaseName != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 11)
+		x.xxx_hidden_CronDatabaseName = b.CronDatabaseName
+	}
 	return m0
 }
 
@@ -2418,6 +2517,9 @@ type UpdateProjectRequest struct {
 	xxx_hidden_EnableLogicalReplication bool                   `protobuf:"varint,6,opt,name=enable_logical_replication,json=enableLogicalReplication"`
 	xxx_hidden_ProtectedChildPasswords  bool                   `protobuf:"varint,7,opt,name=protected_child_passwords,json=protectedChildPasswords"`
 	xxx_hidden_MaintenanceWindow        *MaintenanceWindow     `protobuf:"bytes,8,opt,name=maintenance_window,json=maintenanceWindow"`
+	xxx_hidden_PreloadLibraries         []string               `protobuf:"bytes,9,rep,name=preload_libraries,json=preloadLibraries"`
+	xxx_hidden_SetPreloadLibraries      bool                   `protobuf:"varint,10,opt,name=set_preload_libraries,json=setPreloadLibraries"`
+	xxx_hidden_CronDatabaseName         *string                `protobuf:"bytes,11,opt,name=cron_database_name,json=cronDatabaseName"`
 	XXX_raceDetectHookData              protoimpl.RaceDetectHookData
 	XXX_presence                        [1]uint32
 	unknownFields                       protoimpl.UnknownFields
@@ -2511,19 +2613,43 @@ func (x *UpdateProjectRequest) GetMaintenanceWindow() *MaintenanceWindow {
 	return nil
 }
 
+func (x *UpdateProjectRequest) GetPreloadLibraries() []string {
+	if x != nil {
+		return x.xxx_hidden_PreloadLibraries
+	}
+	return nil
+}
+
+func (x *UpdateProjectRequest) GetSetPreloadLibraries() bool {
+	if x != nil {
+		return x.xxx_hidden_SetPreloadLibraries
+	}
+	return false
+}
+
+func (x *UpdateProjectRequest) GetCronDatabaseName() string {
+	if x != nil {
+		if x.xxx_hidden_CronDatabaseName != nil {
+			return *x.xxx_hidden_CronDatabaseName
+		}
+		return ""
+	}
+	return ""
+}
+
 func (x *UpdateProjectRequest) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 11)
 }
 
 func (x *UpdateProjectRequest) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 11)
 }
 
 func (x *UpdateProjectRequest) SetHistoryRetentionSeconds(v int64) {
 	x.xxx_hidden_HistoryRetentionSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 11)
 }
 
 func (x *UpdateProjectRequest) SetDefaults(v *ProjectDefaults) {
@@ -2536,16 +2662,30 @@ func (x *UpdateProjectRequest) SetLimits(v *ProjectLimits) {
 
 func (x *UpdateProjectRequest) SetEnableLogicalReplication(v bool) {
 	x.xxx_hidden_EnableLogicalReplication = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 11)
 }
 
 func (x *UpdateProjectRequest) SetProtectedChildPasswords(v bool) {
 	x.xxx_hidden_ProtectedChildPasswords = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 11)
 }
 
 func (x *UpdateProjectRequest) SetMaintenanceWindow(v *MaintenanceWindow) {
 	x.xxx_hidden_MaintenanceWindow = v
+}
+
+func (x *UpdateProjectRequest) SetPreloadLibraries(v []string) {
+	x.xxx_hidden_PreloadLibraries = v
+}
+
+func (x *UpdateProjectRequest) SetSetPreloadLibraries(v bool) {
+	x.xxx_hidden_SetPreloadLibraries = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 9, 11)
+}
+
+func (x *UpdateProjectRequest) SetCronDatabaseName(v string) {
+	x.xxx_hidden_CronDatabaseName = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 11)
 }
 
 func (x *UpdateProjectRequest) HasProjectId() bool {
@@ -2604,6 +2744,20 @@ func (x *UpdateProjectRequest) HasMaintenanceWindow() bool {
 	return x.xxx_hidden_MaintenanceWindow != nil
 }
 
+func (x *UpdateProjectRequest) HasSetPreloadLibraries() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 9)
+}
+
+func (x *UpdateProjectRequest) HasCronDatabaseName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 10)
+}
+
 func (x *UpdateProjectRequest) ClearProjectId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_ProjectId = nil
@@ -2641,6 +2795,16 @@ func (x *UpdateProjectRequest) ClearMaintenanceWindow() {
 	x.xxx_hidden_MaintenanceWindow = nil
 }
 
+func (x *UpdateProjectRequest) ClearSetPreloadLibraries() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 9)
+	x.xxx_hidden_SetPreloadLibraries = false
+}
+
+func (x *UpdateProjectRequest) ClearCronDatabaseName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 10)
+	x.xxx_hidden_CronDatabaseName = nil
+}
+
 type UpdateProjectRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -2662,6 +2826,13 @@ type UpdateProjectRequest_builder struct {
 	// different window clears maintenance_scheduled_for, so maintenance is
 	// scheduled again, with new notice, in the new window.
 	MaintenanceWindow *MaintenanceWindow
+	// Replaces Project.preload_libraries when set_preload_libraries is true;
+	// changing it restarts running computes.
+	PreloadLibraries    []string
+	SetPreloadLibraries *bool
+	// Replaces Project.cron_database_name when set; changing it restarts
+	// running computes.
+	CronDatabaseName *string
 }
 
 func (b0 UpdateProjectRequest_builder) Build() *UpdateProjectRequest {
@@ -2669,28 +2840,37 @@ func (b0 UpdateProjectRequest_builder) Build() *UpdateProjectRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 11)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 11)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.HistoryRetentionSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 11)
 		x.xxx_hidden_HistoryRetentionSeconds = *b.HistoryRetentionSeconds
 	}
 	x.xxx_hidden_Defaults = b.Defaults
 	x.xxx_hidden_Limits = b.Limits
 	if b.EnableLogicalReplication != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 11)
 		x.xxx_hidden_EnableLogicalReplication = *b.EnableLogicalReplication
 	}
 	if b.ProtectedChildPasswords != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 11)
 		x.xxx_hidden_ProtectedChildPasswords = *b.ProtectedChildPasswords
 	}
 	x.xxx_hidden_MaintenanceWindow = b.MaintenanceWindow
+	x.xxx_hidden_PreloadLibraries = b.PreloadLibraries
+	if b.SetPreloadLibraries != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 9, 11)
+		x.xxx_hidden_SetPreloadLibraries = *b.SetPreloadLibraries
+	}
+	if b.CronDatabaseName != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 11)
+		x.xxx_hidden_CronDatabaseName = b.CronDatabaseName
+	}
 	return m0
 }
 
@@ -3107,7 +3287,7 @@ var File_pigeon_project_v1_project_proto protoreflect.FileDescriptor
 
 const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\n" +
-	"\x1fpigeon/project/v1/project.proto\x12\x11pigeon.project.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dpigeon/access/v1/access.proto\x1a\x1dpigeon/branch/v1/branch.proto\x1a!pigeon/endpoint/v1/endpoint.proto\x1a#pigeon/operation/v1/operation.proto\"\x9e\x06\n" +
+	"\x1fpigeon/project/v1/project.proto\x12\x11pigeon.project.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dpigeon/access/v1/access.proto\x1a\x1dpigeon/branch/v1/branch.proto\x1a!pigeon/endpoint/v1/endpoint.proto\x1a#pigeon/operation/v1/operation.proto\"\xf9\x06\n" +
 	"\aProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
@@ -3128,7 +3308,9 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\x19protected_child_passwords\x18\f \x01(\bR\x17protectedChildPasswords\x12S\n" +
 	"\x12maintenance_window\x18\r \x01(\v2$.pigeon.project.v1.MaintenanceWindowR\x11maintenanceWindow\x12V\n" +
 	"\x19maintenance_scheduled_for\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\x17maintenanceScheduledFor\x12,\n" +
-	"\x12storage_used_bytes\x18\x0f \x01(\x03R\x10storageUsedBytes\"\xd5\x01\n" +
+	"\x12storage_used_bytes\x18\x0f \x01(\x03R\x10storageUsedBytes\x12+\n" +
+	"\x11preload_libraries\x18\x10 \x03(\tR\x10preloadLibraries\x12,\n" +
+	"\x12cron_database_name\x18\x11 \x01(\tR\x10cronDatabaseName\"\xd5\x01\n" +
 	"\x11MaintenanceWindow\x120\n" +
 	"\bweekdays\x18\x01 \x03(\x05B\x14\xbaH\x11\x92\x01\x0e\b\x01\x10\a\x18\x01\"\x06\x1a\x04\x18\a(\x01R\bweekdays\x12H\n" +
 	"\n" +
@@ -3163,7 +3345,7 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\x0fProjectDefaults\x12%\n" +
 	"\x06min_cu\x18\x01 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05minCu\x12%\n" +
 	"\x06max_cu\x18\x02 \x01(\x01B\x0e\xbaH\v\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00R\x05maxCu\x12H\n" +
-	"\x17suspend_timeout_seconds\x18\x03 \x01(\x03B\x10\xbaH\r\"\v(\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01R\x15suspendTimeoutSeconds\"\x84\x04\n" +
+	"\x17suspend_timeout_seconds\x18\x03 \x01(\x03B\x10\xbaH\r\"\v(\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01R\x15suspendTimeoutSeconds\"\xf2\x04\n" +
 	"\x14CreateProjectRequest\x12 \n" +
 	"\x04name\x18\x01 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x10\x01\x18@R\x04name\x12(\n" +
 	"\n" +
@@ -3176,7 +3358,10 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"branchName\x12,\n" +
 	"\rdatabase_name\x18\a \x01(\tB\a\xbaH\x04r\x02(?R\fdatabaseName\x12$\n" +
 	"\trole_name\x18\b \x01(\tB\a\xbaH\x04r\x02(?R\broleName\x12S\n" +
-	"\x12maintenance_window\x18\t \x01(\v2$.pigeon.project.v1.MaintenanceWindowR\x11maintenanceWindow\"9\n" +
+	"\x12maintenance_window\x18\t \x01(\v2$.pigeon.project.v1.MaintenanceWindowR\x11maintenanceWindow\x125\n" +
+	"\x11preload_libraries\x18\n" +
+	" \x03(\tB\b\xbaH\x05\x92\x01\x02\x10\x10R\x10preloadLibraries\x125\n" +
+	"\x12cron_database_name\x18\v \x01(\tB\a\xbaH\x04r\x02\x18?R\x10cronDatabaseName\"9\n" +
 	"\rConnectionURI\x12\x10\n" +
 	"\x03uri\x18\x01 \x01(\tR\x03uri\x12\x16\n" +
 	"\x06pooled\x18\x02 \x01(\bR\x06pooled\"\xc4\x03\n" +
@@ -3204,7 +3389,7 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\fshow_deleted\x18\x03 \x01(\bR\vshowDeleted\"v\n" +
 	"\x14ListProjectsResponse\x126\n" +
 	"\bprojects\x18\x01 \x03(\v2\x1a.pigeon.project.v1.ProjectR\bprojects\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xf4\x03\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x96\x05\n" +
 	"\x14UpdateProjectRequest\x12*\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x12\x1d\n" +
@@ -3214,7 +3399,11 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\x06limits\x18\x05 \x01(\v2 .pigeon.project.v1.ProjectLimitsR\x06limits\x12<\n" +
 	"\x1aenable_logical_replication\x18\x06 \x01(\bR\x18enableLogicalReplication\x12:\n" +
 	"\x19protected_child_passwords\x18\a \x01(\bR\x17protectedChildPasswords\x12S\n" +
-	"\x12maintenance_window\x18\b \x01(\v2$.pigeon.project.v1.MaintenanceWindowR\x11maintenanceWindow\"\x8d\x01\n" +
+	"\x12maintenance_window\x18\b \x01(\v2$.pigeon.project.v1.MaintenanceWindowR\x11maintenanceWindow\x125\n" +
+	"\x11preload_libraries\x18\t \x03(\tB\b\xbaH\x05\x92\x01\x02\x10\x10R\x10preloadLibraries\x122\n" +
+	"\x15set_preload_libraries\x18\n" +
+	" \x01(\bR\x13setPreloadLibraries\x125\n" +
+	"\x12cron_database_name\x18\v \x01(\tB\a\xbaH\x04r\x02\x18?R\x10cronDatabaseName\"\x8d\x01\n" +
 	"\x15UpdateProjectResponse\x124\n" +
 	"\aproject\x18\x01 \x01(\v2\x1a.pigeon.project.v1.ProjectR\aproject\x12>\n" +
 	"\n" +

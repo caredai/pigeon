@@ -20,6 +20,12 @@ neonvm:
   # the release namespace. The chart grants the ServiceAccount access to
   # VirtualMachines there.
   namespace: ""
+  # Pre-booted Empty-state VMs kept ready for sub-second cold starts.
+  warmPool:
+    size: 0
+    minCU: 0.25
+    maxCU: 2
+    interval: 10s
 
 # Flags of `pigeon serve` for both roles, as PIGEON_<FLAG> environment
 # variables: the key is the flag name without dashes in front

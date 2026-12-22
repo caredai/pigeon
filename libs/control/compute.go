@@ -622,6 +622,17 @@ func (c *Computes) startAndWait(ctx context.Context, ep core.Endpoint, cold bool
 		}
 		return Wake{}, fmt.Errorf("%w: start %s: %w", ErrComputeNotReady, ep.ID, err)
 	}
+	if inst.WarmClaimed && c.cfg.Configure != nil {
+		cc, err := c.ComputeConfig(ctx, ep.ComputeID)
+		if err != nil {
+			_, _ = c.transition(ctx, ep, core.ComputeFailed, ep.ComputeID)
+			return Wake{}, fmt.Errorf("%w: warm config %s: %w", ErrComputeNotReady, ep.ID, err)
+		}
+		if err := c.cfg.Configure(ctx, inst, cc); err != nil {
+			_, _ = c.transition(ctx, ep, core.ComputeFailed, ep.ComputeID)
+			return Wake{}, fmt.Errorf("%w: configure warm %s: %w", ErrComputeNotReady, ep.ID, err)
+		}
+	}
 	inst, err = c.waitReady(ctx, ep, inst)
 	if err != nil {
 		return Wake{}, err

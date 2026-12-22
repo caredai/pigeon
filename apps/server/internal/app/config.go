@@ -318,6 +318,16 @@ type NeonVMConfig struct {
 	// CPUScalingMode is the VMs' spec.cpuScalingMode (QmpScaling or
 	// SysfsScaling); empty uses the controller's default.
 	CPUScalingMode string
+	// WarmPoolSize keeps this many Empty-state NeonVMs pre-booted for
+	// sub-second cold starts (0 turns the warm pool off).
+	WarmPoolSize int
+	// WarmPoolMinCU and WarmPoolMaxCU set the hardware CU bounds of
+	// warm-pool VMs (defaults to 0.25 and 2).
+	WarmPoolMinCU float64
+	WarmPoolMaxCU float64
+	// WarmPoolInterval is how often the worker reconciles the warm pool
+	// (defaults to 10 s).
+	WarmPoolInterval time.Duration
 }
 
 // Topologies (StorageConfig.Topology).

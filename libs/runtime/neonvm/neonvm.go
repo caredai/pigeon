@@ -62,6 +62,8 @@ const (
 	LabelProject            = "neon/project-id"
 	LabelBranch             = "pigeon.branch-id"
 	LabelComputeID          = "pigeon.compute-id"
+	LabelWarmPool           = "pigeon.warm-pool"
+	LabelWarmID             = "pigeon.warm-id"
 	LabelAutoscaling        = "autoscaling.neon.tech/enabled"
 	AnnotationBounds        = "autoscaling.neon.tech/bounds"
 	AnnotationBillingEP     = "autoscaling.neon.tech/billing-endpoint-id"
@@ -144,6 +146,16 @@ type Config struct {
 	Log *slog.Logger
 	// MeterProvider records the runtime's metrics; nil records nothing.
 	MeterProvider metric.MeterProvider
+	// WarmPoolSize is the target number of pre-booted Empty-state VMs kept
+	// ready for instant claim by StartCompute (0 turns the pool off).
+	WarmPoolSize int
+	// WarmPoolBounds are the hardware CU bounds of warm-pool VMs; defaults
+	// to 0.25–2 CU when WarmPoolSize > 0.
+	WarmPoolBounds computeplan.Bounds
+	// WarmPoolSpecURL and WarmPoolSpecToken let warm-pool VMs pull their
+	// Empty config (with JWKS) from Pigeon at boot.
+	WarmPoolSpecURL   string
+	WarmPoolSpecToken func(computeID string) (string, error)
 }
 
 // Runtime is the NeonVM core.ComputeRuntime.
@@ -191,6 +203,9 @@ func New(client dynamic.Interface, cfg Config) (*Runtime, error) {
 	if cfg.CacheSyncTimeout <= 0 {
 		cfg.CacheSyncTimeout = DefaultCacheSyncTimeout
 	}
+	if cfg.WarmPoolSize > 0 && cfg.WarmPoolBounds == (computeplan.Bounds{}) {
+		cfg.WarmPoolBounds = computeplan.Bounds{Min: 0.25, Max: 2}
+	}
 	log := cfg.Log
 	if log == nil {
 		log = slog.Default()
@@ -226,13 +241,13 @@ func (r *Runtime) StartCompute(ctx context.Context, c core.ComputeLaunch) (core.
 
 func (r *Runtime) startCompute(ctx context.Context, c core.ComputeLaunch) (core.ComputeInstance, error) {
 	name := r.vmName(c.EndpointID)
-	cur, err := r.get(ctx, name)
+	cur, err := r.findByEndpoint(ctx, c.EndpointID)
 	switch {
 	case apierrors.IsNotFound(err):
 	case err != nil:
 		return core.ComputeInstance{}, fmt.Errorf("neonvm: get %s: %w", name, err)
 	case !r.owns(cur):
-		return core.ComputeInstance{}, fmt.Errorf("neonvm: virtual machine %s is not managed by instance %q", name, r.cfg.Instance)
+		return core.ComputeInstance{}, fmt.Errorf("neonvm: virtual machine %s is not managed by instance %q", cur.GetName(), r.cfg.Instance)
 	case cur.GetLabels()[LabelComputeID] == c.ComputeID && cur.GetDeletionTimestamp() == nil && isLive(cur):
 		// Already started for this ComputeID: a retried Operation.
 		return r.instance(cur), nil
@@ -241,6 +256,13 @@ func (r *Runtime) startCompute(ctx context.Context, c core.ComputeLaunch) (core.
 		// exited: start a new VM once the old one is gone.
 		if err := r.deleteAndWait(ctx, cur); err != nil {
 			return core.ComputeInstance{}, err
+		}
+	}
+	if r.cfg.WarmPoolSize > 0 {
+		if inst, claimed, err := r.claimWarmVM(ctx, c); err != nil {
+			r.log.WarnContext(ctx, "neonvm: warm pool claim failed; falling back to cold boot", "endpoint_id", c.EndpointID, "err", err)
+		} else if claimed {
+			return inst, nil
 		}
 	}
 	vm, err := r.virtualMachine(c, name)
@@ -463,34 +485,33 @@ func (r *Runtime) deleteAndWait(ctx context.Context, u *unstructured.Unstructure
 // StopCompute implements core.ComputeRuntime. It returns once the VM is
 // gone.
 func (r *Runtime) StopCompute(ctx context.Context, endpointID string) error {
-	name := r.vmName(endpointID)
-	cur, err := r.get(ctx, name)
+	cur, err := r.findByEndpoint(ctx, endpointID)
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("neonvm: get %s: %w", name, err)
+		return fmt.Errorf("neonvm: get %s: %w", endpointID, err)
 	}
 	if !r.owns(cur) {
-		return fmt.Errorf("neonvm: virtual machine %s is not managed by instance %q", name, r.cfg.Instance)
+		return fmt.Errorf("neonvm: virtual machine %s is not managed by instance %q", cur.GetName(), r.cfg.Instance)
 	}
 	return r.deleteAndWait(ctx, cur)
 }
 
 // InspectCompute implements core.ComputeRuntime.
 func (r *Runtime) InspectCompute(ctx context.Context, endpointID string) (core.ComputeInstance, error) {
-	name := r.vmName(endpointID)
-	cur, err := r.get(ctx, name)
+	cur, err := r.findByEndpoint(ctx, endpointID)
 	if apierrors.IsNotFound(err) || (err == nil && !r.owns(cur)) {
-		return core.ComputeInstance{}, fmt.Errorf("neonvm: compute %s: %w", name, core.ErrNotFound)
+		return core.ComputeInstance{}, fmt.Errorf("neonvm: compute %s: %w", endpointID, core.ErrNotFound)
 	}
 	if err != nil {
-		return core.ComputeInstance{}, fmt.Errorf("neonvm: get %s: %w", name, err)
+		return core.ComputeInstance{}, fmt.Errorf("neonvm: get %s: %w", endpointID, err)
 	}
 	return r.instance(cur), nil
 }
 
-// ListComputes implements core.ComputeRuntime.
+// ListComputes implements core.ComputeRuntime. Unclaimed warm-pool VMs are
+// excluded so reapers never terminate idle pool capacity.
 func (r *Runtime) ListComputes(ctx context.Context) ([]core.ComputeInstance, error) {
 	vms, err := r.list(ctx)
 	if err != nil {
@@ -498,6 +519,9 @@ func (r *Runtime) ListComputes(ctx context.Context) ([]core.ComputeInstance, err
 	}
 	out := make([]core.ComputeInstance, 0, len(vms))
 	for _, u := range vms {
+		if u.GetLabels()[LabelWarmPool] != "" {
+			continue
+		}
 		out = append(out, r.instance(u))
 	}
 	slices.SortFunc(out, func(a, b core.ComputeInstance) int { return strings.Compare(a.EndpointID, b.EndpointID) })
@@ -508,11 +532,12 @@ func (r *Runtime) ListComputes(ctx context.Context) ([]core.ComputeInstance, err
 func (r *Runtime) instance(u *unstructured.Unstructured) core.ComputeInstance {
 	labels := u.GetLabels()
 	inst := core.ComputeInstance{
-		EndpointID: labels[LabelEndpoint],
-		ProjectID:  labels[LabelProject],
-		BranchID:   labels[LabelBranch],
-		ComputeID:  labels[LabelComputeID],
-		Phase:      phase(u),
+		EndpointID:    labels[LabelEndpoint],
+		ProjectID:     labels[LabelProject],
+		BranchID:      labels[LabelBranch],
+		ComputeID:     labels[LabelComputeID],
+		AuthComputeID: labels[LabelWarmID],
+		Phase:         phase(u),
 	}
 	inst.Image, _, _ = unstructured.NestedString(u.Object, "spec", "guest", "rootDisk", "image")
 	if t := u.GetCreationTimestamp(); !t.IsZero() {

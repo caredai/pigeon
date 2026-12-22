@@ -93,6 +93,7 @@ spec:
 # reads them there when DATABASE_URL is set there). It calls Pigeon's
 # notify-attach and notify-safekeepers hooks under --control-plane-url with
 # CONTROL_PLANE_JWT_TOKEN as the bearer.
+{{- $scHA := or .Values.storageController.ha (gt (int .Values.storageController.replicaCount) 1) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -102,9 +103,16 @@ metadata:
     {{- include "neon.labels" . | nindent 4 }}
     app.kubernetes.io/component: storage-controller
 spec:
-  replicas: 1
+  replicas: {{ .Values.storageController.replicaCount }}
   strategy:
+    {{- if $scHA }}
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+    {{- else }}
     type: Recreate
+    {{- end }}
   selector:
     matchLabels:
       {{- include "neon.componentSelector" (dict "root" . "component" "storage-controller") | nindent 6 }}
@@ -129,6 +137,10 @@ spec:
             - storage_controller
             - --listen=0.0.0.0:1234
             - --control-plane-url={{ trimSuffix "/" .Values.pigeon.hooksURL }}/storcon
+            {{- if $scHA }}
+            - --start-as-candidate
+            - --address-for-peers=http://$(POD_IP):1234
+            {{- end }}
             {{- if .Values.storageController.timelinesOntoSafekeepers }}
             - --timelines-onto-safekeepers
             {{- end }}
@@ -137,6 +149,12 @@ spec:
             - {{ . | quote }}
             {{- end }}
           env:
+            {{- if $scHA }}
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            {{- end }}
             {{- include "neon.otelEnv" $ | nindent 12 }}
             {{- include "neon.secretEnv" (dict "root" . "name" "DATABASE_URL" "key" "storconDatabaseUrl") | nindent 12 }}
             {{- include "neon.secretEnv" (dict "root" . "name" "PUBLIC_KEY" "key" "publicKey") | nindent 12 }}
@@ -182,6 +200,22 @@ spec:
     {{- include "neon.componentSelector" (dict "root" . "component" "storage-controller") | nindent 4 }}
   ports:
     - {name: http, port: 1234, targetPort: http, protocol: TCP, appProtocol: http}
+{{- if or .Values.storageController.pdb.enabled (gt (int .Values.storageController.replicaCount) 1) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "neon.fullname" . }}-storage-controller
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "neon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: storage-controller
+spec:
+  minAvailable: {{ .Values.storageController.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "neon.componentSelector" (dict "root" . "component" "storage-controller") | nindent 6 }}
+{{- end }}
 {{- if .Values.storconInit.enabled }}
 ---
 # Registers each safekeeper with the storage controller and activates it,

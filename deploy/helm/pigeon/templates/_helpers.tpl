@@ -69,6 +69,12 @@ what the chart derives, then .Values.config, then .Values.<role>.config.
 {{- $flags := dict "role" $role "http-addr" ":8080" "runtime" $v.runtime -}}
 {{- if eq $v.runtime "neonvm" -}}
 {{- $_ := set $flags "neonvm-namespace" (include "pigeon.neonvmNamespace" $root) -}}
+{{- if gt (int $v.neonvm.warmPool.size) 0 -}}
+{{- $_ := set $flags "neonvm-warm-pool-size" (toString $v.neonvm.warmPool.size) -}}
+{{- $_ := set $flags "neonvm-warm-pool-min-cu" (toString $v.neonvm.warmPool.minCU) -}}
+{{- $_ := set $flags "neonvm-warm-pool-max-cu" (toString $v.neonvm.warmPool.maxCU) -}}
+{{- $_ := set $flags "neonvm-warm-pool-interval" $v.neonvm.warmPool.interval -}}
+{{- end -}}
 {{- end -}}
 {{- $_ := set $flags "spec-url" (include "pigeon.hooksURL" $root) -}}
 {{- if and (eq $role "api") $v.metering.enabled -}}

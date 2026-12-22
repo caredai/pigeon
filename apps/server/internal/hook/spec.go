@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/caredai/pigeon/libs/control"
@@ -44,6 +45,19 @@ func (h *Handler) spec(w http.ResponseWriter, r *http.Request) {
 	if err := crypto.VerifyComputeToken(tok, h.cfg.JWKS, crypto.SpecAudience, computeID, h.cfg.Now()); err != nil {
 		log.WarnContext(ctx, "spec pull: bad token", "err", err)
 		http.Error(w, "invalid token", http.StatusUnauthorized)
+		return
+	}
+	if strings.HasPrefix(computeID, core.WarmComputePrefix) {
+		resp := computespec.ConfigResponse{
+			Status:           computespec.StatusEmpty,
+			ComputeCtlConfig: computespec.ComputeCtlConfig{JWKS: h.jwks},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(resp); err != nil {
+			log.WarnContext(ctx, "spec pull: write empty response", "err", err)
+			return
+		}
+		log.InfoContext(ctx, "warm pool compute entered empty state")
 		return
 	}
 

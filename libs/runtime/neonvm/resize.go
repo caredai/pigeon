@@ -196,10 +196,19 @@ func (r *Runtime) ResizeCompute(ctx context.Context, endpointID, computeID strin
 	if b.Min <= 0 || b.Max < b.Min {
 		return fmt.Errorf("neonvm: bounds %v–%v: %w", float64(b.Min), float64(b.Max), core.ErrInvalidArgument)
 	}
-	name := r.vmName(endpointID)
+	cur, err := r.findByEndpoint(ctx, endpointID)
+	switch {
+	case apierrors.IsNotFound(err):
+		return fmt.Errorf("neonvm: compute %s: %w", endpointID, core.ErrNotFound)
+	case err != nil:
+		return fmt.Errorf("neonvm: get %s: %w", endpointID, err)
+	}
+	name := cur.GetName()
 	get := r.get
 	for attempt := 0; ; attempt++ {
-		cur, err := get(ctx, name)
+		if attempt > 0 {
+			cur, err = get(ctx, name)
+		}
 		switch {
 		case apierrors.IsNotFound(err):
 			return fmt.Errorf("neonvm: compute %s: %w", name, core.ErrNotFound)

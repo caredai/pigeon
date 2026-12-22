@@ -93,6 +93,10 @@ const (
 	ComputePhaseFailed ComputePhase = "failed"
 )
 
+// WarmComputePrefix marks compute IDs booted into the NeonVM warm pool
+// (compute_ctl starts in Empty state and waits for /configure).
+const WarmComputePrefix = "warm-"
+
 // ComputeInstance is a compute as a runtime reports it. Addresses are
 // "host:port" strings reachable by the proxy and Pigeon; they are empty
 // until the compute has one, and PoolerAddr is empty when the runtime runs
@@ -102,7 +106,14 @@ type ComputeInstance struct {
 	ProjectID  string
 	BranchID   string
 	ComputeID  string
-	Phase      ComputePhase
+	// AuthComputeID is the --compute-id compute_ctl booted with when it
+	// differs from ComputeID (a claimed warm-pool VM). Empty means use
+	// ComputeID; callers should use AuthID().
+	AuthComputeID string
+	// WarmClaimed reports that StartCompute claimed a pre-booted warm VM
+	// in Empty state, so the caller should push the spec via /configure.
+	WarmClaimed bool
+	Phase       ComputePhase
 	// PostgresAddr is Postgres (:5432), PoolerAddr PgBouncer (:6432),
 	// HTTPAddr compute_ctl's external server (:3080).
 	PostgresAddr string
@@ -118,4 +129,12 @@ type ComputeInstance struct {
 	Resizing bool
 	// Error describes a failed compute.
 	Error string
+}
+
+// AuthID returns the compute ID that compute_ctl validates in its JWTs.
+func (c ComputeInstance) AuthID() string {
+	if c.AuthComputeID != "" {
+		return c.AuthComputeID
+	}
+	return c.ComputeID
 }

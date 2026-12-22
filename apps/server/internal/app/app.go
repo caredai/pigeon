@@ -211,6 +211,16 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 
 	runtime := opts.runtime
 	if runtime == nil && cfg.Runtime == RuntimeNeonVM {
+		warmBounds := computeplan.Bounds{
+			Min: computeplan.CU(cfg.NeonVM.WarmPoolMinCU),
+			Max: computeplan.CU(cfg.NeonVM.WarmPoolMaxCU),
+		}
+		if warmBounds.Min <= 0 {
+			warmBounds.Min = 0.25
+		}
+		if warmBounds.Max < warmBounds.Min {
+			warmBounds.Max = max(warmBounds.Min, 2)
+		}
 		nr, err := neonvm.NewFromKubeconfig(cfg.NeonVM.Kubeconfig, neonvm.Config{
 			Image:               cfg.Docker.Image,
 			Namespace:           cfg.NeonVM.Namespace,
@@ -221,8 +231,14 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			DisableAcceleration: cfg.NeonVM.DisableAcceleration,
 			RemoteExtBaseURL:    cfg.RemoteExtensions.BaseURL,
 			CPUScalingMode:      cfg.NeonVM.CPUScalingMode,
-			Log:                 log,
-			MeterProvider:       tel.MeterProvider,
+			WarmPoolSize:        cfg.NeonVM.WarmPoolSize,
+			WarmPoolBounds:      warmBounds,
+			WarmPoolSpecURL:     cfg.SpecURL,
+			WarmPoolSpecToken: func(computeID string) (string, error) {
+				return signer.SpecToken(computeID, time.Now(), cfg.SpecTokenTTL)
+			},
+			Log:           log,
+			MeterProvider: tel.MeterProvider,
 		})
 		if err != nil {
 			return nil, err
@@ -233,6 +249,29 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			return nil, err
 		}
 		p.closers = append(p.closers, nr.Stop)
+		if cfg.Role.runsWorkers() && cfg.NeonVM.WarmPoolSize > 0 {
+			interval := cfg.NeonVM.WarmPoolInterval
+			if interval <= 0 {
+				interval = 10 * time.Second
+			}
+			p.background = append(p.background, func(bgCtx context.Context) {
+				if err := nr.ReconcileWarmPool(bgCtx); err != nil {
+					log.WarnContext(bgCtx, "neonvm: warm pool reconcile failed", "err", err)
+				}
+				tick := time.NewTicker(interval)
+				defer tick.Stop()
+				for {
+					select {
+					case <-bgCtx.Done():
+						return
+					case <-tick.C:
+						if err := nr.ReconcileWarmPool(bgCtx); err != nil {
+							log.WarnContext(bgCtx, "neonvm: warm pool reconcile failed", "err", err)
+						}
+					}
+				}
+			})
+		}
 		runtime = nr
 	}
 	if runtime == nil {

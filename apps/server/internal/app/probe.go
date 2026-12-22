@@ -35,7 +35,7 @@ func ComputeCtlProbe(signer *crypto.Signer, hc *http.Client) control.ComputeProb
 		}
 		ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 		defer cancel()
-		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.ComputeID, HTTP: hc, Token: token}
+		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.AuthID(), HTTP: hc, Token: token}
 		st, err := cl.Status(ctx)
 		if err != nil {
 			// compute_ctl is not up yet; the caller polls again.
@@ -74,7 +74,7 @@ func ComputeCtlTerminator(signer *crypto.Signer, hc *http.Client) control.Comput
 		}
 		ctx, cancel := context.WithTimeout(ctx, terminateTimeout)
 		defer cancel()
-		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.ComputeID, HTTP: hc, Token: token}
+		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.AuthID(), HTTP: hc, Token: token}
 		_, err := cl.Terminate(ctx, computectl.TerminateFast)
 		return err
 	}
@@ -90,7 +90,7 @@ func ComputeCtlSchemaDump(signer *crypto.Signer, hc *http.Client) control.Schema
 		if c.HTTPAddr == "" {
 			return nil, errors.New("compute has no HTTP address")
 		}
-		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.ComputeID, HTTP: hc, Token: token}
+		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.AuthID(), HTTP: hc, Token: token}
 		return cl.DatabaseSchema(ctx, database)
 	}
 }
@@ -110,7 +110,7 @@ func ComputeCtlActivity(signer *crypto.Signer, hc *http.Client) control.ComputeA
 		}
 		ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 		defer cancel()
-		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.ComputeID, HTTP: hc, Token: token}
+		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.AuthID(), HTTP: hc, Token: token}
 		st, err := cl.Status(ctx)
 		switch {
 		case err != nil:
@@ -171,7 +171,7 @@ func ComputeCtlConfigurer(signer *crypto.Signer, hc *http.Client, topo hook.Topo
 		}
 		ctx, cancel := context.WithTimeout(ctx, configureTimeout)
 		defer cancel()
-		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.ComputeID, HTTP: hc, Token: token}
+		cl := &computectl.Client{BaseURL: "http://" + c.HTTPAddr, ComputeID: c.AuthID(), HTTP: hc, Token: token}
 		err = cl.Configure(ctx, body, ctlConfig)
 		var ce *computectl.Error
 		switch {

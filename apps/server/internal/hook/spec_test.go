@@ -334,3 +334,24 @@ func TestExtras(t *testing.T) {
 		t.Error("nil extras set")
 	}
 }
+
+func TestWarmPoolSpecPull(t *testing.T) {
+	e := newEnv(t, nil, nil)
+	warmID := core.WarmComputePrefix + "a1b2c3d4e5f6"
+	tok, err := e.signer.SpecToken(warmID, time.Now(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := e.get(specPath(warmID), tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	resp := decode[computespec.ConfigResponse](t, rec)
+	if resp.Status != computespec.StatusEmpty || resp.Spec != nil {
+		t.Fatalf("warm response = %+v, want StatusEmpty with nil spec", resp)
+	}
+	var jwks crypto.JWKS
+	if err := json.Unmarshal(resp.ComputeCtlConfig.JWKS, &jwks); err != nil || len(jwks.Keys) != 1 {
+		t.Errorf("warm JWKS = %s (err=%v)", resp.ComputeCtlConfig.JWKS, err)
+	}
+}

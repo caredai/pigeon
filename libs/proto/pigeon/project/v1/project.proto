@@ -44,6 +44,9 @@ message Project {
   // together with a maintenance.scheduled webhook; cleared once the
   // restarts are scheduled or nothing needs them any more.
   google.protobuf.Timestamp maintenance_scheduled_for = 14;
+  // Output only. Latest metered storage usage across the project's
+  // timelines and snapshots, in bytes.
+  int64 storage_used_bytes = 15;
 }
 
 // A weekly maintenance window in UTC, as in Neon's maintenance_window:

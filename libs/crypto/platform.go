@@ -182,6 +182,55 @@ func (v *PlatformVerifier) Verify(ctx context.Context, token string, cert *x509.
 	return v.check(c, cert)
 }
 
+// MultiPlatformVerifier verifies platform tokens from several configured
+// issuers, routing each token to the verifier matching its unverified "iss"
+// claim so keys of one issuer can never sign for another.
+type MultiPlatformVerifier struct {
+	verifiers map[string]*PlatformVerifier
+}
+
+// NewMultiPlatformVerifier indexes vs by Issuer. Duplicate or empty issuers
+// are rejected.
+func NewMultiPlatformVerifier(vs ...*PlatformVerifier) (*MultiPlatformVerifier, error) {
+	m := make(map[string]*PlatformVerifier, len(vs))
+	for _, v := range vs {
+		if v == nil || v.Issuer == "" {
+			return nil, errors.New("crypto: platform verifier requires a non-empty issuer")
+		}
+		if _, dup := m[v.Issuer]; dup {
+			return nil, fmt.Errorf("crypto: duplicate JWT issuer %q", v.Issuer)
+		}
+		m[v.Issuer] = v
+	}
+	if len(m) == 0 {
+		return nil, errors.New("crypto: at least one platform verifier is required")
+	}
+	return &MultiPlatformVerifier{verifiers: m}, nil
+}
+
+// Verify dispatches token to the PlatformVerifier matching its "iss" claim.
+func (m *MultiPlatformVerifier) Verify(ctx context.Context, token string, cert *x509.Certificate) (PlatformClaims, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return PlatformClaims{}, tokenErr("not a compact JWS")
+	}
+	pb, err := b64url.DecodeString(parts[1])
+	if err != nil {
+		return PlatformClaims{}, tokenErr("payload encoding")
+	}
+	var peek struct {
+		Iss string `json:"iss"`
+	}
+	if err := json.Unmarshal(pb, &peek); err != nil || peek.Iss == "" {
+		return PlatformClaims{}, tokenErr("missing or invalid issuer")
+	}
+	v, ok := m.verifiers[peek.Iss]
+	if !ok {
+		return PlatformClaims{}, tokenErr("issuer %q is not trusted", peek.Iss)
+	}
+	return v.Verify(ctx, token, cert)
+}
+
 func (v *PlatformVerifier) check(c platformClaimsJSON, cert *x509.Certificate) (PlatformClaims, error) {
 	now := time.Now()
 	if v.Now != nil {

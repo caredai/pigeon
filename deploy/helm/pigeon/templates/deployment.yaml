@@ -137,6 +137,11 @@ spec:
               mountPath: /etc/pigeon/jwks
               readOnly: true
             {{- end }}
+            {{- if and $.Values.api.jwt.enabled $.Values.api.jwt.issuersConfigMap.name }}
+            - name: jwt-issuers
+              mountPath: /etc/pigeon/jwt-issuers
+              readOnly: true
+            {{- end }}
             {{- end }}
       volumes:
         - name: signing-key
@@ -177,6 +182,14 @@ spec:
             items:
               - key: {{ $.Values.api.jwt.jwksConfigMap.key }}
                 path: {{ $.Values.api.jwt.jwksConfigMap.key }}
+        {{- end }}
+        {{- if and $.Values.api.jwt.enabled $.Values.api.jwt.issuersConfigMap.name }}
+        - name: jwt-issuers
+          configMap:
+            name: {{ $.Values.api.jwt.issuersConfigMap.name }}
+            items:
+              - key: {{ $.Values.api.jwt.issuersConfigMap.key }}
+                path: {{ $.Values.api.jwt.issuersConfigMap.key }}
         {{- end }}
         {{- end }}
       {{- with $r.nodeSelector }}

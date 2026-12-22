@@ -82,6 +82,9 @@ func (s *Service) CreateBranch(ctx context.Context, idem Idempotency, in CreateB
 		if in.Endpoint != nil && p.Limits.Suspended {
 			return BranchResult{}, limitf("project %s is suspended", p.ID)
 		}
+		if err := p.CheckStorageQuota(); err != nil {
+			return BranchResult{}, err
+		}
 		parent, err := s.parentBranch(ctx, tx, &p, in.ParentID)
 		if err != nil {
 			return BranchResult{}, err

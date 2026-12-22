@@ -182,6 +182,8 @@ type Project struct {
 	ProtectedChildPasswords bool
 	MaintenanceWindow       []byte
 	MaintenanceScheduledFor *time.Time
+	OwnerPrincipal          string
+	StorageUsedBytes        int64
 }
 
 type ProjectTelemetryExport struct {

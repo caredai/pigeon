@@ -175,6 +175,7 @@ type Querier interface {
 	SetCurrentBranchArchived(ctx context.Context, arg SetCurrentBranchArchivedParams) error
 	SetDataAPIStatus(ctx context.Context, arg SetDataAPIStatusParams) (int64, error)
 	SetMaintenanceScheduledFor(ctx context.Context, arg SetMaintenanceScheduledForParams) (int64, error)
+	SetProjectStorageUsed(ctx context.Context, arg SetProjectStorageUsedParams) error
 	SetSnapshotLogicalSize(ctx context.Context, arg SetSnapshotLogicalSizeParams) (int64, error)
 	SetTimelineArchived(ctx context.Context, arg SetTimelineArchivedParams) (int64, error)
 	SoftDeleteBranch(ctx context.Context, arg SoftDeleteBranchParams) (int64, error)

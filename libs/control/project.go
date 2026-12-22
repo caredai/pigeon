@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/caredai/pigeon/libs/computeplan"
@@ -33,6 +34,9 @@ type CreateProjectInput struct {
 	// MaintenanceWindow, if set, is when maintenance may restart the
 	// project's computes; nil uses the server's default window.
 	MaintenanceWindow *core.MaintenanceWindow
+	// OwnerPrincipal records the authenticated caller that created the
+	// project for per-principal authorization.
+	OwnerPrincipal string `json:"-"`
 }
 
 // DefaultDatabaseName names a new project's database unless the caller
@@ -138,6 +142,7 @@ func (s *Service) CreateProject(ctx context.Context, idem Idempotency, in Create
 			UpdatedAt:        at,
 
 			MaintenanceWindow: in.MaintenanceWindow,
+			OwnerPrincipal:    in.OwnerPrincipal,
 		}
 		tl := core.Timeline{ID: pgident.NewTimelineID(), ProjectID: p.ID, CreatedAt: at}
 		b := core.Branch{
@@ -210,19 +215,36 @@ func (s *Service) GetProject(ctx context.Context, id string) (core.Project, erro
 	})
 }
 
+// AuthorizeProject checks that principal owns projectID. Returns
+// core.ErrNotFound if the project does not exist, and
+// core.ErrPermissionDenied if it belongs to another principal.
+func (s *Service) AuthorizeProject(ctx context.Context, projectID, principal string) error {
+	return s.store.ReadTx(ctx, func(tx core.Tx) error {
+		p, err := tx.GetProject(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		if p.OwnerPrincipal == "" || p.OwnerPrincipal != principal {
+			return fmt.Errorf("%w: caller is not the owner of project %s", core.ErrPermissionDenied, projectID)
+		}
+		return nil
+	})
+}
+
 // ListProjectsParams selects a page of projects.
 type ListProjectsParams struct {
 	// AfterID is the last ID of the previous page; empty for the first.
-	AfterID     string
-	PageSize    int
-	ShowDeleted bool
+	AfterID        string
+	PageSize       int
+	ShowDeleted    bool
+	OwnerPrincipal string
 }
 
 // ListProjects returns projects in ID order.
 func (s *Service) ListProjects(ctx context.Context, p ListProjectsParams) ([]core.Project, error) {
 	return read(s, ctx, func(tx core.Tx) ([]core.Project, error) {
 		return tx.ListProjects(ctx, core.ListProjectsParams{
-			AfterID: p.AfterID, Limit: pageSize(p.PageSize), ShowDeleted: p.ShowDeleted,
+			AfterID: p.AfterID, Limit: pageSize(p.PageSize), ShowDeleted: p.ShowDeleted, OwnerPrincipal: p.OwnerPrincipal,
 		})
 	})
 }
@@ -328,6 +350,18 @@ func (s *Service) UpdateProject(ctx context.Context, idem Idempotency, in Update
 				}
 				for _, e := range eps {
 					ops = append(ops, newOp(at, p.ID, e.BranchID, e.ID, core.ActionRestartCompute))
+				}
+			}
+		} else if !p.Limits.Suspended && (p.Limits.StorageQuotaBytes != old.Limits.StorageQuotaBytes ||
+			p.Limits.MaxSchemaOnlyBranchBytes != old.Limits.MaxSchemaOnlyBranchBytes) {
+			// Push the updated neon.max_cluster_size to running computes without restarting them.
+			eps, err := tx.ListEndpoints(ctx, p.ID, "")
+			if err != nil {
+				return ProjectResult{}, err
+			}
+			for _, e := range eps {
+				if e.State.IsRunning() {
+					ops = append(ops, newOp(at, p.ID, e.BranchID, e.ID, core.ActionApplyConfig))
 				}
 			}
 		}

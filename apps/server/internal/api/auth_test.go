@@ -175,3 +175,61 @@ func TestJWTSeesClientCertificate(t *testing.T) {
 		}
 	}
 }
+
+func TestPrincipalAuthorization(t *testing.T) {
+	ctx := context.Background()
+	st := controltest.NewStore()
+	svc := control.New(st, &controltest.Jobs{}, control.Config{RegionID: "local", RoleSecret: controltest.RoleSecret()})
+	h, err := New(Config{
+		Service:              svc,
+		Token:                testToken,
+		JWT:                  &fakeJWT{},
+		EnforcePrincipalAuth: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h.Register(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	cOrg1 := projectClient(srv, srv.Client(), "jwt.org-1.ok")
+	cOrg2 := projectClient(srv, srv.Client(), "jwt.org-2.ok")
+	cAdmin := projectClient(srv, srv.Client(), testToken)
+
+	p1, err := cOrg1.CreateProject(ctx, createProjectRequest("org1-proj"))
+	if err != nil {
+		t.Fatalf("org1 create: %v", err)
+	}
+	p2, err := cOrg2.CreateProject(ctx, createProjectRequest("org2-proj"))
+	if err != nil {
+		t.Fatalf("org2 create: %v", err)
+	}
+
+	getReq := func(id string) *projectv1.GetProjectRequest {
+		r := &projectv1.GetProjectRequest{}
+		r.SetProjectId(id)
+		return r
+	}
+	// org1 can read its own project, not org2's.
+	if _, err := cOrg1.GetProject(ctx, getReq(p1.GetProject().GetId())); err != nil {
+		t.Errorf("org1 get own: %v", err)
+	}
+	_, err = cOrg1.GetProject(ctx, getReq(p2.GetProject().GetId()))
+	wantCode(t, "org1 get org2 project", err, connect.CodePermissionDenied)
+
+	// ListProjects is scoped to the caller's principal.
+	l1, err := cOrg1.ListProjects(ctx, &projectv1.ListProjectsRequest{})
+	if err != nil || len(l1.GetProjects()) != 1 || l1.GetProjects()[0].GetId() != p1.GetProject().GetId() {
+		t.Errorf("org1 list: %v (%v)", l1.GetProjects(), err)
+	}
+	// Static API key sees all projects and can access org1's project.
+	la, err := cAdmin.ListProjects(ctx, &projectv1.ListProjectsRequest{})
+	if err != nil || len(la.GetProjects()) != 2 {
+		t.Errorf("admin list: %d (%v)", len(la.GetProjects()), err)
+	}
+	if _, err := cAdmin.GetProject(ctx, getReq(p1.GetProject().GetId())); err != nil {
+		t.Errorf("admin get org1: %v", err)
+	}
+}

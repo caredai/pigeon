@@ -111,7 +111,13 @@ func (a *Aggregator) once(ctx context.Context, cutoff time.Time) (batches, claim
 		AddSnapshotStorage(perProject, sizes, now)
 		msgs := make([]core.WebhookMessage, 0, len(perProject))
 		for _, project := range slices.Sorted(maps.Keys(perProject)) {
-			m, err := UsageBatchMessage(project, perProject[project], now)
+			events := perProject[project]
+			if total, ok := projectStorageTotal(events); ok {
+				if err := tx.SetProjectStorageUsed(ctx, project, total); err != nil {
+					return err
+				}
+			}
+			m, err := UsageBatchMessage(project, events, now)
 			if err != nil {
 				return err
 			}
@@ -131,6 +137,30 @@ func (a *Aggregator) once(ctx context.Context, cutoff time.Time) (batches, claim
 		return 0, claimed, fmt.Errorf("metering: aggregate: %w", err)
 	}
 	return batches, claimed, nil
+}
+
+// projectStorageTotal sums a project's storage gauge events (root, child,
+// history and snapshot storage) when the batch carries at least one
+// pageserver storage gauge.
+func projectStorageTotal(events []*meteringv1.UsageEvent) (int64, bool) {
+	var total int64
+	hasPageserver := false
+	for _, e := range events {
+		switch e.GetMetric() {
+		case meteringv1.Metric_METRIC_ROOT_STORAGE_BYTES,
+			meteringv1.Metric_METRIC_CHILD_STORAGE_BYTES,
+			meteringv1.Metric_METRIC_HISTORY_BYTES:
+			hasPageserver = true
+			if v := int64(e.GetValue()); v > 0 {
+				total += v
+			}
+		case meteringv1.Metric_METRIC_SNAPSHOT_STORAGE_BYTES:
+			if v := int64(e.GetValue()); v > 0 {
+				total += v
+			}
+		}
+	}
+	return total, hasPageserver
 }
 
 // UsageBatchMessage wraps a project's events in a usage.batch webhook

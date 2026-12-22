@@ -433,3 +433,59 @@ func TestJWKSFreshUntil(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiPlatformVerifier(t *testing.T) {
+	ctx := context.Background()
+	k1 := newTestKey(t, "k1", "EdDSA")
+	k2 := newTestKey(t, "k2", "ES256")
+	static := func(k testKey) JWKSFetcher {
+		b := jwksJSON(k)
+		return func(context.Context) ([]byte, error) { return b, nil }
+	}
+	v1 := verifier(static(k1))
+	v1.Issuer = "https://platform-a.example"
+	v2 := verifier(static(k2))
+	v2.Issuer = "https://platform-b.example"
+	if err := v1.Keys.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := v2.Keys.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	multi, err := NewMultiPlatformVerifier(v1, v2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c1 := goodClaims()
+	c1["iss"] = "https://platform-a.example"
+	tok1 := k1.sign(t, nil, c1)
+	got1, err := multi.Verify(ctx, tok1, nil)
+	if err != nil || got1.Issuer != "https://platform-a.example" {
+		t.Fatalf("issuer A: %+v %v", got1, err)
+	}
+
+	c2 := goodClaims()
+	c2["iss"] = "https://platform-b.example"
+	tok2 := k2.sign(t, nil, c2)
+	got2, err := multi.Verify(ctx, tok2, nil)
+	if err != nil || got2.Issuer != "https://platform-b.example" {
+		t.Fatalf("issuer B: %+v %v", got2, err)
+	}
+
+	// Cross-issuer key confusion must be rejected.
+	crossTok := k1.sign(t, nil, c2)
+	if _, err := multi.Verify(ctx, crossTok, nil); !errors.Is(err, ErrPlatformToken) {
+		t.Errorf("cross-issuer token accepted: %v", err)
+	}
+	// Unknown issuer must be rejected.
+	c3 := goodClaims()
+	c3["iss"] = "https://untrusted.example"
+	if _, err := multi.Verify(ctx, k1.sign(t, nil, c3), nil); !errors.Is(err, ErrPlatformToken) {
+		t.Errorf("unknown issuer accepted: %v", err)
+	}
+	// Duplicate issuer rejected.
+	if _, err := NewMultiPlatformVerifier(v1, v1); err == nil {
+		t.Error("duplicate issuer should fail")
+	}
+}

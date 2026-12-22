@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
@@ -356,6 +357,10 @@ func (c *Computes) loadConfig(ctx context.Context, tx core.Tx, ep core.Endpoint)
 	}
 	out.Settings = computeplan.PostgresSettings(ep.Bounds, c.cfg.ComputeLimits)
 	out.PgBouncer = computeplan.PgBouncerSettings(ep.Bounds)
+	if limit := p.Limits.StorageQuotaBytes; limit > 0 {
+		const mib = 1 << 20
+		out.Settings["neon.max_cluster_size"] = strconv.FormatInt((limit+mib-1)/mib, 10)
+	}
 	if p.LogicalReplication {
 		out.Settings["wal_level"] = "logical"
 	}

@@ -45,6 +45,7 @@ type Project struct {
 	xxx_hidden_ProtectedChildPasswords bool                   `protobuf:"varint,12,opt,name=protected_child_passwords,json=protectedChildPasswords"`
 	xxx_hidden_MaintenanceWindow       *MaintenanceWindow     `protobuf:"bytes,13,opt,name=maintenance_window,json=maintenanceWindow"`
 	xxx_hidden_MaintenanceScheduledFor *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=maintenance_scheduled_for,json=maintenanceScheduledFor"`
+	xxx_hidden_StorageUsedBytes        int64                  `protobuf:"varint,15,opt,name=storage_used_bytes,json=storageUsedBytes"`
 	XXX_raceDetectHookData             protoimpl.RaceDetectHookData
 	XXX_presence                       [1]uint32
 	unknownFields                      protoimpl.UnknownFields
@@ -183,29 +184,36 @@ func (x *Project) GetMaintenanceScheduledFor() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Project) GetStorageUsedBytes() int64 {
+	if x != nil {
+		return x.xxx_hidden_StorageUsedBytes
+	}
+	return 0
+}
+
 func (x *Project) SetId(v string) {
 	x.xxx_hidden_Id = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 14)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 15)
 }
 
 func (x *Project) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 14)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 15)
 }
 
 func (x *Project) SetRegionId(v string) {
 	x.xxx_hidden_RegionId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 14)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 15)
 }
 
 func (x *Project) SetPgVersion(v int32) {
 	x.xxx_hidden_PgVersion = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 14)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 15)
 }
 
 func (x *Project) SetHistoryRetentionSeconds(v int64) {
 	x.xxx_hidden_HistoryRetentionSeconds = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 14)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 15)
 }
 
 func (x *Project) SetLimits(v *ProjectLimits) {
@@ -230,12 +238,12 @@ func (x *Project) SetDeleteTime(v *timestamppb.Timestamp) {
 
 func (x *Project) SetLogicalReplication(v bool) {
 	x.xxx_hidden_LogicalReplication = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 14)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 10, 15)
 }
 
 func (x *Project) SetProtectedChildPasswords(v bool) {
 	x.xxx_hidden_ProtectedChildPasswords = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 11, 14)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 11, 15)
 }
 
 func (x *Project) SetMaintenanceWindow(v *MaintenanceWindow) {
@@ -244,6 +252,11 @@ func (x *Project) SetMaintenanceWindow(v *MaintenanceWindow) {
 
 func (x *Project) SetMaintenanceScheduledFor(v *timestamppb.Timestamp) {
 	x.xxx_hidden_MaintenanceScheduledFor = v
+}
+
+func (x *Project) SetStorageUsedBytes(v int64) {
+	x.xxx_hidden_StorageUsedBytes = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 14, 15)
 }
 
 func (x *Project) HasId() bool {
@@ -344,6 +357,13 @@ func (x *Project) HasMaintenanceScheduledFor() bool {
 	return x.xxx_hidden_MaintenanceScheduledFor != nil
 }
 
+func (x *Project) HasStorageUsedBytes() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 14)
+}
+
 func (x *Project) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Id = nil
@@ -407,6 +427,11 @@ func (x *Project) ClearMaintenanceScheduledFor() {
 	x.xxx_hidden_MaintenanceScheduledFor = nil
 }
 
+func (x *Project) ClearStorageUsedBytes() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 14)
+	x.xxx_hidden_StorageUsedBytes = 0
+}
+
 type Project_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -441,6 +466,9 @@ type Project_builder struct {
 	// together with a maintenance.scheduled webhook; cleared once the
 	// restarts are scheduled or nothing needs them any more.
 	MaintenanceScheduledFor *timestamppb.Timestamp
+	// Output only. Latest metered storage usage across the project's
+	// timelines and snapshots, in bytes.
+	StorageUsedBytes *int64
 }
 
 func (b0 Project_builder) Build() *Project {
@@ -448,23 +476,23 @@ func (b0 Project_builder) Build() *Project {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Id != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 14)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 15)
 		x.xxx_hidden_Id = b.Id
 	}
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 14)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 15)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.RegionId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 14)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 15)
 		x.xxx_hidden_RegionId = b.RegionId
 	}
 	if b.PgVersion != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 14)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 15)
 		x.xxx_hidden_PgVersion = *b.PgVersion
 	}
 	if b.HistoryRetentionSeconds != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 14)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 15)
 		x.xxx_hidden_HistoryRetentionSeconds = *b.HistoryRetentionSeconds
 	}
 	x.xxx_hidden_Limits = b.Limits
@@ -473,15 +501,19 @@ func (b0 Project_builder) Build() *Project {
 	x.xxx_hidden_UpdateTime = b.UpdateTime
 	x.xxx_hidden_DeleteTime = b.DeleteTime
 	if b.LogicalReplication != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 14)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 15)
 		x.xxx_hidden_LogicalReplication = *b.LogicalReplication
 	}
 	if b.ProtectedChildPasswords != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 11, 14)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 11, 15)
 		x.xxx_hidden_ProtectedChildPasswords = *b.ProtectedChildPasswords
 	}
 	x.xxx_hidden_MaintenanceWindow = b.MaintenanceWindow
 	x.xxx_hidden_MaintenanceScheduledFor = b.MaintenanceScheduledFor
+	if b.StorageUsedBytes != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 14, 15)
+		x.xxx_hidden_StorageUsedBytes = *b.StorageUsedBytes
+	}
 	return m0
 }
 
@@ -3075,7 +3107,7 @@ var File_pigeon_project_v1_project_proto protoreflect.FileDescriptor
 
 const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\n" +
-	"\x1fpigeon/project/v1/project.proto\x12\x11pigeon.project.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dpigeon/access/v1/access.proto\x1a\x1dpigeon/branch/v1/branch.proto\x1a!pigeon/endpoint/v1/endpoint.proto\x1a#pigeon/operation/v1/operation.proto\"\xf0\x05\n" +
+	"\x1fpigeon/project/v1/project.proto\x12\x11pigeon.project.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dpigeon/access/v1/access.proto\x1a\x1dpigeon/branch/v1/branch.proto\x1a!pigeon/endpoint/v1/endpoint.proto\x1a#pigeon/operation/v1/operation.proto\"\x9e\x06\n" +
 	"\aProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
@@ -3095,7 +3127,8 @@ const file_pigeon_project_v1_project_proto_rawDesc = "" +
 	"\x13logical_replication\x18\v \x01(\bR\x12logicalReplication\x12:\n" +
 	"\x19protected_child_passwords\x18\f \x01(\bR\x17protectedChildPasswords\x12S\n" +
 	"\x12maintenance_window\x18\r \x01(\v2$.pigeon.project.v1.MaintenanceWindowR\x11maintenanceWindow\x12V\n" +
-	"\x19maintenance_scheduled_for\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\x17maintenanceScheduledFor\"\xd5\x01\n" +
+	"\x19maintenance_scheduled_for\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\x17maintenanceScheduledFor\x12,\n" +
+	"\x12storage_used_bytes\x18\x0f \x01(\x03R\x10storageUsedBytes\"\xd5\x01\n" +
 	"\x11MaintenanceWindow\x120\n" +
 	"\bweekdays\x18\x01 \x03(\x05B\x14\xbaH\x11\x92\x01\x0e\b\x01\x10\a\x18\x01\"\x06\x1a\x04\x18\a(\x01R\bweekdays\x12H\n" +
 	"\n" +

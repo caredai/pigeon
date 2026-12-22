@@ -34,11 +34,20 @@ CREATE TABLE projects (
     -- Start of the window in which maintenance restarts computes, set once
     -- notice was given.
     maintenance_scheduled_for timestamptz,
+    -- Authenticated caller that created the project (JWT principal; empty
+    -- for projects created with the static API key).
+    owner_principal           text        NOT NULL DEFAULT '',
+    -- Latest metered storage total across the project's timelines and
+    -- snapshots (bytes), updated by usage_aggregator for storage_quota_bytes
+    -- enforcement.
+    storage_used_bytes        bigint      NOT NULL DEFAULT 0 CHECK (storage_used_bytes >= 0),
     CONSTRAINT projects_purged_check CHECK (purged_at IS NULL OR deleted_at IS NOT NULL)
 );
 
 -- The purge sweep scans soft-deleted projects whose tenant still exists.
 CREATE INDEX projects_purge_idx ON projects (deleted_at) WHERE deleted_at IS NOT NULL AND purged_at IS NULL;
+-- Per-principal listing filters live/deleted projects by owner.
+CREATE INDEX projects_owner_idx ON projects (owner_principal, id) WHERE owner_principal <> '';
 
 -- Immutable storage objects. A branch points at its current timeline;
 -- restores create a new timeline and swap the pointer.

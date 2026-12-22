@@ -13,8 +13,8 @@ import (
 )
 
 const createProject = `-- name: CreateProject :exec
-INSERT INTO projects (id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, maintenance_window, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+INSERT INTO projects (id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, maintenance_window, owner_principal, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
 `
 
 type CreateProjectParams struct {
@@ -27,6 +27,7 @@ type CreateProjectParams struct {
 	Limits                  []byte
 	Defaults                []byte
 	MaintenanceWindow       []byte
+	OwnerPrincipal          string
 	CreatedAt               time.Time
 }
 
@@ -41,13 +42,14 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) er
 		arg.Limits,
 		arg.Defaults,
 		arg.MaintenanceWindow,
+		arg.OwnerPrincipal,
 		arg.CreatedAt,
 	)
 	return err
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords, maintenance_window, maintenance_scheduled_for FROM projects WHERE id = $1
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords, maintenance_window, maintenance_scheduled_for, owner_principal, storage_used_bytes FROM projects WHERE id = $1
 `
 
 func (q *Queries) GetProject(ctx context.Context, id uuid.UUID) (Project, error) {
@@ -70,12 +72,14 @@ func (q *Queries) GetProject(ctx context.Context, id uuid.UUID) (Project, error)
 		&i.ProtectedChildPasswords,
 		&i.MaintenanceWindow,
 		&i.MaintenanceScheduledFor,
+		&i.OwnerPrincipal,
+		&i.StorageUsedBytes,
 	)
 	return i, err
 }
 
 const getProjectByTenant = `-- name: GetProjectByTenant :one
-SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords, maintenance_window, maintenance_scheduled_for FROM projects WHERE tenant_id = $1
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords, maintenance_window, maintenance_scheduled_for, owner_principal, storage_used_bytes FROM projects WHERE tenant_id = $1
 `
 
 func (q *Queries) GetProjectByTenant(ctx context.Context, tenantID string) (Project, error) {
@@ -98,12 +102,14 @@ func (q *Queries) GetProjectByTenant(ctx context.Context, tenantID string) (Proj
 		&i.ProtectedChildPasswords,
 		&i.MaintenanceWindow,
 		&i.MaintenanceScheduledFor,
+		&i.OwnerPrincipal,
+		&i.StorageUsedBytes,
 	)
 	return i, err
 }
 
 const getProjectForUpdate = `-- name: GetProjectForUpdate :one
-SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords, maintenance_window, maintenance_scheduled_for FROM projects WHERE id = $1 FOR UPDATE
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords, maintenance_window, maintenance_scheduled_for, owner_principal, storage_used_bytes FROM projects WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetProjectForUpdate(ctx context.Context, id uuid.UUID) (Project, error) {
@@ -126,6 +132,8 @@ func (q *Queries) GetProjectForUpdate(ctx context.Context, id uuid.UUID) (Projec
 		&i.ProtectedChildPasswords,
 		&i.MaintenanceWindow,
 		&i.MaintenanceScheduledFor,
+		&i.OwnerPrincipal,
+		&i.StorageUsedBytes,
 	)
 	return i, err
 }
@@ -176,22 +184,30 @@ func (q *Queries) ListMaintenanceCandidates(ctx context.Context, arg ListMainten
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords, maintenance_window, maintenance_scheduled_for FROM projects
-WHERE id > $1 AND (deleted_at IS NULL OR $2::boolean)
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords, maintenance_window, maintenance_scheduled_for, owner_principal, storage_used_bytes FROM projects
+WHERE id > $1
+  AND (deleted_at IS NULL OR $2::boolean)
+  AND ($3::text = '' OR owner_principal = $3::text)
 ORDER BY id
-LIMIT $3
+LIMIT $4
 `
 
 type ListProjectsParams struct {
-	AfterID     uuid.UUID
-	ShowDeleted bool
-	PageSize    int32
+	AfterID        uuid.UUID
+	ShowDeleted    bool
+	OwnerPrincipal string
+	PageSize       int32
 }
 
 // Keyset pagination: pass the last id of the previous page, or the nil
 // UUID for the first page.
 func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]Project, error) {
-	rows, err := q.db.Query(ctx, listProjects, arg.AfterID, arg.ShowDeleted, arg.PageSize)
+	rows, err := q.db.Query(ctx, listProjects,
+		arg.AfterID,
+		arg.ShowDeleted,
+		arg.OwnerPrincipal,
+		arg.PageSize,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -216,6 +232,8 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]P
 			&i.ProtectedChildPasswords,
 			&i.MaintenanceWindow,
 			&i.MaintenanceScheduledFor,
+			&i.OwnerPrincipal,
+			&i.StorageUsedBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -228,7 +246,7 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]P
 }
 
 const listProjectsToPurge = `-- name: ListProjectsToPurge :many
-SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords, maintenance_window, maintenance_scheduled_for FROM projects
+SELECT id, name, region_id, tenant_id, pg_version, history_retention_seconds, limits, defaults, created_at, updated_at, deleted_at, purged_at, logical_replication, protected_child_passwords, maintenance_window, maintenance_scheduled_for, owner_principal, storage_used_bytes FROM projects
 WHERE deleted_at < $1 AND purged_at IS NULL
 ORDER BY deleted_at
 LIMIT $2
@@ -265,6 +283,8 @@ func (q *Queries) ListProjectsToPurge(ctx context.Context, arg ListProjectsToPur
 			&i.ProtectedChildPasswords,
 			&i.MaintenanceWindow,
 			&i.MaintenanceScheduledFor,
+			&i.OwnerPrincipal,
+			&i.StorageUsedBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -412,6 +432,21 @@ func (q *Queries) SetMaintenanceScheduledFor(ctx context.Context, arg SetMainten
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setProjectStorageUsed = `-- name: SetProjectStorageUsed :exec
+UPDATE projects SET storage_used_bytes = $1
+WHERE id = $2
+`
+
+type SetProjectStorageUsedParams struct {
+	StorageUsedBytes int64
+	ID               uuid.UUID
+}
+
+func (q *Queries) SetProjectStorageUsed(ctx context.Context, arg SetProjectStorageUsedParams) error {
+	_, err := q.db.Exec(ctx, setProjectStorageUsed, arg.StorageUsedBytes, arg.ID)
+	return err
 }
 
 const softDeleteProject = `-- name: SoftDeleteProject :execrows

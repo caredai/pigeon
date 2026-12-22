@@ -3,13 +3,17 @@ package app
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"sync"
 	"time"
 
+	"github.com/caredai/pigeon/apps/server/internal/api"
 	"github.com/caredai/pigeon/libs/crypto"
 )
 
@@ -37,7 +41,10 @@ type APIConfig struct {
 	// ClientAuthVerifyIfGiven; the latter lets break-glass callers with
 	// the API key connect without a certificate.
 	ClientAuth string
-	JWT        JWTConfig
+	// EnforcePrincipalAuth restricts each JWT principal to projects it
+	// created; the static API key remains admin/break-glass.
+	EnforcePrincipalAuth bool
+	JWT                  JWTConfig
 }
 
 // JWTConfig accepts short-lived JWTs of an upstream platform as bearer
@@ -57,9 +64,23 @@ type JWTConfig struct {
 	// RequireCertBinding rejects tokens not bound to the client
 	// certificate (RFC 8705 cnf."x5t#S256"); it needs ClientCAFile.
 	RequireCertBinding bool
+	// IssuersFile, if set, points to a JSON array of additional issuer
+	// configurations (multi-issuer platform JWT support).
+	IssuersFile string
 }
 
-func (j JWTConfig) enabled() bool { return j.JWKSURL != "" || j.JWKSFile != "" }
+// JWTIssuerFileEntry is one entry in the JSON array of JWTConfig.IssuersFile.
+type JWTIssuerFileEntry struct {
+	JWKSURL            string `json:"jwks_url"`
+	JWKSFile           string `json:"jwks_file"`
+	Issuer             string `json:"issuer"`
+	Audience           string `json:"audience"`
+	MaxTTL             string `json:"max_ttl"`
+	RefreshInterval    string `json:"refresh_interval"`
+	RequireCertBinding bool   `json:"require_cert_binding"`
+}
+
+func (j JWTConfig) enabled() bool { return j.JWKSURL != "" || j.JWKSFile != "" || j.IssuersFile != "" }
 
 // maxJWTTTL caps JWTConfig.MaxTTL: platform tokens are meant to be short.
 const maxJWTTTL = 24 * time.Hour
@@ -96,22 +117,24 @@ func (c *Config) validateAPI() []error {
 		}
 		return errs
 	}
-	if j.JWKSURL != "" && j.JWKSFile != "" {
-		errs = append(errs, errors.New("set one of --jwt-jwks-url and --jwt-jwks-file"))
-	}
-	if j.JWKSURL != "" {
-		if u, err := url.Parse(j.JWKSURL); err != nil || u.Scheme != "https" || u.Host == "" {
-			errs = append(errs, fmt.Errorf("JWKS URL (--jwt-jwks-url) %q must be an https URL", j.JWKSURL))
+	if j.JWKSURL != "" || j.JWKSFile != "" {
+		if j.JWKSURL != "" && j.JWKSFile != "" {
+			errs = append(errs, errors.New("set one of --jwt-jwks-url and --jwt-jwks-file"))
 		}
-	}
-	if j.Issuer == "" || j.Audience == "" {
-		errs = append(errs, errors.New("JWT issuer (--jwt-issuer) and audience (--jwt-audience) are required with a JWKS"))
-	}
-	if j.MaxTTL <= 0 || j.MaxTTL > maxJWTTTL {
-		errs = append(errs, fmt.Errorf("JWT max TTL %s must be positive and at most %s", j.MaxTTL, maxJWTTTL))
-	}
-	if j.RefreshInterval < minJWKSRefresh {
-		errs = append(errs, fmt.Errorf("JWKS refresh interval %s must be at least %s", j.RefreshInterval, minJWKSRefresh))
+		if j.JWKSURL != "" {
+			if u, err := url.Parse(j.JWKSURL); err != nil || u.Scheme != "https" || u.Host == "" {
+				errs = append(errs, fmt.Errorf("JWKS URL (--jwt-jwks-url) %q must be an https URL", j.JWKSURL))
+			}
+		}
+		if j.Issuer == "" || j.Audience == "" {
+			errs = append(errs, errors.New("JWT issuer (--jwt-issuer) and audience (--jwt-audience) are required with a JWKS"))
+		}
+		if j.MaxTTL <= 0 || j.MaxTTL > maxJWTTTL {
+			errs = append(errs, fmt.Errorf("JWT max TTL %s must be positive and at most %s", j.MaxTTL, maxJWTTTL))
+		}
+		if j.RefreshInterval < minJWKSRefresh {
+			errs = append(errs, fmt.Errorf("JWKS refresh interval %s must be at least %s", j.RefreshInterval, minJWKSRefresh))
+		}
 	}
 	if j.RequireCertBinding && a.ClientCAFile == "" {
 		errs = append(errs, errors.New("--jwt-require-cert-binding needs client certificates (--api-client-ca-file)"))
@@ -119,20 +142,73 @@ func (c *Config) validateAPI() []error {
 	return errs
 }
 
+func loadIssuerEntries(path string, defaults JWTConfig) ([]JWTConfig, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("JWT issuers file %s: %w", path, err)
+	}
+	var entries []JWTIssuerFileEntry
+	if err := json.Unmarshal(b, &entries); err != nil {
+		return nil, fmt.Errorf("JWT issuers file %s: %w", path, err)
+	}
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("JWT issuers file %s: empty issuer list", path)
+	}
+	out := make([]JWTConfig, 0, len(entries))
+	for i, e := range entries {
+		jc := JWTConfig{
+			JWKSURL:            e.JWKSURL,
+			JWKSFile:           e.JWKSFile,
+			Issuer:             e.Issuer,
+			Audience:           e.Audience,
+			MaxTTL:             defaults.MaxTTL,
+			RefreshInterval:    defaults.RefreshInterval,
+			RequireCertBinding: e.RequireCertBinding || defaults.RequireCertBinding,
+		}
+		if e.MaxTTL != "" {
+			d, err := time.ParseDuration(e.MaxTTL)
+			if err != nil {
+				return nil, fmt.Errorf("JWT issuers file %s[%d] max_ttl: %w", path, i, err)
+			}
+			jc.MaxTTL = d
+		}
+		if e.RefreshInterval != "" {
+			d, err := time.ParseDuration(e.RefreshInterval)
+			if err != nil {
+				return nil, fmt.Errorf("JWT issuers file %s[%d] refresh_interval: %w", path, i, err)
+			}
+			jc.RefreshInterval = d
+		}
+		if (jc.JWKSURL == "") == (jc.JWKSFile == "") {
+			return nil, fmt.Errorf("JWT issuers file %s[%d]: set exactly one of jwks_url and jwks_file", path, i)
+		}
+		if jc.JWKSURL != "" {
+			if u, err := url.Parse(jc.JWKSURL); err != nil || u.Scheme != "https" || u.Host == "" {
+				return nil, fmt.Errorf("JWT issuers file %s[%d]: jwks_url %q must be https", path, i, jc.JWKSURL)
+			}
+		}
+		if jc.Issuer == "" || jc.Audience == "" {
+			return nil, fmt.Errorf("JWT issuers file %s[%d]: issuer and audience are required", path, i)
+		}
+		if jc.MaxTTL <= 0 || jc.MaxTTL > maxJWTTTL {
+			return nil, fmt.Errorf("JWT issuers file %s[%d]: max_ttl %s out of range", path, i, jc.MaxTTL)
+		}
+		if jc.RefreshInterval < minJWKSRefresh {
+			return nil, fmt.Errorf("JWT issuers file %s[%d]: refresh_interval %s below %s", path, i, jc.RefreshInterval, minJWKSRefresh)
+		}
+		out = append(out, jc)
+	}
+	return out, nil
+}
+
 // jwksTimeout bounds one JWKS fetch.
 const jwksTimeout = 10 * time.Second
 
-// platformVerifier builds the JWT verifier and fetches the JWKS once. A
-// JWKS file that cannot be read or parsed stops the start; a JWKS URL that
-// fails is only logged, so the hooks still come up, and every later token
-// with an unknown kid tries again. It returns the periodic refresh to run
-// in the background.
-func platformVerifier(ctx context.Context, cfg Config, log *slog.Logger) (*crypto.PlatformVerifier, func(context.Context), error) {
-	j := cfg.API.JWT
+func buildSingleVerifier(ctx context.Context, regionID string, j JWTConfig, log *slog.Logger) (*crypto.PlatformVerifier, func(context.Context), error) {
 	keys := &crypto.JWKSCache{
 		RefreshInterval: j.RefreshInterval,
 		OnError: func(err error) {
-			log.Warn("api: JWKS refresh failed; keeping the keys", "error", err)
+			log.Warn("api: JWKS refresh failed; keeping the keys", "issuer", j.Issuer, "error", err)
 		},
 	}
 	if j.JWKSFile != "" {
@@ -149,11 +225,62 @@ func platformVerifier(ctx context.Context, cfg Config, log *slog.Logger) (*crypt
 		Keys:               keys,
 		Issuer:             j.Issuer,
 		Audience:           j.Audience,
-		RegionID:           cfg.RegionID,
+		RegionID:           regionID,
 		MaxLifetime:        j.MaxTTL,
 		RequireCertBinding: j.RequireCertBinding,
 	}
 	return v, keys.Run, nil
+}
+
+// platformVerifier builds the JWT verifier (single-issuer or multi-issuer)
+// and fetches every JWKS once. It returns the periodic refresh runner.
+func platformVerifier(ctx context.Context, cfg Config, log *slog.Logger) (api.TokenVerifier, func(context.Context), error) {
+	j := cfg.API.JWT
+	var configs []JWTConfig
+	if j.JWKSURL != "" || j.JWKSFile != "" {
+		configs = append(configs, j)
+	}
+	if j.IssuersFile != "" {
+		extra, err := loadIssuerEntries(j.IssuersFile, j)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, ec := range extra {
+			if ec.RequireCertBinding && cfg.API.ClientCAFile == "" {
+				return nil, nil, fmt.Errorf("JWT issuer %q requires client certificates (--api-client-ca-file)", ec.Issuer)
+			}
+		}
+		configs = append(configs, extra...)
+	}
+	if len(configs) == 1 {
+		return buildSingleVerifier(ctx, cfg.RegionID, configs[0], log)
+	}
+	verifiers := make([]*crypto.PlatformVerifier, 0, len(configs))
+	runners := make([]func(context.Context), 0, len(configs))
+	for _, jc := range configs {
+		v, run, err := buildSingleVerifier(ctx, cfg.RegionID, jc, log)
+		if err != nil {
+			return nil, nil, err
+		}
+		verifiers = append(verifiers, v)
+		runners = append(runners, run)
+	}
+	multi, err := crypto.NewMultiPlatformVerifier(verifiers...)
+	if err != nil {
+		return nil, nil, err
+	}
+	runAll := func(ctx context.Context) {
+		var wg sync.WaitGroup
+		for _, r := range runners {
+			wg.Add(1)
+			go func(fn func(context.Context)) {
+				defer wg.Done()
+				fn(ctx)
+			}(r)
+		}
+		wg.Wait()
+	}
+	return multi, runAll, nil
 }
 
 // apiTLS returns the TLS configuration of the API listener, or nil

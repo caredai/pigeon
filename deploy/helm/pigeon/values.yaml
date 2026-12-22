@@ -160,6 +160,14 @@ api:
     # Require RFC 8705 binding to the client certificate (cnf "x5t#S256");
     # needs tls.clientCA.
     requireCertBinding: false
+    # Optional ConfigMap holding a JSON array of additional trusted JWT
+    # issuers (--jwt-issuers-file) for multi-issuer deployments.
+    issuersConfigMap:
+      name: ""
+      key: issuers.json
+  # Restrict each JWT principal to projects it created (static API key
+  # bypasses this check).
+  enforcePrincipalAuth: false
   ingress:
     enabled: false
     className: ""

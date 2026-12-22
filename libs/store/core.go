@@ -287,6 +287,8 @@ func toProject(r db.Project) (core.Project, error) {
 		ProtectedChildPasswords: r.ProtectedChildPasswords,
 		MaintenanceWindow:       window,
 		MaintenanceScheduledFor: utcPtr(r.MaintenanceScheduledFor),
+		OwnerPrincipal:          r.OwnerPrincipal,
+		StorageUsedBytes:        r.StorageUsedBytes,
 	}, nil
 }
 
@@ -311,7 +313,7 @@ func (t *Tx) CreateProject(ctx context.Context, p *core.Project) error {
 	return mapErr(t.q.CreateProject(ctx, db.CreateProjectParams{
 		ID: id, Name: p.Name, RegionID: p.RegionID, TenantID: p.TenantID.String(), PgVersion: int32(p.PgVersion),
 		HistoryRetentionSeconds: seconds(p.HistoryRetention), Limits: limits, Defaults: defaults,
-		MaintenanceWindow: window, CreatedAt: p.CreatedAt,
+		MaintenanceWindow: window, OwnerPrincipal: p.OwnerPrincipal, CreatedAt: p.CreatedAt,
 	}), "create project %s", p.ID)
 }
 
@@ -350,7 +352,9 @@ func (t *Tx) ListProjects(ctx context.Context, p core.ListProjectsParams) ([]cor
 			return nil, fmt.Errorf("store: page token: %w", core.ErrInvalidArgument)
 		}
 	}
-	rows, err := t.q.ListProjects(ctx, db.ListProjectsParams{AfterID: after, ShowDeleted: p.ShowDeleted, PageSize: int32(p.Limit)})
+	rows, err := t.q.ListProjects(ctx, db.ListProjectsParams{
+		AfterID: after, ShowDeleted: p.ShowDeleted, OwnerPrincipal: p.OwnerPrincipal, PageSize: int32(p.Limit),
+	})
 	if err != nil {
 		return nil, mapErr(err, "list projects")
 	}
@@ -403,6 +407,18 @@ func (t *Tx) SetMaintenanceScheduledFor(ctx context.Context, projectID string, a
 	}
 	n, err := t.q.SetMaintenanceScheduledFor(ctx, db.SetMaintenanceScheduledForParams{ScheduledFor: at, ID: id})
 	return affected(n, err, "set maintenance of project %s", projectID)
+}
+
+// SetProjectStorageUsed implements core.Tx.
+func (t *Tx) SetProjectStorageUsed(ctx context.Context, projectID string, usedBytes int64) error {
+	id, err := parseID("project", projectID)
+	if err != nil {
+		return nil
+	}
+	return mapErr(t.q.SetProjectStorageUsed(ctx, db.SetProjectStorageUsedParams{
+		StorageUsedBytes: usedBytes,
+		ID:               id,
+	}), "set storage used of project %s", projectID)
 }
 
 // ListMaintenanceCandidates implements core.Tx.

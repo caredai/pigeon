@@ -78,6 +78,12 @@ type Project struct {
 	// maintenance will restart computes, once it has given notice; nil
 	// when none is scheduled.
 	MaintenanceScheduledFor *time.Time
+	// OwnerPrincipal is the authenticated caller that created the project
+	// (JWT principal; empty when created with the static API key).
+	OwnerPrincipal string
+	// StorageUsedBytes is the latest metered storage total across the
+	// project's timelines and snapshots.
+	StorageUsedBytes int64
 }
 
 // IsDeleted reports whether the project was soft-deleted.
@@ -85,6 +91,15 @@ func (p *Project) IsDeleted() bool { return p.DeletedAt != nil }
 
 // IsPurged reports whether the project's tenant was deleted from storage.
 func (p *Project) IsPurged() bool { return p.PurgedAt != nil }
+
+// CheckStorageQuota returns ErrLimitExceeded if the project has a storage
+// quota and its latest metered usage has reached or exceeded it.
+func (p *Project) CheckStorageQuota() error {
+	if p.Limits.StorageQuotaBytes > 0 && p.StorageUsedBytes >= p.Limits.StorageQuotaBytes {
+		return limitf("project %s storage quota exceeded (%d >= %d bytes)", p.ID, p.StorageUsedBytes, p.Limits.StorageQuotaBytes)
+	}
+	return nil
+}
 
 // Recoverable reports whether a soft-deleted project can still be restored
 // at now.

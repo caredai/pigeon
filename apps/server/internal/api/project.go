@@ -15,6 +15,10 @@ func (s projectServer) CreateProject(ctx context.Context, req *projectv1.CreateP
 	if err != nil {
 		return nil, err
 	}
+	owner := ""
+	if p := callerPrincipal(ctx); p != "" && p != apiKeyPrincipal {
+		owner = p
+	}
 	res, err := s.svc.CreateProject(ctx, idempotency(ctx), control.CreateProjectInput{
 		Name:             req.GetName(),
 		PgVersion:        int(req.GetPgVersion()),
@@ -26,6 +30,7 @@ func (s projectServer) CreateProject(ctx context.Context, req *projectv1.CreateP
 		RoleName:         req.GetRoleName(),
 
 		MaintenanceWindow: window,
+		OwnerPrincipal:    owner,
 	})
 	if err != nil {
 		return nil, err
@@ -73,8 +78,14 @@ func (s projectServer) ListProjects(ctx context.Context, req *projectv1.ListProj
 	if err != nil {
 		return nil, err
 	}
+	owner := ""
+	if s.enforcePrincipalAuth {
+		if p := callerPrincipal(ctx); p != "" && p != apiKeyPrincipal {
+			owner = p
+		}
+	}
 	ps, err := s.svc.ListProjects(ctx, control.ListProjectsParams{
-		AfterID: after, PageSize: int(req.GetPageSize()), ShowDeleted: req.GetShowDeleted(),
+		AfterID: after, PageSize: int(req.GetPageSize()), ShowDeleted: req.GetShowDeleted(), OwnerPrincipal: owner,
 	})
 	if err != nil {
 		return nil, err

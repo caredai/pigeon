@@ -93,6 +93,9 @@ func (s *Service) CreateSnapshot(ctx context.Context, idem Idempotency, in Creat
 		if err != nil {
 			return SnapshotResult{}, err
 		}
+		if err := p.CheckStorageQuota(); err != nil {
+			return SnapshotResult{}, err
+		}
 		b, err := projectBranch(ctx, tx, p.ID, in.BranchID)
 		if err != nil {
 			return SnapshotResult{}, err

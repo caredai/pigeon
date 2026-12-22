@@ -400,7 +400,8 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			return nil, err
 		}
 		acfg := api.Config{
-			Service: svc, Token: cfg.APIToken, ProxyDomain: cfg.ProxyDomain, Log: log,
+			Service: svc, Token: cfg.APIToken, EnforcePrincipalAuth: cfg.API.EnforcePrincipalAuth,
+			ProxyDomain: cfg.ProxyDomain, Log: log,
 			Interceptors: []connect.Interceptor{otelInterceptor},
 		}
 		if cfg.DataAPI.enabled() {

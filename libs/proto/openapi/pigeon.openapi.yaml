@@ -2475,6 +2475,13 @@ components:
              together with a maintenance.scheduled webhook; cleared once the
              restarts are scheduled or nothing needs them any more.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        storageUsedBytes:
+          type: string
+          title: storage_used_bytes
+          format: int64
+          description: |-
+            Output only. Latest metered storage usage across the project's
+             timelines and snapshots, in bytes.
       title: Project
       additionalProperties: false
       description: |-

@@ -102,6 +102,7 @@ func projectToProto(p *core.Project) *projectv1.Project {
 	if p.MaintenanceScheduledFor != nil {
 		out.SetMaintenanceScheduledFor(timestamp(*p.MaintenanceScheduledFor))
 	}
+	out.SetStorageUsedBytes(p.StorageUsedBytes)
 	return out
 }
 

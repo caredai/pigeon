@@ -424,7 +424,11 @@ func (tx *Tx) LockProject(ctx context.Context, id string) (core.Project, error) 
 // ListProjects implements core.Tx.
 func (tx *Tx) ListProjects(_ context.Context, p core.ListProjectsParams) ([]core.Project, error) {
 	out := sortedByID(tx.st.projects,
-		func(v core.Project) bool { return v.ID > p.AfterID && (p.ShowDeleted || !v.IsDeleted()) },
+		func(v core.Project) bool {
+			return v.ID > p.AfterID &&
+				(p.ShowDeleted || !v.IsDeleted()) &&
+				(p.OwnerPrincipal == "" || v.OwnerPrincipal == p.OwnerPrincipal)
+		},
 		func(v core.Project) string { return v.ID })
 	if p.Limit > 0 && len(out) > p.Limit {
 		out = out[:p.Limit]
@@ -459,6 +463,20 @@ func (tx *Tx) SetMaintenanceScheduledFor(_ context.Context, projectID string, at
 		return notFound("project", projectID)
 	}
 	cur.MaintenanceScheduledFor = at
+	tx.st.projects[projectID] = cur
+	return nil
+}
+
+// SetProjectStorageUsed implements core.Tx.
+func (tx *Tx) SetProjectStorageUsed(_ context.Context, projectID string, usedBytes int64) error {
+	if err := tx.write(); err != nil {
+		return err
+	}
+	cur, ok := tx.st.projects[projectID]
+	if !ok {
+		return nil
+	}
+	cur.StorageUsedBytes = usedBytes
 	tx.st.projects[projectID] = cur
 	return nil
 }

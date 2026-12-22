@@ -86,6 +86,9 @@ func (s *Service) RestoreBranch(ctx context.Context, idem Idempotency, in Restor
 		if err != nil {
 			return BranchResult{}, err
 		}
+		if err := p.CheckStorageQuota(); err != nil {
+			return BranchResult{}, err
+		}
 		b, err := projectBranch(ctx, tx, p.ID, in.BranchID)
 		if err != nil {
 			return BranchResult{}, err

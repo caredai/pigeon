@@ -42,6 +42,10 @@ type Config struct {
 	// JWT, if set, accepts platform JWTs as bearer tokens. At least one of
 	// Token and JWT is required; the API key is checked first.
 	JWT TokenVerifier
+	// EnforcePrincipalAuth restricts each JWT principal to projects it
+	// created (ListProjects filters by owner, project-scoped RPCs check
+	// ownership). The static API key bypasses this check.
+	EnforcePrincipalAuth bool
 	// ProxyDomain is the domain clients reach the proxy under; endpoint
 	// hostnames are "<endpoint_id>[-pooler].<ProxyDomain>". Without it,
 	// CreateProject returns no connection URIs.
@@ -63,8 +67,9 @@ type Handler struct {
 	proxyDomain string
 	advisors    DataAPIAdvisors
 	// capabilities is GetCapabilities' answer.
-	capabilities *capabilityv1.Capabilities
-	log          *slog.Logger
+	capabilities         *capabilityv1.Capabilities
+	enforcePrincipalAuth bool
+	log                  *slog.Logger
 	opts         []connect.HandlerOption
 	// routes maps mux patterns to the Connect handlers and the REST
 	// transcoder.
@@ -86,13 +91,16 @@ func New(cfg Config) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &Handler{svc: cfg.Service, proxyDomain: cfg.ProxyDomain, advisors: cfg.DataAPIAdvisors, capabilities: cfg.Capabilities, log: cfg.Log}
-	// Order: the caller's, then authenticate, then validate, then map
-	// errors from the handler (the two before already return Connect
-	// errors).
+	h := &Handler{
+		svc: cfg.Service, proxyDomain: cfg.ProxyDomain, advisors: cfg.DataAPIAdvisors,
+		capabilities: cfg.Capabilities, enforcePrincipalAuth: cfg.EnforcePrincipalAuth, log: cfg.Log,
+	}
+	// Order: the caller's, then authenticate, then validate, then authorize
+	// project ownership, then map errors from the handler.
 	interceptors := slices.Concat(cfg.Interceptors, []connect.Interceptor{
 		authInterceptor(cfg.Token, cfg.JWT, cfg.Log),
 		validateInterceptor(v),
+		principalAuthzInterceptor(cfg.EnforcePrincipalAuth, cfg.Service, cfg.Log),
 		errorInterceptor(cfg.Log),
 	})
 	h.opts = []connect.HandlerOption{connect.WithInterceptors(interceptors...)}

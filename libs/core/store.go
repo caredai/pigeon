@@ -25,6 +25,10 @@ var ErrFailedPrecondition = errors.New("failed precondition")
 // ALREADY_EXISTS.
 var ErrAlreadyExists = errors.New("already exists")
 
+// ErrPermissionDenied means the authenticated caller is not allowed to
+// access the requested resource. The API layer maps it to PERMISSION_DENIED.
+var ErrPermissionDenied = errors.New("permission denied")
+
 // Store is the metadata store port. All access goes through a transaction:
 // a business write, the Operations it triggers, the jobs that execute them
 // (see Jobs) and the idempotency record commit or roll back together
@@ -61,6 +65,9 @@ type Tx interface {
 	// SetMaintenanceScheduledFor sets or, with nil, clears a live
 	// project's MaintenanceScheduledFor. It leaves UpdatedAt alone.
 	SetMaintenanceScheduledFor(ctx context.Context, projectID string, at *time.Time) error
+	// SetProjectStorageUsed records the latest metered storage total
+	// (bytes) for projectID. Missing projects are ignored (no error).
+	SetProjectStorageUsed(ctx context.Context, projectID string, usedBytes int64) error
 	// ListMaintenanceCandidates returns the IDs of up to f.Limit live
 	// projects, in ID order, that have maintenance scheduled or a live
 	// active endpoint of at most f.MaxCU whose ImageVersion differs from
@@ -405,6 +412,8 @@ type ListProjectsParams struct {
 	AfterID     string
 	Limit       int
 	ShowDeleted bool
+	// OwnerPrincipal, when non-empty, returns only projects owned by it.
+	OwnerPrincipal string
 }
 
 // BranchCounts are the counts ProjectLimits caps.

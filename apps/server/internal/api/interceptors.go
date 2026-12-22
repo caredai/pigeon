@@ -86,6 +86,40 @@ func validateInterceptor(v protovalidate.Validator) connect.UnaryInterceptorFunc
 	}
 }
 
+type projectScoped interface {
+	GetProjectId() string
+}
+
+// principalAuthzInterceptor enforces per-principal project isolation when
+// enabled: any project-scoped RPC called by a JWT principal (not the static
+// API key) must target a project owned by that principal.
+func principalAuthzInterceptor(enforce bool, svc *control.Service, log *slog.Logger) connect.UnaryInterceptorFunc {
+	return func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			if !enforce {
+				return next(ctx, req)
+			}
+			p := callerPrincipal(ctx)
+			if p == "" || p == apiKeyPrincipal {
+				return next(ctx, req)
+			}
+			if ps, ok := req.Any().(projectScoped); ok {
+				if pid := ps.GetProjectId(); pid != "" {
+					if err := svc.AuthorizeProject(ctx, pid, p); err != nil {
+						return nil, toConnectError(ctx, log, req.Spec().Procedure, err)
+					}
+				}
+			}
+			return next(ctx, req)
+		}
+	}
+}
+
+func callerPrincipal(ctx context.Context) string {
+	p, _ := ctx.Value(principalKey{}).(string)
+	return p
+}
+
 // errorInterceptor maps the handlers' errors to Connect codes.
 func errorInterceptor(log *slog.Logger) connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
@@ -112,6 +146,8 @@ func toConnectError(ctx context.Context, log *slog.Logger, procedure string, err
 		code = connect.CodeInvalidArgument
 	case errors.Is(err, core.ErrNotFound):
 		code = connect.CodeNotFound
+	case errors.Is(err, core.ErrPermissionDenied):
+		code = connect.CodePermissionDenied
 	case errors.Is(err, core.ErrAlreadyExists):
 		code = connect.CodeAlreadyExists
 	case errors.Is(err, control.ErrLocked):

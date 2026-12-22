@@ -120,15 +120,25 @@ what the chart derives, then .Values.config, then .Values.<role>.config.
 {{- $_ := set $flags "api-client-auth" $tls.clientCA.clientAuth -}}
 {{- end -}}
 {{- end -}}
+{{- if $v.api.enforcePrincipalAuth -}}
+{{- $_ := set $flags "api-enforce-principal-auth" "true" -}}
+{{- end -}}
 {{- $jwt := $v.api.jwt -}}
 {{- if $jwt.enabled -}}
+{{- if or $jwt.jwksConfigMap.name $jwt.jwksUrl -}}
 {{- if $jwt.jwksConfigMap.name -}}
 {{- $_ := set $flags "jwt-jwks-file" (printf "/etc/pigeon/jwks/%s" $jwt.jwksConfigMap.key) -}}
 {{- else -}}
-{{- $_ := set $flags "jwt-jwks-url" (required "api.jwt.jwksUrl or api.jwt.jwksConfigMap.name is required with api.jwt.enabled" $jwt.jwksUrl) -}}
+{{- $_ := set $flags "jwt-jwks-url" $jwt.jwksUrl -}}
 {{- end -}}
-{{- $_ := set $flags "jwt-issuer" (required "api.jwt.issuer is required with api.jwt.enabled" $jwt.issuer) -}}
-{{- $_ := set $flags "jwt-audience" (required "api.jwt.audience is required with api.jwt.enabled" $jwt.audience) -}}
+{{- $_ := set $flags "jwt-issuer" (required "api.jwt.issuer is required with api.jwt.jwksUrl/jwksConfigMap" $jwt.issuer) -}}
+{{- $_ := set $flags "jwt-audience" (required "api.jwt.audience is required with api.jwt.jwksUrl/jwksConfigMap" $jwt.audience) -}}
+{{- else if not $jwt.issuersConfigMap.name -}}
+{{- fail "api.jwt.jwksUrl, api.jwt.jwksConfigMap.name, or api.jwt.issuersConfigMap.name is required with api.jwt.enabled" -}}
+{{- end -}}
+{{- if $jwt.issuersConfigMap.name -}}
+{{- $_ := set $flags "jwt-issuers-file" (printf "/etc/pigeon/jwt-issuers/%s" $jwt.issuersConfigMap.key) -}}
+{{- end -}}
 {{- $_ := set $flags "jwt-max-ttl" $jwt.maxTTL -}}
 {{- $_ := set $flags "jwt-jwks-refresh-interval" $jwt.refreshInterval -}}
 {{- if $jwt.requireCertBinding -}}

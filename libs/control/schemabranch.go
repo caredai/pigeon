@@ -168,6 +168,9 @@ func applySchemaOnly(ctx context.Context, tx core.Tx, cfg *ComputeConfig) error 
 		return nil
 	}
 	if limit := cfg.Project.Limits.MaxSchemaOnlyBranchBytes; limit > 0 {
+		if q := cfg.Project.Limits.StorageQuotaBytes; q > 0 && q < limit {
+			limit = q
+		}
 		const mib = 1 << 20
 		cfg.Settings["neon.max_cluster_size"] = strconv.FormatInt((limit+mib-1)/mib, 10)
 	}

@@ -3,12 +3,14 @@ package app
 import (
 	"slices"
 	"testing"
+
+	"github.com/caredai/pigeon/libs/neon/computespec"
 )
 
 func TestCapabilities(t *testing.T) {
 	cfg := Config{PreloadLibraries: []string{"pg_stat_statements", "pg_cron"}}
 	cfg.DataAPI.URL = "https://data.example.test"
-	caps, err := capabilities(&cfg)
+	caps, err := capabilities(&cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,5 +49,39 @@ func TestCapabilities(t *testing.T) {
 	f := caps.GetFeatures()
 	if !f.GetDataApi() || !f.GetAnonymizedBranches() || f.GetTimeTravel() || f.GetTelemetryExport() || f.GetRemoteExtensions() {
 		t.Errorf("features %v", f)
+	}
+
+	// With a remote extension index, remote extensions are merged and marked remote.
+	cfg.RemoteExtensions.BaseURL = "https://pigeon-assets.cared.dev/extensions"
+	rx := &computespec.RemoteExtSpec{
+		PublicExtensions: []string{"anon", "my_remote_ext"},
+		ExtensionData: map[string]computespec.ExtensionData{
+			"anon": {
+				ArchivePath: "build/amd64/v19/extensions/anon.tar.zst",
+				ControlData: map[string]string{
+					"anon.control": "default_version = '3.4.0'\ntrusted = true\n",
+				},
+			},
+			"my_remote_ext": {
+				ArchivePath: "build/amd64/v19/extensions/my_remote_ext.tar.zst",
+				ControlData: map[string]string{
+					"my_remote_ext.control": "default_version = '0.9.0'\ncomment = 'On-demand extension'\ntrusted = true\n",
+				},
+			},
+		},
+	}
+	capsRemote, err := capabilities(&cfg, rx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !capsRemote.GetFeatures().GetRemoteExtensions() {
+		t.Error("features.remote_extensions should be true")
+	}
+	remoteFlags := map[string]bool{}
+	for _, e := range capsRemote.GetPostgresVersions()[0].GetExtensions() {
+		remoteFlags[e.GetName()] = e.GetRemote()
+	}
+	if !remoteFlags["anon"] || !remoteFlags["my_remote_ext"] || remoteFlags["vector"] {
+		t.Errorf("remote flags: anon=%v my_remote_ext=%v vector=%v", remoteFlags["anon"], remoteFlags["my_remote_ext"], remoteFlags["vector"])
 	}
 }

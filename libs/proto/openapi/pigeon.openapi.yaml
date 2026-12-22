@@ -1537,6 +1537,12 @@ components:
           description: |-
             Neon marks the extension unstable: a session creates it only after
              SET neon.allow_unstable_extensions = 'true'.
+        remote:
+          type: boolean
+          title: remote
+          description: |-
+            True when computes download this extension on demand from the
+             remote extension repository instead of carrying it in the image.
       title: Extension
       additionalProperties: false
     pigeon.capability.v1.Features:

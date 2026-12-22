@@ -409,6 +409,7 @@ type Extension struct {
 	xxx_hidden_Requires       []string               `protobuf:"bytes,4,rep,name=requires"`
 	xxx_hidden_PreloadLibrary *string                `protobuf:"bytes,5,opt,name=preload_library,json=preloadLibrary"`
 	xxx_hidden_Unstable       bool                   `protobuf:"varint,6,opt,name=unstable"`
+	xxx_hidden_Remote         bool                   `protobuf:"varint,7,opt,name=remote"`
 	XXX_raceDetectHookData    protoimpl.RaceDetectHookData
 	XXX_presence              [1]uint32
 	unknownFields             protoimpl.UnknownFields
@@ -494,19 +495,26 @@ func (x *Extension) GetUnstable() bool {
 	return false
 }
 
+func (x *Extension) GetRemote() bool {
+	if x != nil {
+		return x.xxx_hidden_Remote
+	}
+	return false
+}
+
 func (x *Extension) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 6)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 7)
 }
 
 func (x *Extension) SetDefaultVersion(v string) {
 	x.xxx_hidden_DefaultVersion = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 6)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 7)
 }
 
 func (x *Extension) SetDescription(v string) {
 	x.xxx_hidden_Description = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 6)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 7)
 }
 
 func (x *Extension) SetRequires(v []string) {
@@ -515,12 +523,17 @@ func (x *Extension) SetRequires(v []string) {
 
 func (x *Extension) SetPreloadLibrary(v string) {
 	x.xxx_hidden_PreloadLibrary = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 6)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 7)
 }
 
 func (x *Extension) SetUnstable(v bool) {
 	x.xxx_hidden_Unstable = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 6)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 7)
+}
+
+func (x *Extension) SetRemote(v bool) {
+	x.xxx_hidden_Remote = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 7)
 }
 
 func (x *Extension) HasName() bool {
@@ -558,6 +571,13 @@ func (x *Extension) HasUnstable() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 5)
 }
 
+func (x *Extension) HasRemote() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 6)
+}
+
 func (x *Extension) ClearName() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Name = nil
@@ -583,6 +603,11 @@ func (x *Extension) ClearUnstable() {
 	x.xxx_hidden_Unstable = false
 }
 
+func (x *Extension) ClearRemote() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 6)
+	x.xxx_hidden_Remote = false
+}
+
 type Extension_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -599,6 +624,9 @@ type Extension_builder struct {
 	// Neon marks the extension unstable: a session creates it only after
 	// SET neon.allow_unstable_extensions = 'true'.
 	Unstable *bool
+	// True when computes download this extension on demand from the
+	// remote extension repository instead of carrying it in the image.
+	Remote *bool
 }
 
 func (b0 Extension_builder) Build() *Extension {
@@ -606,25 +634,29 @@ func (b0 Extension_builder) Build() *Extension {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 6)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 7)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.DefaultVersion != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 6)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 7)
 		x.xxx_hidden_DefaultVersion = b.DefaultVersion
 	}
 	if b.Description != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 6)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 7)
 		x.xxx_hidden_Description = b.Description
 	}
 	x.xxx_hidden_Requires = b.Requires
 	if b.PreloadLibrary != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 6)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 7)
 		x.xxx_hidden_PreloadLibrary = b.PreloadLibrary
 	}
 	if b.Unstable != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 6)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 7)
 		x.xxx_hidden_Unstable = *b.Unstable
+	}
+	if b.Remote != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 7)
+		x.xxx_hidden_Remote = *b.Remote
 	}
 	return m0
 }
@@ -1305,14 +1337,15 @@ const file_pigeon_capability_v1_capability_proto_rawDesc = "" +
 	"\n" +
 	"extensions\x18\x03 \x03(\v2\x1f.pigeon.capability.v1.ExtensionR\n" +
 	"extensions\x12/\n" +
-	"\x13preloaded_libraries\x18\x04 \x03(\tR\x12preloadedLibraries\"\xcb\x01\n" +
+	"\x13preloaded_libraries\x18\x04 \x03(\tR\x12preloadedLibraries\"\xe3\x01\n" +
 	"\tExtension\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12'\n" +
 	"\x0fdefault_version\x18\x02 \x01(\tR\x0edefaultVersion\x12 \n" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x1a\n" +
 	"\brequires\x18\x04 \x03(\tR\brequires\x12'\n" +
 	"\x0fpreload_library\x18\x05 \x01(\tR\x0epreloadLibrary\x12\x1a\n" +
-	"\bunstable\x18\x06 \x01(\bR\bunstable\"\xca\x01\n" +
+	"\bunstable\x18\x06 \x01(\bR\bunstable\x12\x16\n" +
+	"\x06remote\x18\a \x01(\bR\x06remote\"\xca\x01\n" +
 	"\rComputeLimits\x12\x15\n" +
 	"\x06min_cu\x18\x01 \x01(\x01R\x05minCu\x12,\n" +
 	"\x12max_autoscaling_cu\x18\x02 \x01(\x01R\x10maxAutoscalingCu\x120\n" +

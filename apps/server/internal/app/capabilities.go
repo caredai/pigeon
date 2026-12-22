@@ -13,16 +13,26 @@ import (
 )
 
 // capabilities builds GetCapabilities' answer from the configuration:
-// PostgreSQL 19 with its image's extensions (libs/neon/extensions) and
-// preloads, Neon's compute limits, the pg_settings allowlist, and the
-// optional features cfg configures.
-func capabilities(cfg *Config) (*capabilityv1.Capabilities, error) {
-	exts, ok, err := extensions.Catalog(core.PgVersionGA, computespec.UnstableExtensions())
+// PostgreSQL 19 with its image's extensions (libs/neon/extensions), any
+// configured remote extension index, preloads, Neon's compute limits, the
+// pg_settings allowlist, and the optional features cfg configures.
+func capabilities(cfg *Config, remoteExt *computespec.RemoteExtSpec) (*capabilityv1.Capabilities, error) {
+	unstable := computespec.UnstableExtensions()
+	exts, ok, err := extensions.Catalog(core.PgVersionGA, unstable)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, fmt.Errorf("no extension catalog for PostgreSQL %d", core.PgVersionGA)
+	}
+	if remoteExt != nil {
+		controls := make(map[string]string, len(remoteExt.ExtensionData))
+		for _, name := range remoteExt.Names() {
+			for file, content := range remoteExt.ExtensionData[name].ControlData {
+				controls[file] = content
+			}
+		}
+		exts = extensions.MergeRemote(exts, controls, unstable)
 	}
 	v := &capabilityv1.PostgresVersion{}
 	v.SetVersion(core.PgVersionGA)
@@ -42,6 +52,7 @@ func capabilities(cfg *Config) (*capabilityv1.Capabilities, error) {
 		x.SetRequires(e.Requires)
 		x.SetPreloadLibrary(e.PreloadLibrary)
 		x.SetUnstable(e.Unstable)
+		x.SetRemote(e.Remote)
 		v.SetExtensions(append(v.GetExtensions(), x))
 	}
 

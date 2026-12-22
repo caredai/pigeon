@@ -37,6 +37,9 @@ type Extension struct {
 	// Unstable extensions are in neon.unstable_extensions: a session
 	// creates them only with neon.allow_unstable_extensions on.
 	Unstable bool `json:"-"`
+	// Remote is true when computes download the extension on demand from
+	// the extension repository rather than carrying it in the image.
+	Remote bool `json:"-"`
 }
 
 // Creatable reports whether a database owner (neon_superuser, not a
@@ -77,4 +80,105 @@ func Catalog(pgVersion int, unstable string) (exts []Extension, ok bool, err err
 	}
 	slices.SortFunc(exts, func(a, b Extension) int { return strings.Compare(a.Name, b.Name) })
 	return exts, true, nil
+}
+
+// ParseControl parses a PostgreSQL extension .control file into an Extension,
+// matching images/extension-catalog.sh.
+func ParseControl(name, content string) Extension {
+	ext := Extension{
+		Name:      name,
+		Superuser: true,
+	}
+	for line := range strings.SplitSeq(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(trimmed, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		// Strip trailing inline comment outside single quotes.
+		if strings.HasPrefix(v, "'") {
+			v = parseControlString(v)
+		} else if i := strings.IndexByte(v, '#'); i >= 0 {
+			v = strings.TrimSpace(v[:i])
+		}
+		switch k {
+		case "default_version":
+			ext.DefaultVersion = v
+		case "comment":
+			ext.Comment = v
+		case "trusted":
+			ext.Trusted = parseControlBool(v)
+		case "superuser":
+			ext.Superuser = parseControlBool(v)
+		case "requires":
+			var req []string
+			for r := range strings.SplitSeq(v, ",") {
+				if r = strings.TrimSpace(r); r != "" {
+					req = append(req, r)
+				}
+			}
+			slices.Sort(req)
+			ext.Requires = req
+		}
+	}
+	return ext
+}
+
+func parseControlString(s string) string {
+	// s starts with '\''. Read until the closing unescaped '\''.
+	var b strings.Builder
+	for i := 1; i < len(s); i++ {
+		if s[i] == '\'' {
+			if i+1 < len(s) && s[i+1] == '\'' {
+				b.WriteByte('\'')
+				i++
+				continue
+			}
+			return b.String()
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func parseControlBool(v string) bool {
+	switch strings.ToLower(v) {
+	case "true", "on", "yes", "1":
+		return true
+	default:
+		return false
+	}
+}
+
+// MergeRemote overlays extensions from a remote extension index's control
+// files (mapping "<name>.control" to its file content) onto base, marking
+// them Remote and applying preload/unstable metadata.
+func MergeRemote(base []Extension, controlFiles map[string]string, unstable string) []Extension {
+	by := make(map[string]Extension, len(base)+len(controlFiles))
+	for _, e := range base {
+		by[e.Name] = e
+	}
+	marked := strings.Split(unstable, ",")
+	for filename, content := range controlFiles {
+		name, ok := strings.CutSuffix(filename, ".control")
+		if !ok || name == "" {
+			continue
+		}
+		e := ParseControl(name, content)
+		e.PreloadLibrary = preloads[e.Name]
+		e.Unstable = slices.Contains(marked, e.Name)
+		e.Remote = true
+		by[e.Name] = e
+	}
+	out := make([]Extension, 0, len(by))
+	for _, e := range by {
+		out = append(out, e)
+	}
+	slices.SortFunc(out, func(a, b Extension) int { return strings.Compare(a.Name, b.Name) })
+	return out
 }

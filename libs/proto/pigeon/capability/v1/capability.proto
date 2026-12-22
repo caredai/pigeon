@@ -60,6 +60,9 @@ message Extension {
   // Neon marks the extension unstable: a session creates it only after
   // SET neon.allow_unstable_extensions = 'true'.
   bool unstable = 6;
+  // True when computes download this extension on demand from the
+  // remote extension repository instead of carrying it in the image.
+  bool remote = 7;
 }
 
 // The compute sizes in compute units (1 CU = 1 vCPU and 4 GiB of

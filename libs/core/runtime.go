@@ -123,7 +123,7 @@ type ComputeInstance struct {
 	// traffic from (e.g. runner podIP when NeonVM routes over extraNetIP).
 	SecondaryIP string
 	Image       string
-	StartedAt    time.Time
+	StartedAt   time.Time
 	// Bounds are the CU bounds the compute runs with, zero when the
 	// runtime does not track them.
 	Bounds computeplan.Bounds

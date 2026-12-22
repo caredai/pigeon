@@ -2,7 +2,6 @@ package control_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -10,9 +9,13 @@ import (
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/control/controltest"
 	"github.com/caredai/pigeon/libs/core"
-	"github.com/caredai/pigeon/libs/crypto"
 	"github.com/caredai/pigeon/libs/pgident"
 )
+
+type testSecretBox struct{}
+
+func (testSecretBox) Seal(pt, _ []byte) ([]byte, error) { return append([]byte("sealed:"), pt...), nil }
+func (testSecretBox) Open(ct, _ []byte) ([]byte, error) { return ct[len("sealed:"):], nil }
 
 func TestProjectPreloadAndCronDatabaseName(t *testing.T) {
 	ctx := context.Background()
@@ -133,12 +136,8 @@ func TestScheduledSnapshotIncrementalSize(t *testing.T) {
 func TestDataAPIMultiAudienceAndEndpointJWKS(t *testing.T) {
 	ctx := context.Background()
 	st := controltest.NewStore()
-	box, err := crypto.NewEnvelope(make([]byte, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
 	svc := control.New(st, &controltest.Jobs{}, control.Config{
-		RegionID: "local", RoleSecret: controltest.RoleSecret(), Secrets: box, DataAPIURL: "https://data.test",
+		RegionID: "local", RoleSecret: controltest.RoleSecret(), Secrets: testSecretBox{}, DataAPIURL: "https://data.test",
 	})
 	proj, err := svc.CreateProject(ctx, control.Idempotency{}, control.CreateProjectInput{Name: "da-aud"})
 	if err != nil {
@@ -146,14 +145,7 @@ func TestDataAPIMultiAudienceAndEndpointJWKS(t *testing.T) {
 	}
 	st.FinishOperations()
 
-	signer, err := crypto.GenerateSigner()
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwksJSON, err := json.Marshal(crypto.JWKS{Keys: []crypto.JWK{signer.JWK()}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	jwksJSON := []byte(`{"keys":[{"kty":"OKP","crv":"Ed25519","kid":"k1","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}]}`)
 
 	res, err := svc.EnableDataAPI(ctx, control.Idempotency{}, control.EnableDataAPIInput{
 		ProjectID:    proj.Project.ID,
@@ -189,12 +181,8 @@ func TestDataAPIMultiAudienceAndEndpointJWKS(t *testing.T) {
 func TestTelemetryExportProtocols(t *testing.T) {
 	ctx := context.Background()
 	st := controltest.NewStore()
-	box, err := crypto.NewEnvelope(make([]byte, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
 	svc := control.New(st, &controltest.Jobs{}, control.Config{
-		RegionID: "local", RoleSecret: controltest.RoleSecret(), Secrets: box,
+		RegionID: "local", RoleSecret: controltest.RoleSecret(), Secrets: testSecretBox{},
 	})
 	proj, err := svc.CreateProject(ctx, control.Idempotency{}, control.CreateProjectInput{Name: "tel-proto"})
 	if err != nil {

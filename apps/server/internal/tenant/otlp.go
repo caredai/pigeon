@@ -27,8 +27,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/caredai/pigeon/libs/core"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/caredai/pigeon/libs/core"
 )
 
 // ErrForbiddenAddress is returned when a receiver resolves to an address

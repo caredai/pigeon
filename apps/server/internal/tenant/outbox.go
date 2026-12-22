@@ -9,8 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/caredai/pigeon/libs/core"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/caredai/pigeon/libs/core"
 )
 
 // RetryConfig configures the retries of failed exports and the buffer

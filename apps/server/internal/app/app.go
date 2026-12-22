@@ -415,15 +415,15 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			ArchiveIdle:    cfg.BranchArchiveIdle,
 			Image:          cfg.Docker.Image,
 
-			MaintenanceWindow:      window,
-			MaintenanceAfter:       cfg.MaintenanceAfter,
-			MaintenanceNotice:      cfg.MaintenanceNotice,
+			MaintenanceWindow:        window,
+			MaintenanceAfter:         cfg.MaintenanceAfter,
+			MaintenanceNotice:        cfg.MaintenanceNotice,
 			OnMaintenanceScheduled:   maintenanceWebhook(cfg.Metering),
 			OnLargeMaintenanceNotice: maintenanceWebhook(cfg.Metering),
 			OnMaintenanceCancelled:   maintenanceCancelWebhook(cfg.Metering),
-			SlotCleaner:            slotclean.Cleaner{},
-			SlotIdleTimeout:        cfg.SlotIdleTimeout,
-			Log:                    log,
+			SlotCleaner:              slotclean.Cleaner{},
+			SlotIdleTimeout:          cfg.SlotIdleTimeout,
+			Log:                      log,
 		})
 	}
 	if cfg.Role.servesAPI() {

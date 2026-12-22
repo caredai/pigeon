@@ -41,9 +41,9 @@ func TestMergeRemote(t *testing.T) {
 		t.Fatalf("catalog: %v %v", ok, err)
 	}
 	merged := MergeRemote(base, map[string]string{
-		"anon.control": "# comment\ndefault_version = '3.4.0'\ncomment = 'Anonymization ''anon'''\ntrusted = true\nsuperuser = true\n",
+		"anon.control":       "# comment\ndefault_version = '3.4.0'\ncomment = 'Anonymization ''anon'''\ntrusted = true\nsuperuser = true\n",
 		"custom_ext.control": "default_version = '1.2.0'\ncomment = 'Custom remote ext'\ntrusted = true\nrequires = 'cube, plpgsql'\n",
-		"ignored.txt": "default_version = '0.1'\n",
+		"ignored.txt":        "default_version = '0.1'\n",
 	}, "anon")
 	by := map[string]Extension{}
 	for _, e := range merged {

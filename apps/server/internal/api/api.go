@@ -70,7 +70,7 @@ type Handler struct {
 	capabilities         *capabilityv1.Capabilities
 	enforcePrincipalAuth bool
 	log                  *slog.Logger
-	opts         []connect.HandlerOption
+	opts                 []connect.HandlerOption
 	// routes maps mux patterns to the Connect handlers and the REST
 	// transcoder.
 	routes map[string]http.Handler

@@ -22,10 +22,10 @@ func TestWarmPoolReconcileAndClaim(t *testing.T) {
 		GVR: "VirtualMachineList",
 	})
 	rt, err := New(dyn, Config{
-		Image:          "ghcr.io/caredai/vm-compute-node-v19:test",
-		Namespace:      "pigeon",
-		WarmPoolSize:   2,
-		WarmPoolBounds: computeplan.Bounds{Min: 0.25, Max: 2},
+		Image:           "ghcr.io/caredai/vm-compute-node-v19:test",
+		Namespace:       "pigeon",
+		WarmPoolSize:    2,
+		WarmPoolBounds:  computeplan.Bounds{Min: 0.25, Max: 2},
 		WarmPoolSpecURL: "http://pigeon-hooks:8080",
 		WarmPoolSpecToken: func(id string) (string, error) {
 			return "tok-" + id, nil

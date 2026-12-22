@@ -598,12 +598,7 @@ func TestLoop(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	projectID, epID := created.GetProject().GetId(), created.GetEndpoint().GetId()
-	t.Cleanup(func() {
-		_, err := s.projects.DeleteProject(context.Background(), projectv1.DeleteProjectRequest_builder{ProjectId: proto.String(projectID)}.Build())
-		if err != nil {
-			t.Errorf("delete project %s: %v", projectID, err)
-		}
-	})
+	s.cleanupProject(t, projectID)
 	t.Logf("project %s, endpoint %s", projectID, epID)
 	octx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	err = s.wait(octx, projectID, created.GetOperations(), 200*time.Millisecond)
@@ -771,12 +766,7 @@ func TestSchemaOnly(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	projectID, epID := created.GetProject().GetId(), created.GetEndpoint().GetId()
-	t.Cleanup(func() {
-		_, err := s.projects.DeleteProject(context.Background(), projectv1.DeleteProjectRequest_builder{ProjectId: proto.String(projectID)}.Build())
-		if err != nil {
-			t.Errorf("delete project %s: %v", projectID, err)
-		}
-	})
+	s.cleanupProject(t, projectID)
 	octx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	err = s.wait(octx, projectID, created.GetOperations(), 200*time.Millisecond)
 	cancel()
@@ -886,12 +876,7 @@ func TestSnapshots(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	projectID, mainID, epID := created.GetProject().GetId(), created.GetBranch().GetId(), created.GetEndpoint().GetId()
-	t.Cleanup(func() {
-		_, err := s.projects.DeleteProject(context.Background(), projectv1.DeleteProjectRequest_builder{ProjectId: proto.String(projectID)}.Build())
-		if err != nil {
-			t.Errorf("delete project %s: %v", projectID, err)
-		}
-	})
+	s.cleanupProject(t, projectID)
 	waitOps := func(what string, ops []*operationv1.Operation) {
 		t.Helper()
 		start := time.Now()
@@ -1018,4 +1003,23 @@ func TestSnapshots(t *testing.T) {
 		t.Errorf("restored branch after the snapshot's deletion sees %d rows, want 101", n)
 	}
 	_ = rc.Close(ctx)
+}
+
+// cleanupProject registers a t.Cleanup that deletes projectID, retrying while
+// background sweeps (such as scale-to-zero suspend_compute) hold the project lock.
+func (s *stack) cleanupProject(t *testing.T, projectID string) {
+	t.Helper()
+	t.Cleanup(func() {
+		var err error
+		for range 30 {
+			_, err = s.projects.DeleteProject(context.Background(), projectv1.DeleteProjectRequest_builder{ProjectId: proto.String(projectID)}.Build())
+			if connect.CodeOf(err) != connect.CodeAborted {
+				break
+			}
+			time.Sleep(2 * time.Second)
+		}
+		if err != nil {
+			t.Errorf("delete project %s: %v", projectID, err)
+		}
+	})
 }

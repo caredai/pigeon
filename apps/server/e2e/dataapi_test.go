@@ -256,15 +256,28 @@ func TestDataAPI(t *testing.T) {
 		t.Fatalf("disable data api: %v", err)
 	}
 	wait("disable data api", dis)
-	// The gateway caches a route for 5 s.
+	// The gateway caches a route for 5 s; a just-deleted Service may also
+	// blackhole a pooled keep-alive connection until it times out.
+	pollHC := &http.Client{Timeout: 10 * time.Second}
 	deadline := time.Now().Add(time.Minute)
 	for {
-		code, body := call(http.MethodGet, "/todos", jwt("alice", priv), "")
-		if code == http.StatusNotFound && strings.Contains(body, "PGRST_GATEWAY") {
-			break
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/todos", nil)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("GET /todos after disable: %d %s, want 404", code, body)
+		req.Header.Set("Authorization", "Bearer "+jwt("alice", priv))
+		resp, err := pollHC.Do(req)
+		if err == nil {
+			b, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusNotFound && strings.Contains(string(b), "PGRST_GATEWAY") {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("GET /todos after disable: %d %s, want 404", resp.StatusCode, string(b))
+			}
+		} else if time.Now().After(deadline) {
+			t.Fatalf("GET /todos after disable: %v", err)
 		}
 		time.Sleep(time.Second)
 	}

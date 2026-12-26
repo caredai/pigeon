@@ -100,11 +100,13 @@ storageBroker:
   affinity: {}
 
 storageController:
-  # High availability uses storage_controller's PG-backed leader election
-  # (--start-as-candidate + --address-for-peers=http://$(POD_IP):1234) with
-  # RollingUpdate (maxSurge=1, maxUnavailable=0) so a new pod gracefully
-  # takes over leadership before the old leader exits. Set replicaCount > 1
-  # (or ha: true) for zero-downtime rollouts and standby failover.
+  # Zero-downtime rollouts use storage_controller's PG-backed leader election
+  # (--start-as-candidate, --address-for-peers=http://$(POD_IP):1234, and
+  # PEER_JWT_TOKEN from secrets.keys.adminToken) with RollingUpdate
+  # (maxSurge=1, maxUnavailable=0) so a new pod gracefully steps down the old
+  # leader and receives its observed state before the old pod terminates
+  # (while forwarding lingering traffic). Keep replicaCount: 1 with ha: true
+  # (extra steady-state replicas remain stepped down).
   replicaCount: 1
   ha: false
   pdb:

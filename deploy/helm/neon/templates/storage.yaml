@@ -154,6 +154,7 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
+            {{- include "neon.secretEnv" (dict "root" . "name" "PEER_JWT_TOKEN" "key" "adminToken") | nindent 12 }}
             {{- end }}
             {{- include "neon.otelEnv" $ | nindent 12 }}
             {{- include "neon.secretEnv" (dict "root" . "name" "DATABASE_URL" "key" "storconDatabaseUrl") | nindent 12 }}

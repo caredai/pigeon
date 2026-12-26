@@ -49,7 +49,12 @@ func (s *stack) watchVMs(ctx context.Context, t *testing.T, epID string, since t
 				continue
 			}
 			u, ok := ev.Object.(*unstructured.Unstructured)
-			if !ok || u.GetCreationTimestamp().Time.Before(cutoff) {
+			if !ok || u.GetDeletionTimestamp() != nil {
+				continue
+			}
+			// Claimed warm-pool VMs were created earlier; count them by
+			// their newly assigned endpoint label rather than creation time.
+			if u.GetCreationTimestamp().Time.Before(cutoff) && u.GetLabels()[neonvm.LabelWarmID] == "" {
 				continue
 			}
 			mu.Lock()

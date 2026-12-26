@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"net"
+	"strconv"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -14,7 +16,10 @@ import (
 	"github.com/caredai/pigeon/libs/core"
 )
 
-const warmPoolReadyValue = "ready"
+const (
+	warmPoolReadyValue   = "ready"
+	warmPoolWarmingValue = "warming"
+)
 
 // findByEndpoint locates the VirtualMachine currently serving endpointID.
 // Cold-booted computes live at vmName(endpointID) (O(1) lookup); claimed
@@ -145,13 +150,29 @@ func (r *Runtime) ReconcileWarmPool(ctx context.Context) error {
 	}
 	var healthy []*unstructured.Unstructured
 	for _, vm := range vms {
-		if vm.GetLabels()[LabelWarmPool] != warmPoolReadyValue || vm.GetDeletionTimestamp() != nil {
+		state := vm.GetLabels()[LabelWarmPool]
+		if (state != warmPoolReadyValue && state != warmPoolWarmingValue) || vm.GetDeletionTimestamp() != nil {
 			continue
 		}
 		img, _, _ := unstructured.NestedString(vm.Object, "spec", "guest", "rootDisk", "image")
 		if !isLive(vm) || img != r.cfg.Image || r.resizable(vm, r.cfg.WarmPoolBounds) != nil {
 			_ = r.deleteWarm(ctx, vm)
 			continue
+		}
+		if state == warmPoolWarmingValue && phase(vm) == core.ComputePhaseRunning {
+			if ip := r.address(vm); ip != "" {
+				httpAddr := net.JoinHostPort(ip, strconv.Itoa(HTTPPort))
+				if r.cfg.WarmPoolReadyCheck == nil || r.cfg.WarmPoolReadyCheck(ctx, vm.GetLabels()[LabelWarmID], httpAddr) {
+					cp := vm.DeepCopy()
+					labels := maps.Clone(cp.GetLabels())
+					labels[LabelWarmPool] = warmPoolReadyValue
+					cp.SetLabels(labels)
+					if updated, err := r.client.Update(ctx, cp, metav1.UpdateOptions{}); err == nil {
+						r.wrote(updated.GetName(), pendingWrite{resourceVersion: updated.GetResourceVersion()})
+						vm = updated
+					}
+				}
+			}
 		}
 		healthy = append(healthy, vm)
 	}
@@ -162,6 +183,10 @@ func (r *Runtime) ReconcileWarmPool(ctx context.Context) error {
 		_ = r.deleteWarm(ctx, excess)
 	}
 	// Top up to WarmPoolSize.
+	initialState := warmPoolReadyValue
+	if r.cfg.WarmPoolReadyCheck != nil {
+		initialState = warmPoolWarmingValue
+	}
 	for len(healthy) < r.cfg.WarmPoolSize {
 		warmID := newWarmID()
 		var specTok string
@@ -187,7 +212,7 @@ func (r *Runtime) ReconcileWarmPool(ctx context.Context) error {
 		delete(labels, LabelProject)
 		delete(labels, LabelBranch)
 		delete(labels, LabelComputeID)
-		labels[LabelWarmPool] = warmPoolReadyValue
+		labels[LabelWarmPool] = initialState
 		labels[LabelWarmID] = warmID
 		labels[LabelAutoscaling] = "true"
 		vm.SetLabels(labels)

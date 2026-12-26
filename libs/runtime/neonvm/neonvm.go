@@ -156,6 +156,11 @@ type Config struct {
 	// Empty config (with JWKS) from Pigeon at boot.
 	WarmPoolSpecURL   string
 	WarmPoolSpecToken func(computeID string) (string, error)
+	// WarmPoolReadyCheck, if set, probes a Running warm VM's compute_ctl
+	// HTTP address (e.g. GET /status == "empty") before ReconcileWarmPool
+	// promotes it from "warming" to "ready". Nil marks new VMs ready once
+	// Running with an IP.
+	WarmPoolReadyCheck func(ctx context.Context, warmID, httpAddr string) bool
 }
 
 // Runtime is the NeonVM core.ComputeRuntime.

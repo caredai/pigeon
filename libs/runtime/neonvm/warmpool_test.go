@@ -105,6 +105,73 @@ func TestWarmPoolReconcileAndClaim(t *testing.T) {
 	}
 }
 
+func TestWarmPoolReadyPromotion(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	dyn := fake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{
+		GVR: "VirtualMachineList",
+	})
+	ready := false
+	rt, err := New(dyn, Config{
+		Image:           "ghcr.io/caredai/vm-compute-node-v19:test",
+		Namespace:       "pigeon",
+		WarmPoolSize:    1,
+		WarmPoolBounds:  computeplan.Bounds{Min: 0.25, Max: 2},
+		WarmPoolSpecURL: "http://pigeon-hooks:8080",
+		WarmPoolReadyCheck: func(_ context.Context, _, _ string) bool {
+			return ready
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.ReconcileWarmPool(ctx); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := dyn.Resource(GVR).Namespace("pigeon").List(ctx, metav1.ListOptions{})
+	if len(raw.Items) != 1 || raw.Items[0].GetLabels()[LabelWarmPool] != warmPoolWarmingValue {
+		t.Fatalf("expected 1 warming VM, got %+v", raw.Items)
+	}
+	// Mark Running with IP, but compute_ctl is not yet ready.
+	vm := raw.Items[0].DeepCopy()
+	_ = unstructured.SetNestedField(vm.Object, "Running", "status", "phase")
+	_ = unstructured.SetNestedField(vm.Object, "10.0.0.55", "status", "podIP")
+	if _, err := dyn.Resource(GVR).Namespace("pigeon").Update(ctx, vm, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.ReconcileWarmPool(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Still warming, so StartCompute must NOT claim it (falls back to cold boot).
+	inst, err := rt.StartCompute(ctx, core.ComputeLaunch{
+		EndpointID: "ep-cold",
+		ProjectID:  "proj-1",
+		BranchID:   "br-1",
+		ComputeID:  "cmp-cold",
+		Bounds:     computeplan.Bounds{Min: 0.25, Max: 1},
+		SpecURL:    "http://pigeon-hooks:8080",
+	})
+	if err != nil || inst.WarmClaimed {
+		t.Fatalf("warming VM should not be claimed: claimed=%v err=%v", inst.WarmClaimed, err)
+	}
+	// Once compute_ctl reports Empty, ReconcileWarmPool promotes it to ready.
+	ready = true
+	if err := rt.ReconcileWarmPool(ctx); err != nil {
+		t.Fatal(err)
+	}
+	inst2, err := rt.StartCompute(ctx, core.ComputeLaunch{
+		EndpointID: "ep-warm",
+		ProjectID:  "proj-1",
+		BranchID:   "br-1",
+		ComputeID:  "cmp-warm",
+		Bounds:     computeplan.Bounds{Min: 0.25, Max: 1},
+		SpecURL:    "http://pigeon-hooks:8080",
+	})
+	if err != nil || !inst2.WarmClaimed {
+		t.Fatalf("promoted warm VM should be claimed: claimed=%v err=%v", inst2.WarmClaimed, err)
+	}
+}
+
 func TestExtraNetworkSecondaryIP(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()

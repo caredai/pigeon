@@ -35,6 +35,7 @@ import (
 	"github.com/caredai/pigeon/libs/jobs"
 	"github.com/caredai/pigeon/libs/metering"
 	"github.com/caredai/pigeon/libs/neon/anonymize"
+	"github.com/caredai/pigeon/libs/neon/computectl"
 	"github.com/caredai/pigeon/libs/neon/computespec"
 	"github.com/caredai/pigeon/libs/neon/schemaload"
 	"github.com/caredai/pigeon/libs/neon/slotclean"
@@ -237,6 +238,19 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			WarmPoolSpecURL:     cfg.SpecURL,
 			WarmPoolSpecToken: func(computeID string) (string, error) {
 				return signer.SpecToken(computeID, time.Now(), cfg.SpecTokenTTL)
+			},
+			WarmPoolReadyCheck: func(probeCtx context.Context, warmID, httpAddr string) bool {
+				pctx, cancel := context.WithTimeout(probeCtx, 2*time.Second)
+				defer cancel()
+				c := &computectl.Client{
+					BaseURL:   "http://" + httpAddr,
+					ComputeID: warmID,
+					Token: func(_ context.Context, id string) (string, error) {
+						return signer.ComputeToken(id, time.Now(), time.Minute)
+					},
+				}
+				st, err := c.Status(pctx)
+				return err == nil && st.Status == computectl.StatusEmpty
 			},
 			Log:           log,
 			MeterProvider: tel.MeterProvider,

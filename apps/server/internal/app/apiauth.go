@@ -91,8 +91,8 @@ const minJWKSRefresh = time.Minute
 func (c *Config) validateAPI() []error {
 	var errs []error
 	a, j := c.API, c.API.JWT
-	if c.APIToken == "" && !j.enabled() {
-		errs = append(errs, errors.New("an API credential is required: PIGEON_API_TOKEN, a JWKS (--jwt-jwks-url or --jwt-jwks-file), or both"))
+	if c.APIToken == "" && len(c.APITokens) == 0 && !j.enabled() {
+		errs = append(errs, errors.New("an API credential is required: PIGEON_API_TOKEN(S), a JWKS (--jwt-jwks-url or --jwt-jwks-file), or both"))
 	}
 	tlsOn := a.TLSCertFile != "" || a.TLSKeyFile != ""
 	switch {

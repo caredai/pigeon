@@ -46,8 +46,11 @@ type Config struct {
 	// ProxyToken authenticates the proxy (NEON_PROXY_TO_CONTROLPLANE_TOKEN).
 	ProxyToken string
 	// APIToken is the static API key of the public control API; empty
-	// turns it off (API.JWT must then be on).
+	// turns it off (API.JWT or APITokens must then be on).
 	APIToken string
+	// APITokens holds additional static API keys for zero-downtime key
+	// rotation (PIGEON_API_TOKENS, comma-separated).
+	APITokens []string
 	// API configures the public API's listener, TLS and platform JWTs.
 	API APIConfig
 	// RegionID is stamped on every new project.

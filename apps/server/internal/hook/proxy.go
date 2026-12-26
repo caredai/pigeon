@@ -150,11 +150,17 @@ func (h *Handler) wakeCompute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := h.cfg.Now()
+	kind := "primary"
 	var wake control.Wake
 	if travel {
+		kind = "time_travel"
 		wake, err = h.cfg.Computes.WakeTimeTravel(r.Context(), id, target)
 	} else {
 		wake, err = h.cfg.Computes.WakeCompute(r.Context(), id)
+	}
+	dur := h.cfg.Now().Sub(start)
+	if h.cfg.OnWake != nil {
+		h.cfg.OnWake(r.Context(), kind, wake.Cold, dur, err)
 	}
 	if err != nil {
 		proxyError(r.Context(), log, req.Endpointish, err).Write(w)

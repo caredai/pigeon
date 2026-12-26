@@ -39,6 +39,9 @@ type Config struct {
 	// Token is the static API key callers present as a bearer token;
 	// empty turns it off.
 	Token string
+	// Tokens holds additional static API keys accepted alongside Token
+	// for zero-downtime key rotation.
+	Tokens []string
 	// JWT, if set, accepts platform JWTs as bearer tokens. At least one of
 	// Token and JWT is required; the API key is checked first.
 	JWT TokenVerifier
@@ -81,7 +84,8 @@ func New(cfg Config) (*Handler, error) {
 	if cfg.Service == nil {
 		return nil, errors.New("api: Service is required")
 	}
-	if cfg.Token == "" && cfg.JWT == nil {
+	tokens := collectTokens(cfg.Token, cfg.Tokens)
+	if len(tokens) == 0 && cfg.JWT == nil {
 		return nil, errors.New("api: Token or JWT is required")
 	}
 	if cfg.Log == nil {
@@ -98,7 +102,7 @@ func New(cfg Config) (*Handler, error) {
 	// Order: the caller's, then authenticate, then validate, then authorize
 	// project ownership, then map errors from the handler.
 	interceptors := slices.Concat(cfg.Interceptors, []connect.Interceptor{
-		authInterceptor(cfg.Token, cfg.JWT, cfg.Log),
+		authInterceptor(tokens, cfg.JWT, cfg.Log),
 		validateInterceptor(v),
 		principalAuthzInterceptor(cfg.EnforcePrincipalAuth, cfg.Service, cfg.Log),
 		errorInterceptor(cfg.Log),

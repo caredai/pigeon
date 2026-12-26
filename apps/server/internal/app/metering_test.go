@@ -133,7 +133,7 @@ func TestMeteringTasks(t *testing.T) {
 			WebhookURL: "https://hooks.example", WebhookSecret: "whsec_" + strings.Repeat("A", 32),
 			AggregateInterval: time.Minute, SendInterval: time.Second, ComputeUsageInterval: every,
 		}
-		tasks, err := meteringTasks(cfg, controltest.NewStore(), rt, slog.Default())
+		tasks, err := meteringTasks(cfg, controltest.NewStore(), rt, nil, slog.Default())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,7 +153,7 @@ func TestMeteringTasks(t *testing.T) {
 			t.Errorf("unexpected compute_usage: %v", got)
 		}
 	}
-	if tasks, _ := meteringTasks(MeteringConfig{ComputeUsageInterval: time.Minute}, controltest.NewStore(), rt, slog.Default()); len(tasks) != 0 {
+	if tasks, _ := meteringTasks(MeteringConfig{ComputeUsageInterval: time.Minute}, controltest.NewStore(), rt, nil, slog.Default()); len(tasks) != 0 {
 		t.Errorf("tasks without a receiver: %d", len(tasks))
 	}
 }

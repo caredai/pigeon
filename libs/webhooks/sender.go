@@ -42,6 +42,9 @@ type Config struct {
 	// RetryBase and RetryMax bound the backoff after a failed attempt:
 	// RetryBase × 2^(attempts-1), at most RetryMax, ±20 % jitter.
 	RetryBase, RetryMax time.Duration
+	// OnDelivery, if set, observes each delivery attempt (result is "ok",
+	// "retry", or "abandoned").
+	OnDelivery func(ctx context.Context, msgType, result string, d time.Duration)
 	// Log defaults to slog.Default().
 	Log *slog.Logger
 	// Now defaults to time.Now.
@@ -119,20 +122,27 @@ func (s *Sender) Run(ctx context.Context) (int, error) {
 // attempt posts m once and records the outcome. It reports whether m was
 // delivered; the error is the store's.
 func (s *Sender) attempt(ctx context.Context, m core.WebhookMessage) (bool, error) {
+	started := s.cfg.Now()
 	sendErr := s.post(ctx, m)
 	if ctx.Err() != nil {
 		// Shutting down: the lease runs out and the next run retries.
 		return false, ctx.Err()
 	}
 	a := core.WebhookAttempt{ID: m.ID, At: s.cfg.Now()}
+	result := "ok"
 	if sendErr != nil {
 		a.Err = sendErr.Error()
 		if attempts := m.Attempts + 1; attempts < s.cfg.MaxAttempts {
+			result = "retry"
 			a.NextAttemptAt = a.At.Add(s.backoff(attempts))
 			s.cfg.Log.WarnContext(ctx, "webhook not delivered", "id", m.ID, "type", m.Type, "attempt", attempts, "err", sendErr)
 		} else {
+			result = "abandoned"
 			s.cfg.Log.ErrorContext(ctx, "webhook abandoned", "id", m.ID, "type", m.Type, "attempts", attempts, "err", sendErr)
 		}
+	}
+	if s.cfg.OnDelivery != nil {
+		s.cfg.OnDelivery(ctx, m.Type, result, max(a.At.Sub(started), 0))
 	}
 	err := s.cfg.Store.InTx(ctx, func(tx core.Tx) error { return tx.RecordWebhookAttempt(ctx, a) })
 	if errors.Is(err, core.ErrNotFound) {

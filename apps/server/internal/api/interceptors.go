@@ -47,25 +47,43 @@ func withPeerCert(next http.Handler) http.Handler {
 
 // authInterceptor accepts "Authorization: Bearer <token>" with either the
 // static API key, compared in constant time, or a platform JWT that jwt
-// verifies. The API key is tried first; a token that is not the key and
-// has the form of a JWT goes to jwt. Either may be off (empty token, nil
-// jwt).
-func authInterceptor(token string, jwt TokenVerifier, log *slog.Logger) connect.UnaryInterceptorFunc {
-	want := []byte(token)
+func collectTokens(primary string, extra []string) [][]byte {
+	var out [][]byte
+	if primary != "" {
+		out = append(out, []byte(primary))
+	}
+	for _, t := range extra {
+		if t != "" {
+			out = append(out, []byte(t))
+		}
+	}
+	return out
+}
+
+// authInterceptor checks the static API keys first, then jwt if present.
+func authInterceptor(tokens [][]byte, jwt TokenVerifier, log *slog.Logger) connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			got, ok := strings.CutPrefix(req.Header().Get("Authorization"), "Bearer ")
-			switch {
-			case !ok || got == "":
-			case len(want) > 0 && subtle.ConstantTimeCompare([]byte(got), want) == 1:
-				return next(context.WithValue(ctx, principalKey{}, apiKeyPrincipal), req)
-			case jwt != nil && strings.Count(got, ".") == 2:
-				cert, _ := ctx.Value(peerCertKey{}).(*x509.Certificate)
-				claims, err := jwt.Verify(ctx, got, cert)
-				if err == nil {
-					return next(context.WithValue(ctx, principalKey{}, claims.Principal()), req)
+			if ok && got != "" {
+				gotBytes := []byte(got)
+				matched := false
+				for _, want := range tokens {
+					if subtle.ConstantTimeCompare(gotBytes, want) == 1 {
+						matched = true
+					}
 				}
-				log.InfoContext(ctx, "api: platform token rejected", "procedure", req.Spec().Procedure, "error", err)
+				if matched {
+					return next(context.WithValue(ctx, principalKey{}, apiKeyPrincipal), req)
+				}
+				if jwt != nil && strings.Count(got, ".") == 2 {
+					cert, _ := ctx.Value(peerCertKey{}).(*x509.Certificate)
+					claims, err := jwt.Verify(ctx, got, cert)
+					if err == nil {
+						return next(context.WithValue(ctx, principalKey{}, claims.Principal()), req)
+					}
+					log.InfoContext(ctx, "api: platform token rejected", "procedure", req.Spec().Procedure, "error", err)
+				}
 			}
 			return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing or invalid API token"))
 		}

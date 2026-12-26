@@ -66,16 +66,17 @@ type runFunc func(context.Context, app.Config, *slog.Logger) error
 
 func newServe(stderr io.Writer, env lookupEnv, run runFunc) *cobra.Command {
 	cfg := app.Config{}
-	var role string
+	var role, configFile string
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Run the control plane",
-		Long: `Run the control plane. Every flag can also be set with an environment
-variable: --spec-url is PIGEON_SPEC_URL. Secrets are read only from the
-environment: PIGEON_SIGNING_KEY (Ed25519 PKCS #8 PEM, unless
---signing-key-file is set), PIGEON_PROXY_TOKEN, PIGEON_API_TOKEN (the
-static bearer token of the public API; optional with --jwt-jwks-url or
---jwt-jwks-file, which accept platform JWTs too), with --topology storcon
+		Long: `Run the control plane. Every flag can also be set in a TOML config file
+(--config / PIGEON_CONFIG) or with an environment variable (--spec-url is
+PIGEON_SPEC_URL; precedence: flag > env > config file > default). Secrets are
+read only from the environment: PIGEON_SIGNING_KEY (Ed25519 PKCS #8 PEM, unless
+--signing-key-file is set), PIGEON_PROXY_TOKEN, PIGEON_API_TOKEN (and optional
+comma-separated PIGEON_API_TOKENS for key rotation; optional with --jwt-jwks-url
+or --jwt-jwks-file, which accept platform JWTs too), with --topology storcon
 PIGEON_STORCON_HOOK_TOKEN (storage_controller's --control-plane-jwt-token),
 with --webhook-url PIGEON_WEBHOOK_SECRET (whsec_<base64>, the Standard
 Webhooks signing secret), and PIGEON_SECRETS_KEY (base64 AES-256 key that
@@ -86,9 +87,21 @@ API's role passwords).`,
 			if err := bindEnv(cmd.Flags(), env); err != nil {
 				return err
 			}
+			if configFile != "" {
+				if err := bindTOMLFile(cmd.Flags(), configFile); err != nil {
+					return err
+				}
+			}
 			cfg.SigningKeyPEM, _ = env(EnvPrefix + "SIGNING_KEY")
 			cfg.ProxyToken, _ = env(EnvPrefix + "PROXY_TOKEN")
 			cfg.APIToken, _ = env(EnvPrefix + "API_TOKEN")
+			if extra, ok := env(EnvPrefix + "API_TOKENS"); ok {
+				for part := range strings.SplitSeq(extra, ",") {
+					if tok := strings.TrimSpace(part); tok != "" {
+						cfg.APITokens = append(cfg.APITokens, tok)
+					}
+				}
+			}
 			cfg.Storage.HookToken, _ = env(EnvPrefix + "STORCON_HOOK_TOKEN")
 			cfg.Metering.WebhookSecret, _ = env(EnvPrefix + "WEBHOOK_SECRET")
 			cfg.Metering.Backup.AccessKeyID, _ = env(EnvPrefix + "USAGE_BACKUP_ACCESS_KEY_ID")
@@ -103,6 +116,7 @@ API's role passwords).`,
 		},
 	}
 	f := cmd.Flags()
+	f.StringVar(&configFile, "config", "", "path to a pigeon.toml configuration file (flags and PIGEON_* env vars override it)")
 	f.StringVar(&role, "role", string(app.RoleAll), "process role: all, api or worker")
 	f.StringVar(&cfg.HTTPAddr, "http-addr", ":8080", "address of the API, hooks and health endpoints")
 	f.BoolVar(&cfg.MetricsRoute, "metrics-route", false, "serve Pigeon's own metrics at GET /metrics on --http-addr in the Prometheus text format (no tenant labels; turns metrics on)")
@@ -262,7 +276,9 @@ func bindEnv(fs *pflag.FlagSet, env lookupEnv) error {
 		}
 		if err := f.Value.Set(v); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+			return
 		}
+		f.Changed = true
 	})
 	return errors.Join(errs...)
 }

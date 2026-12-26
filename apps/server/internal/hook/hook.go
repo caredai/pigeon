@@ -60,6 +60,9 @@ type Config struct {
 	// the request carries its pattern (telemetry.HTTPMiddleware). It sits
 	// outside the authentication, which it sees rejecting requests.
 	Middleware func(http.Handler) http.Handler
+	// OnWake, if set, observes every wake_compute completion (kind is
+	// "primary" or "time_travel").
+	OnWake func(ctx context.Context, kind string, cold bool, d time.Duration, err error)
 	// Log defaults to slog.Default().
 	Log *slog.Logger
 	// Now defaults to time.Now.

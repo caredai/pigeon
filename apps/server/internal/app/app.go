@@ -370,7 +370,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		if cfg.Runtime != RuntimeNeonVM {
 			usageRuntime = runtime
 		}
-		metered, err := meteringTasks(cfg.Metering, coreStore, usageRuntime, log)
+		metered, err := meteringTasks(cfg.Metering, coreStore, usageRuntime, opMetrics, log)
 		if err != nil {
 			return nil, err
 		}
@@ -386,7 +386,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		p.jobs, err = jobs.New(pool, coreStore, jobs.Config{
 			Schema:   cfg.RiverSchema,
 			Handlers: handlers,
-			Periodic: slices.Concat(periodicTasks(cfg, func() *control.Sweeper { return sweeper }, func() *jobs.Client { return p.jobs }, log),
+			Periodic: slices.Concat(periodicTasks(cfg, func() *control.Sweeper { return sweeper }, func() *jobs.Client { return p.jobs }, opMetrics, log),
 				metered, tenantTasks, dataAPITasks(cfg, computes, func() *control.Service { return svc }, log)),
 			MaxWorkers: cfg.MaxWorkers,
 			ActionTimeouts: map[core.OperationAction]time.Duration{
@@ -445,7 +445,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			return nil, err
 		}
 		acfg := api.Config{
-			Service: svc, Token: cfg.APIToken, EnforcePrincipalAuth: cfg.API.EnforcePrincipalAuth,
+			Service: svc, Token: cfg.APIToken, Tokens: cfg.APITokens, EnforcePrincipalAuth: cfg.API.EnforcePrincipalAuth,
 			ProxyDomain: cfg.ProxyDomain, Log: log,
 			Interceptors: []connect.Interceptor{otelInterceptor},
 		}
@@ -485,6 +485,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			Extras:      extras,
 			ProxyToken:  cfg.ProxyToken,
 			Middleware:  tel.HTTPMiddleware(),
+			OnWake:      opMetrics.onWake,
 			Log:         log,
 		}
 		if cfg.Storage.topologyKind() == TopologyStorcon {
@@ -530,7 +531,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 // meteringTasks are the worker's usage aggregator and webhook sender,
 // and with a computeRuntime that has no autoscaler-agent (Docker) the
 // compute usage reporter, all only with a webhook receiver.
-func meteringTasks(cfg MeteringConfig, store core.Store, computeRuntime core.ComputeRuntime, log *slog.Logger) ([]jobs.PeriodicTask, error) {
+func meteringTasks(cfg MeteringConfig, store core.Store, computeRuntime core.ComputeRuntime, metrics *operationMetrics, log *slog.Logger) ([]jobs.PeriodicTask, error) {
 	if cfg.WebhookURL == "" {
 		return nil, nil
 	}
@@ -542,8 +543,12 @@ func meteringTasks(cfg MeteringConfig, store core.Store, computeRuntime core.Com
 	if err != nil {
 		return nil, err
 	}
+	var onDelivery func(context.Context, string, string, time.Duration)
+	if metrics != nil {
+		onDelivery = metrics.onWebhookDelivery
+	}
 	sender, err := webhooks.NewSender(webhooks.Config{
-		Store: store, URL: cfg.WebhookURL, Signer: signer, MaxAttempts: cfg.MaxAttempts, Log: log,
+		Store: store, URL: cfg.WebhookURL, Signer: signer, MaxAttempts: cfg.MaxAttempts, OnDelivery: onDelivery, Log: log,
 	})
 	if err != nil {
 		return nil, err
@@ -554,7 +559,11 @@ func meteringTasks(cfg MeteringConfig, store core.Store, computeRuntime core.Com
 			return
 		}
 		tasks = append(tasks, jobs.PeriodicTask{Name: name, Interval: every, Run: func(ctx context.Context) error {
+			start := time.Now()
 			n, err := run(ctx)
+			if metrics != nil {
+				metrics.onSweep(ctx, name, n, time.Since(start), err)
+			}
 			if n > 0 {
 				log.Debug("periodic metering task", "task", name, "count", n)
 			}
@@ -712,14 +721,18 @@ func cacheFor(cfg Config, pool *pgxpool.Pool, p *process, log *slog.Logger) (*ca
 // scheduler and the orphan sweep (§4.1), and the stuck-operation sweep (§4.3). sweeper and client
 // return the Sweeper and the jobs client, which are built after the task
 // list.
-func periodicTasks(cfg Config, sweeper func() *control.Sweeper, client func() *jobs.Client, log *slog.Logger) []jobs.PeriodicTask {
+func periodicTasks(cfg Config, sweeper func() *control.Sweeper, client func() *jobs.Client, metrics *operationMetrics, log *slog.Logger) []jobs.PeriodicTask {
 	var tasks []jobs.PeriodicTask
 	add := func(name string, every time.Duration, run func(context.Context) (int, error)) {
 		if every == 0 {
 			return
 		}
 		tasks = append(tasks, jobs.PeriodicTask{Name: name, Interval: every, Run: func(ctx context.Context) error {
+			start := time.Now()
 			n, err := run(ctx)
+			if metrics != nil {
+				metrics.onSweep(ctx, name, n, time.Since(start), err)
+			}
 			if n > 0 {
 				log.Info("periodic sweep", "task", name, "count", n)
 			}

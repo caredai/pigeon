@@ -386,8 +386,10 @@ func (r *Receiver) serve(ctx context.Context, conn net.Conn, addr netip.Addr, sr
 
 // pgSyslogReassembler reassembles consecutive PostgreSQL split-syslog chunks
 // emitted by write_syslog() (src/backend/utils/error/elog.c):
-//   "[<seq>-1] <first chunk>"
-//   "[<seq>-2] <second chunk>"
+//
+//	"[<seq>-1] <first chunk>"
+//	"[<seq>-2] <second chunk>"
+//
 // Messages without a [<seq>-<chunk>] prefix pass through immediately after
 // flushing any pending split message for the same procid.
 type pgSyslogReassembler struct {

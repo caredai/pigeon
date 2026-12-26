@@ -168,12 +168,22 @@ func (e Engine) Initialize(ctx context.Context, t core.SchemaLoadTarget) error {
 				return fmt.Errorf("create extension anon: %w", err)
 			}
 		}
-		var ok bool
-		if err := conn.QueryRow(ctx, "SELECT anon.init()").Scan(&ok); err != nil {
-			return fmt.Errorf("anon.init(): %w", err)
+		// Skip anon.init() if fake data is already initialized in this database.
+		var initialized bool
+		if err := exec("SAVEPOINT init_check"); err == nil {
+			if err := conn.QueryRow(ctx, "SELECT anon.is_initialized()").Scan(&initialized); err != nil {
+				_ = exec("ROLLBACK TO SAVEPOINT init_check")
+				initialized = false
+			}
 		}
-		if !ok {
-			return errors.New("anon.init() loaded no fake data")
+		if !initialized {
+			var ok bool
+			if err := conn.QueryRow(ctx, "SELECT anon.init()").Scan(&ok); err != nil {
+				return fmt.Errorf("anon.init(): %w", err)
+			}
+			if !ok {
+				return errors.New("anon.init() loaded no fake data")
+			}
 		}
 		if err := exec("REASSIGN OWNED BY CURRENT_USER TO " + owner); err != nil {
 			return fmt.Errorf("reassign to the database owner: %w", err)

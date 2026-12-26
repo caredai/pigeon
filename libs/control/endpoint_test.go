@@ -117,6 +117,22 @@ func TestUpdateEndpoint(t *testing.T) {
 			[]core.OperationAction{core.ActionRestartCompute},
 			nil,
 		},
+		{"finish", "", control.UpdateEndpointInput{}, nil, nil},
+		// Shrinking max_cu without changing max_connections resizes live.
+		{
+			"max_cu shrink resizes live", primary.ID,
+			control.UpdateEndpointInput{Bounds: &computeplan.Bounds{Min: 0.25, Max: 2}},
+			[]core.OperationAction{core.ActionApplyConfig},
+			nil,
+		},
+		{"finish", "", control.UpdateEndpointInput{}, nil, nil},
+		// Restore primary to max_cu=4 for the final assertion.
+		{
+			"max_cu grow restarts again", primary.ID,
+			control.UpdateEndpointInput{Bounds: &computeplan.Bounds{Min: 0.25, Max: 4}},
+			[]core.OperationAction{core.ActionRestartCompute, core.ActionRestartCompute},
+			nil,
+		},
 		{"above limit", primary.ID, control.UpdateEndpointInput{Bounds: &computeplan.Bounds{Min: 4, Max: 12}}, nil, core.ErrLimitExceeded},
 		{"bad suspend", primary.ID, control.UpdateEndpointInput{SuspendTimeoutSeconds: ptr(int64(30))}, nil, core.ErrInvalidArgument},
 	}

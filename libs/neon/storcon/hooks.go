@@ -28,7 +28,15 @@ import (
 const (
 	NotifyAttachPath      = "/notify-attach"
 	NotifySafekeepersPath = "/notify-safekeepers"
+	ImportCompletePath    = "/import_complete"
 )
+
+// ImportComplete is storage_controller/src/timeline_import.rs ImportCompleteRequest.
+type ImportComplete struct {
+	TenantID   pgident.TenantID   `json:"tenant_id"`
+	TimelineID pgident.TimelineID `json:"timeline_id"`
+	Error      *string            `json:"error,omitempty"`
+}
 
 // NotifyAttach is NotifyAttachRequest: where each shard of a tenant is
 // attached now.
@@ -92,6 +100,18 @@ func DecodeNotifySafekeepers(r io.Reader) (NotifySafekeepers, error) {
 		return n, fmt.Errorf("%w: notify-safekeepers needs a tenant, a timeline and safekeepers", ErrHookFatal)
 	}
 	return n, nil
+}
+
+// DecodeImportComplete reads and checks an import_complete body.
+func DecodeImportComplete(r io.Reader) (ImportComplete, error) {
+	var ic ImportComplete
+	if err := decodeHook(r, &ic); err != nil {
+		return ic, err
+	}
+	if ic.TenantID.IsZero() || ic.TimelineID.IsZero() {
+		return ic, fmt.Errorf("%w: import_complete needs a tenant and a timeline", ErrHookFatal)
+	}
+	return ic, nil
 }
 
 func decodeHook(r io.Reader, v any) error {

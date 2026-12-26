@@ -31,6 +31,12 @@ type Targets interface {
 	DataAPITarget(ctx context.Context, endpointID, database string) (string, error)
 }
 
+// ProjectTargets is optionally implemented by Targets to also report the
+// owning project ID for per-project rate limiting.
+type ProjectTargets interface {
+	DataAPITargetInfo(ctx context.Context, endpointID, database string) (addr, projectID string, err error)
+}
+
 // Config configures a Gateway.
 type Config struct {
 	Targets Targets
@@ -52,7 +58,12 @@ type Config struct {
 	// MaxInFlight caps one endpoint's concurrent requests through this
 	// gateway; 0 does not.
 	MaxInFlight int
-	Log         *slog.Logger
+	// ProjectRateLimit, ProjectBurst and ProjectMaxInFlight cap requests
+	// across all endpoints of one project through this gateway; 0 does not.
+	ProjectRateLimit   float64
+	ProjectBurst       int
+	ProjectMaxInFlight int
+	Log                *slog.Logger
 }
 
 // Gateway is the Data API's reverse proxy.
@@ -61,8 +72,10 @@ type Gateway struct {
 	proxy *httputil.ReverseProxy
 	mu    sync.Mutex
 	cache map[string]cached
-	// limits holds the rate limiter and in-flight count per endpoint.
-	limits map[string]*limit
+	// limits holds the rate limiter and in-flight count per endpoint,
+	// projectLimits per project.
+	limits        map[string]*limit
+	projectLimits map[string]*limit
 }
 
 type limit struct {
@@ -72,8 +85,9 @@ type limit struct {
 }
 
 type cached struct {
-	addr    string
-	expires time.Time
+	addr      string
+	projectID string
+	expires   time.Time
 }
 
 type ctxKey struct{}
@@ -93,11 +107,15 @@ func New(cfg Config) (*Gateway, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	if cfg.RateLimit < 0 || cfg.Burst < 0 || cfg.MaxInFlight < 0 {
+	if cfg.RateLimit < 0 || cfg.Burst < 0 || cfg.MaxInFlight < 0 ||
+		cfg.ProjectRateLimit < 0 || cfg.ProjectBurst < 0 || cfg.ProjectMaxInFlight < 0 {
 		return nil, errors.New("gateway: rate limit, burst and in-flight cap must not be negative")
 	}
 	if cfg.RateLimit > 0 && cfg.Burst == 0 {
 		cfg.Burst = max(1, int(2*cfg.RateLimit))
+	}
+	if cfg.ProjectRateLimit > 0 && cfg.ProjectBurst == 0 {
+		cfg.ProjectBurst = max(1, int(2*cfg.ProjectRateLimit))
 	}
 	if cfg.Transport == nil {
 		t := http.DefaultTransport.(*http.Transport).Clone()
@@ -108,7 +126,7 @@ func New(cfg Config) (*Gateway, error) {
 		t.ResponseHeaderTimeout = 2 * time.Minute
 		cfg.Transport = t
 	}
-	g := &Gateway{cfg: cfg, cache: map[string]cached{}, limits: map[string]*limit{}}
+	g := &Gateway{cfg: cfg, cache: map[string]cached{}, limits: map[string]*limit{}, projectLimits: map[string]*limit{}}
 	g.proxy = &httputil.ReverseProxy{
 		Transport: cfg.Transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -163,7 +181,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p, err := url.PathUnescape(path); err == nil {
 		path = p
 	}
-	release, wait := g.admit(parts[0])
+	release, wait := g.admit(g.limits, parts[0], g.cfg.RateLimit, g.cfg.Burst, g.cfg.MaxInFlight)
 	if release == nil {
 		w.Header().Set("Retry-After", strconv.Itoa(max(1, int((wait+time.Second-1)/time.Second))))
 		writeError(w, http.StatusTooManyRequests, "PGRST_GATEWAY", "too many requests for this endpoint")
@@ -171,37 +189,46 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	key := parts[0] + "/" + db
-	addr, err := g.target(r.Context(), key, parts[0], db)
+	addr, projectID, err := g.target(r.Context(), key, parts[0], db)
 	if err != nil {
 		g.fail(w, r, err)
 		return
+	}
+	if projectID != "" {
+		releaseProj, projWait := g.admit(g.projectLimits, projectID, g.cfg.ProjectRateLimit, g.cfg.ProjectBurst, g.cfg.ProjectMaxInFlight)
+		if releaseProj == nil {
+			w.Header().Set("Retry-After", strconv.Itoa(max(1, int((projWait+time.Second-1)/time.Second))))
+			writeError(w, http.StatusTooManyRequests, "PGRST_GATEWAY", "too many requests for this project")
+			return
+		}
+		defer releaseProj()
 	}
 	ctx := context.WithValue(r.Context(), ctxKey{}, target{key: key, addr: addr, path: path})
 	g.proxy.ServeHTTP(w, r.WithContext(ctx))
 }
 
-// admit takes a request of endpointID through the limits. It returns the
+// admit takes a request through the specified limit map. It returns the
 // function that ends the request, or nil and how long to wait.
-func (g *Gateway) admit(endpointID string) (func(), time.Duration) {
-	if g.cfg.RateLimit == 0 && g.cfg.MaxInFlight == 0 {
+func (g *Gateway) admit(m map[string]*limit, id string, rateLimit float64, burst, maxInFlight int) (func(), time.Duration) {
+	if rateLimit == 0 && maxInFlight == 0 {
 		return func() {}, 0
 	}
 	now := time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	l := g.limits[endpointID]
+	l := m[id]
 	if l == nil {
-		if len(g.limits) >= maxLimits {
-			g.evictLimits(now)
+		if len(m) >= maxLimits {
+			evictLimits(m, now)
 		}
 		l = &limit{}
-		if g.cfg.RateLimit > 0 {
-			l.rate = rate.NewLimiter(rate.Limit(g.cfg.RateLimit), g.cfg.Burst)
+		if rateLimit > 0 {
+			l.rate = rate.NewLimiter(rate.Limit(rateLimit), burst)
 		}
-		g.limits[endpointID] = l
+		m[id] = l
 	}
 	l.used = now
-	if g.cfg.MaxInFlight > 0 && l.inFlight >= g.cfg.MaxInFlight {
+	if maxInFlight > 0 && l.inFlight >= maxInFlight {
 		return nil, time.Second
 	}
 	if l.rate != nil {
@@ -219,14 +246,14 @@ func (g *Gateway) admit(endpointID string) (func(), time.Duration) {
 	}, 0
 }
 
-// maxLimits bounds the endpoints the gateway keeps limits for.
+// maxLimits bounds the entries a gateway limit map keeps.
 const maxLimits = 100000
 
-// evictLimits drops the limits of idle endpoints; g.mu is held.
-func (g *Gateway) evictLimits(now time.Time) {
-	for id, l := range g.limits {
+// evictLimits drops idle entries; g.mu is held.
+func evictLimits(m map[string]*limit, now time.Time) {
+	for id, l := range m {
 		if l.inFlight == 0 && now.Sub(l.used) > time.Minute {
-			delete(g.limits, id)
+			delete(m, id)
 		}
 	}
 }
@@ -237,25 +264,29 @@ func (g *Gateway) forget(key string) {
 	g.mu.Unlock()
 }
 
-func (g *Gateway) target(ctx context.Context, key, endpointID, db string) (string, error) {
+func (g *Gateway) target(ctx context.Context, key, endpointID, db string) (addr, projectID string, err error) {
 	now := time.Now()
 	g.mu.Lock()
 	c, ok := g.cache[key]
 	g.mu.Unlock()
 	if ok && now.Before(c.expires) {
-		return c.addr, nil
+		return c.addr, c.projectID, nil
 	}
-	addr, err := g.cfg.Targets.DataAPITarget(ctx, endpointID, db)
+	if pt, ok := g.cfg.Targets.(ProjectTargets); ok {
+		addr, projectID, err = pt.DataAPITargetInfo(ctx, endpointID, db)
+	} else {
+		addr, err = g.cfg.Targets.DataAPITarget(ctx, endpointID, db)
+	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	g.mu.Lock()
 	if len(g.cache) > 10000 {
 		clear(g.cache)
 	}
-	g.cache[key] = cached{addr: addr, expires: now.Add(g.cfg.CacheTTL)}
+	g.cache[key] = cached{addr: addr, projectID: projectID, expires: now.Add(g.cfg.CacheTTL)}
 	g.mu.Unlock()
-	return addr, nil
+	return addr, projectID, nil
 }
 
 func (g *Gateway) fail(w http.ResponseWriter, r *http.Request, err error) {

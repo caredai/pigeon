@@ -120,6 +120,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	if h.cfg.Storcon != nil {
 		handle("PUT "+StorconPrefix+storcon.NotifyAttachPath, http.HandlerFunc(h.notifyAttach))
 		handle("PUT "+StorconPrefix+storcon.NotifySafekeepersPath, http.HandlerFunc(h.notifySafekeepers))
+		handle("PUT "+StorconPrefix+storcon.ImportCompletePath, http.HandlerFunc(h.importComplete))
 	}
 }
 

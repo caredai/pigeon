@@ -171,4 +171,90 @@ func TestGatewayLimits(t *testing.T) {
 	if _, err := New(Config{Targets: &fakeTargets{}, Prefix: "/x", RateLimit: -1}); err == nil {
 		t.Fatal("negative rate accepted")
 	}
+	if _, err := New(Config{Targets: &fakeTargets{}, Prefix: "/x", ProjectRateLimit: -1}); err == nil {
+		t.Fatal("negative project rate accepted")
+	}
+}
+
+type fakeProjectTargets struct {
+	addr string
+	eps  map[string]string // endpoint -> project
+}
+
+func (f *fakeProjectTargets) DataAPITarget(_ context.Context, ep, db string) (string, error) {
+	if _, ok := f.eps[ep]; !ok || db != "db" {
+		return "", core.ErrNotFound
+	}
+	return f.addr, nil
+}
+
+func (f *fakeProjectTargets) DataAPITargetInfo(_ context.Context, ep, db string) (string, string, error) {
+	pid, ok := f.eps[ep]
+	if !ok || db != "db" {
+		return "", "", core.ErrNotFound
+	}
+	return f.addr, pid, nil
+}
+
+func TestGatewayProjectLimits(t *testing.T) {
+	block := make(chan struct{})
+	entered := make(chan struct{}, 4)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			entered <- struct{}{}
+			<-block
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+	u, _ := url.Parse(upstream.URL)
+	ft := &fakeProjectTargets{addr: u.Host, eps: map[string]string{"ep-1": "proj-1", "ep-2": "proj-1", "ep-3": "proj-2"}}
+	get := func(t *testing.T, g *Gateway, path string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		g.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec
+	}
+
+	t.Run("shared project rate", func(t *testing.T) {
+		g, err := New(Config{Targets: ft, Prefix: "/data-api", ProjectRateLimit: 0.01, ProjectBurst: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := get(t, g, "/data-api/ep-1/db/rest/v1/todos").Code; c != http.StatusOK {
+			t.Fatalf("ep-1 #1: %d", c)
+		}
+		if c := get(t, g, "/data-api/ep-2/db/rest/v1/todos").Code; c != http.StatusOK {
+			t.Fatalf("ep-2 #1: %d", c)
+		}
+		if rec := get(t, g, "/data-api/ep-1/db/rest/v1/todos"); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+			t.Fatalf("proj-1 over burst: %d %q", rec.Code, rec.Header().Get("Retry-After"))
+		}
+		if c := get(t, g, "/data-api/ep-3/db/rest/v1/todos").Code; c != http.StatusOK {
+			t.Fatalf("proj-2 unaffected: %d", c)
+		}
+	})
+
+	t.Run("shared project in flight", func(t *testing.T) {
+		g, err := New(Config{Targets: ft, Prefix: "/data-api", ProjectMaxInFlight: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan int)
+		go func() { done <- get(t, g, "/data-api/ep-1/db/rest/v1/slow").Code }()
+		<-entered
+		if c := get(t, g, "/data-api/ep-2/db/rest/v1/todos").Code; c != http.StatusTooManyRequests {
+			t.Fatalf("second concurrent request in same project: %d", c)
+		}
+		if c := get(t, g, "/data-api/ep-3/db/rest/v1/todos").Code; c != http.StatusOK {
+			t.Fatalf("other project unaffected: %d", c)
+		}
+		close(block)
+		if c := <-done; c != http.StatusOK {
+			t.Fatalf("slow request: %d", c)
+		}
+		if c := get(t, g, "/data-api/ep-2/db/rest/v1/todos").Code; c != http.StatusOK {
+			t.Fatalf("after slow request: %d", c)
+		}
+	})
 }

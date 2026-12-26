@@ -11,12 +11,12 @@ import (
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
 	"github.com/caredai/pigeon/libs/neon/storcon"
+	"github.com/caredai/pigeon/libs/pgident"
 )
 
 // StorconPrefix is the base of storage_controller's compute hooks. Start
 // it with --control-plane-url http://<pigeon>/storcon; it appends
-// /notify-attach and /notify-safekeepers
-// (storage_controller/src/compute_hook.rs).
+// /notify-attach, /notify-safekeepers and /import_complete.
 const StorconPrefix = "/storcon"
 
 // Notifier is the part of control.Service the storage_controller hooks
@@ -24,6 +24,7 @@ const StorconPrefix = "/storcon"
 type Notifier interface {
 	NotifyAttach(ctx context.Context, ts core.TenantShards) (control.AttachResult, error)
 	NotifySafekeepers(ctx context.Context, ts core.TimelineSafekeepers) (control.SafekeepersResult, error)
+	NotifyImportComplete(ctx context.Context, tenantID pgident.TenantID, timelineID pgident.TimelineID, importErr string) error
 }
 
 var _ Notifier = (*control.Service)(nil)
@@ -132,4 +133,35 @@ func (h *Handler) placement(ctx context.Context, req *storcon.NotifyAttach) (cor
 		ts.Shards = append(ts.Shards, core.TenantShard{Number: s.ShardNumber, NodeID: s.NodeID, PageserverURL: url})
 	}
 	return ts, nil
+}
+
+// importComplete serves storage_controller's PUT /storcon/import_complete
+// callback (storage_controller/src/timeline_import.rs).
+func (h *Handler) importComplete(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	sc := h.cfg.Storcon
+	tok, ok := bearer(r)
+	if !ok || !tokenEqual(tok, sc.Token) {
+		h.cfg.Log.WarnContext(ctx, "import_complete: bad token")
+		http.Error(w, "invalid token", http.StatusUnauthorized)
+		return
+	}
+	req, err := storcon.DecodeImportComplete(r.Body)
+	if err != nil {
+		h.cfg.Log.WarnContext(ctx, "import_complete: bad request", "err", err)
+		http.Error(w, err.Error(), storcon.HookStatus(err))
+		return
+	}
+	var errMsg string
+	if req.Error != nil {
+		errMsg = *req.Error
+	}
+	if err := sc.Notifier.NotifyImportComplete(ctx, req.TenantID, req.TimelineID, errMsg); err != nil {
+		status := storcon.HookStatus(err)
+		h.cfg.Log.ErrorContext(ctx, "import_complete failed", "tenant_id", req.TenantID.String(), "timeline_id", req.TimelineID.String(), "status", status, "err", err)
+		http.Error(w, err.Error(), status)
+		return
+	}
+	h.cfg.Log.InfoContext(ctx, "import_complete", "tenant_id", req.TenantID.String(), "timeline_id", req.TimelineID.String(), "has_error", errMsg != "")
+	w.WriteHeader(http.StatusOK)
 }

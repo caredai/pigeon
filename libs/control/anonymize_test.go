@@ -200,6 +200,10 @@ func TestCreateAnonymizedBranch(t *testing.T) {
 	if _, err := e.cpu.WakeTimeTravel(ctx, br.Endpoints[0].ID, control.TimeTravelTarget{Lsn: 0x2000000}); !errors.Is(err, control.ErrWrongLsnOrTimestamp) {
 		t.Errorf("time travel: %v", err)
 	}
+	// Deleting the read-write endpoint of an anonymized branch is blocked.
+	if _, err := e.svc.DeleteEndpoint(ctx, noIdem, res.Project.ID, br.Endpoints[0].ID); !errors.Is(err, core.ErrFailedPrecondition) {
+		t.Errorf("delete read-write endpoint on anonymized branch: %v", err)
+	}
 }
 
 func TestAnonymizationHandlers(t *testing.T) {

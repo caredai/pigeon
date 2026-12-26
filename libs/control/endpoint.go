@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/caredai/pigeon/libs/computeplan"
@@ -228,12 +229,12 @@ func (s *Service) UpdateEndpoint(ctx context.Context, idem Idempotency, in Updat
 		oldSettings := computeplan.PostgresSettings(old.Bounds, s.cfg.ComputeLimits)
 		newSettings := computeplan.PostgresSettings(e.Bounds, s.cfg.ComputeLimits)
 		action := core.ActionApplyConfig
-		if changed(oldSettings, newSettings, computeplan.RequiresRestart) ||
+		if needsComputeRestart(old, e, oldSettings, newSettings, s.cfg.ComputeLimits) ||
 			!slices.Equal(computeplan.UserSettingLibraries(old.PgSettings), computeplan.UserSettingLibraries(e.PgSettings)) {
 			action = core.ActionRestartCompute
 		}
 		ops := []pendingOp{newOp(at, p.ID, e.BranchID, e.ID, action)}
-		if e.Type == core.EndpointReadWrite && changed(oldSettings, newSettings, isReplicaFloor) {
+		if e.Type == core.EndpointReadWrite && replicaFloorRaised(oldSettings, newSettings) {
 			eps, err := tx.ListEndpoints(ctx, p.ID, e.BranchID)
 			if err != nil {
 				return EndpointResult{}, err
@@ -293,8 +294,57 @@ func changed(a, b map[string]string, pick func(string) bool) bool {
 	return false
 }
 
-func isReplicaFloor(name string) bool {
-	return slices.Contains(computeplan.ReplicaFloorSettings, name)
+func replicaFloorRaised(oldSettings, newSettings map[string]string) bool {
+	for _, name := range computeplan.ReplicaFloorSettings {
+		oldVal, err1 := strconv.Atoi(oldSettings[name])
+		newVal, err2 := strconv.Atoi(newSettings[name])
+		if err1 != nil || err2 != nil {
+			if oldSettings[name] != newSettings[name] {
+				return true
+			}
+			continue
+		}
+		if newVal > oldVal {
+			return true
+		}
+	}
+	return false
+}
+
+// needsComputeRestart reports whether changing from old to cur requires
+// restarting Postgres. Shrinking max_cu inside an autoscaled range (without
+// lowering min_cu or changing max_connections) can resize live: vm-monitor
+// shrinks the VM and neon.file_cache_size_limit dynamically, and keeping the
+// slightly higher max_worker_processes / shared_buffers already allocated at
+// old.Min RAM stays safe until the next restart.
+func needsComputeRestart(old, cur core.Endpoint, oldSettings, newSettings map[string]string, lim computeplan.Limits) bool {
+	if changed(oldSettings, newSettings, func(k string) bool {
+		switch k {
+		case "neon.max_file_cache_size", "max_worker_processes", "shared_buffers":
+			return false
+		default:
+			return computeplan.RequiresRestart(k)
+		}
+	}) {
+		return true
+	}
+	shrinkableChanged := oldSettings["neon.max_file_cache_size"] != newSettings["neon.max_file_cache_size"] ||
+		oldSettings["max_worker_processes"] != newSettings["max_worker_processes"] ||
+		oldSettings["shared_buffers"] != newSettings["shared_buffers"]
+	if !shrinkableChanged {
+		return false
+	}
+	oldLFC := computeplan.MaxFileCacheBytes(old.Bounds, lim)
+	newLFC := computeplan.MaxFileCacheBytes(cur.Bounds, lim)
+	if oldLFC == 0 || newLFC == 0 {
+		return true
+	}
+	if cur.Bounds.Max > old.Bounds.Max || cur.Bounds.Min < old.Bounds.Min {
+		return true
+	}
+	return newLFC > oldLFC ||
+		computeplan.MaxWorkerProcesses(cur.Bounds) > computeplan.MaxWorkerProcesses(old.Bounds) ||
+		computeplan.SharedBuffersBytes(cur.Bounds, lim) > computeplan.SharedBuffersBytes(old.Bounds, lim)
 }
 
 // DeleteEndpoint soft-deletes an endpoint and schedules suspend_compute,
@@ -308,6 +358,11 @@ func (s *Service) DeleteEndpoint(ctx context.Context, idem Idempotency, projectI
 		e, err := projectEndpoint(ctx, tx, projectID, endpointID)
 		if err != nil {
 			return EndpointResult{}, err
+		}
+		if e.Type == core.EndpointReadWrite {
+			if b, err := tx.GetBranch(ctx, e.BranchID); err == nil && b.Kind == core.BranchAnonymized {
+				return EndpointResult{}, fmt.Errorf("%w: cannot delete the read-write endpoint of an anonymized branch", core.ErrFailedPrecondition)
+			}
 		}
 		created, err := s.schedule(ctx, tx, projectID, newOp(at, projectID, e.BranchID, e.ID, core.ActionSuspendCompute))
 		if err != nil {

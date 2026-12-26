@@ -22,5 +22,8 @@ func addDataAPIFlags(f *pflag.FlagSet, cfg *app.Config) {
 	f.Float64Var(&d.RateLimit, "data-api-rate-limit", 0, "sustained requests per second one endpoint may make through this api replica's gateway (0: no limit)")
 	f.IntVar(&d.Burst, "data-api-burst", 0, "requests one endpoint may burst above --data-api-rate-limit (0: twice the rate)")
 	f.IntVar(&d.MaxInFlight, "data-api-max-in-flight", 0, "concurrent requests one endpoint may have through this api replica's gateway (0: no limit)")
+	f.Float64Var(&d.ProjectRateLimit, "data-api-project-rate-limit", 0, "sustained requests per second all endpoints of one project may make through this api replica's gateway (0: no limit)")
+	f.IntVar(&d.ProjectBurst, "data-api-project-burst", 0, "requests one project may burst above --data-api-project-rate-limit (0: twice the rate)")
+	f.IntVar(&d.ProjectMaxInFlight, "data-api-project-max-in-flight", 0, "concurrent requests one project may have through this api replica's gateway (0: no limit)")
 	f.BoolVar(&d.AllowInsecureJWKS, "data-api-allow-insecure-jwks", false, "fetch JWKS URLs over http and from private addresses (local stacks only)")
 }

@@ -228,6 +228,40 @@ func markTimelineReady(ctx context.Context, store core.Store, projectID string, 
 	return recorded, err
 }
 
+// NotifyImportComplete handles storage_controller's PUT /import_complete
+// callback (storage_controller/src/timeline_import.rs). It is idempotent:
+// unknown or already-settled timelines return nil; an empty error marks a
+// creating timeline ready, and a non-empty error marks it deleted.
+func (s *Service) NotifyImportComplete(ctx context.Context, tenantID pgident.TenantID, timelineID pgident.TimelineID, importErr string) error {
+	at := now()
+	return s.store.InTx(ctx, func(tx core.Tx) error {
+		p, err := tx.GetProjectByTenant(ctx, tenantID)
+		if errors.Is(err, core.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err = tx.LockProject(ctx, p.ID); err != nil {
+			return err
+		}
+		tl, err := tx.GetTimeline(ctx, timelineID)
+		if errors.Is(err, core.ErrNotFound) || tl.ProjectID != p.ID || tl.DeletedAt != nil {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if tl.State == core.TimelineReady {
+			return nil
+		}
+		if importErr != "" {
+			return tx.MarkTimelineDeleted(ctx, timelineID, at)
+		}
+		return tx.MarkTimelineReady(ctx, timelineID, tl.AncestorLsn)
+	})
+}
+
 // Placements reads the tenant placements NotifyAttach recorded and the
 // timeline safekeepers recorded at timeline creation or by
 // NotifySafekeepers; compute specs take

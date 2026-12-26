@@ -46,6 +46,11 @@ type DataAPIConfig struct {
 	RateLimit   float64
 	Burst       int
 	MaxInFlight int
+	// ProjectRateLimit, ProjectBurst and ProjectMaxInFlight cap requests
+	// across all endpoints of one project through this gateway; 0 does not.
+	ProjectRateLimit   float64
+	ProjectBurst       int
+	ProjectMaxInFlight int
 	// ReapInterval is how often the worker stops PostgREST instances
 	// whose Data API is gone; 0 never.
 	ReapInterval time.Duration
@@ -89,7 +94,8 @@ func (d *DataAPIConfig) validate(c *Config) []error {
 	default:
 		errs = append(errs, fmt.Errorf("data API proxy sslmode %q is not a libpq sslmode", d.ProxySSLMode))
 	}
-	if d.RateLimit < 0 || d.Burst < 0 || d.MaxInFlight < 0 {
+	if d.RateLimit < 0 || d.Burst < 0 || d.MaxInFlight < 0 ||
+		d.ProjectRateLimit < 0 || d.ProjectBurst < 0 || d.ProjectMaxInFlight < 0 {
 		errs = append(errs, errors.New("data API rate limit, burst and in-flight cap must not be negative"))
 	}
 	if c.Role.runsWorkers() && d.ReapInterval != 0 && d.ReapInterval < jobs.MinPeriodicInterval {
@@ -159,6 +165,7 @@ func dataAPIGateway(cfg Config, computes *control.Computes, log *slog.Logger) (f
 	g, err := gateway.New(gateway.Config{
 		Targets: computes, Prefix: cfg.DataAPI.prefix(), Log: log,
 		RateLimit: cfg.DataAPI.RateLimit, Burst: cfg.DataAPI.Burst, MaxInFlight: cfg.DataAPI.MaxInFlight,
+		ProjectRateLimit: cfg.DataAPI.ProjectRateLimit, ProjectBurst: cfg.DataAPI.ProjectBurst, ProjectMaxInFlight: cfg.DataAPI.ProjectMaxInFlight,
 	})
 	if err != nil {
 		return nil, err

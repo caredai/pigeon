@@ -158,3 +158,52 @@ func TestNotifyAttachNotServedByDefault(t *testing.T) {
 		t.Fatalf("got %d", rec.Code)
 	}
 }
+
+func TestImportComplete(t *testing.T) {
+	e, mux := newAttachEnv(t, nodes{})
+	ctx := context.Background()
+	tenant := e.proj.Project.TenantID
+
+	// Create a new timeline in creating state for success and error cases.
+	tlOK := pgident.NewTimelineID()
+	tlErr := pgident.NewTimelineID()
+	if err := e.store.InTx(ctx, func(tx core.Tx) error {
+		if err := tx.CreateTimeline(ctx, &core.Timeline{ID: tlOK, ProjectID: e.proj.Project.ID, State: core.TimelineCreating}); err != nil {
+			return err
+		}
+		return tx.CreateTimeline(ctx, &core.Timeline{ID: tlErr, ProjectID: e.proj.Project.ID, State: core.TimelineCreating})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	okBody := fmt.Sprintf(`{"tenant_id":%q,"timeline_id":%q}`, tenant, tlOK)
+	if rec := putPath(mux, storcon.ImportCompletePath, "", okBody); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no token: %d", rec.Code)
+	}
+	if rec := putPath(mux, storcon.ImportCompletePath, storconToken, `{"tenant_id":`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("malformed: %d", rec.Code)
+	}
+
+	// Success marks creating timeline ready and is idempotent.
+	for range 2 {
+		if rec := putPath(mux, storcon.ImportCompletePath, storconToken, okBody); rec.Code != http.StatusOK {
+			t.Fatalf("import ok: %d %s", rec.Code, rec.Body)
+		}
+	}
+	got, ok := e.store.Timeline(tlOK)
+	if !ok || got.State != core.TimelineReady || got.DeletedAt != nil {
+		t.Fatalf("timeline after ok: %+v %v", got, ok)
+	}
+
+	// Non-empty error marks creating timeline deleted and is idempotent.
+	errBody := fmt.Sprintf(`{"tenant_id":%q,"timeline_id":%q,"error":"import failed"}`, tenant, tlErr)
+	for range 2 {
+		if rec := putPath(mux, storcon.ImportCompletePath, storconToken, errBody); rec.Code != http.StatusOK {
+			t.Fatalf("import err: %d %s", rec.Code, rec.Body)
+		}
+	}
+	got, ok = e.store.Timeline(tlErr)
+	if !ok || got.DeletedAt == nil {
+		t.Fatalf("timeline after err: %+v %v", got, ok)
+	}
+}

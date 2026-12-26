@@ -817,8 +817,15 @@ var ErrDataAPIUnavailable = errors.New("data api unavailable")
 // enabled Data API for that database; ErrEndpointDisabled for a deleted
 // or suspended project.
 func (c *Computes) DataAPITarget(ctx context.Context, endpointID, database string) (string, error) {
+	addr, _, err := c.DataAPITargetInfo(ctx, endpointID, database)
+	return addr, err
+}
+
+// DataAPITargetInfo resolves a gateway request for database on endpointID to
+// its PostgREST address (host:port) and owning project ID.
+func (c *Computes) DataAPITargetInfo(ctx context.Context, endpointID, database string) (addr, projectID string, err error) {
 	var branchID string
-	err := c.store.ReadTx(ctx, func(tx core.Tx) error {
+	err = c.store.ReadTx(ctx, func(tx core.Tx) error {
 		ep, err := tx.GetEndpoint(ctx, endpointID)
 		if err != nil {
 			return err
@@ -841,25 +848,26 @@ func (c *Computes) DataAPITarget(ctx context.Context, endpointID, database strin
 			return notFoundf("data api for database %s on endpoint %s", database, endpointID)
 		}
 		branchID = d.BranchID
+		projectID = p.ID
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if c.cfg.DataAPI.Runtime == nil {
-		return "", ErrDataAPIUnavailable
+		return "", "", ErrDataAPIUnavailable
 	}
 	inst, err := c.cfg.DataAPI.Runtime.InspectDataAPI(ctx, branchID)
 	switch {
 	case isNotFound(err):
-		return "", fmt.Errorf("%w: postgrest of branch %s is not running", ErrDataAPIUnavailable, branchID)
+		return "", "", fmt.Errorf("%w: postgrest of branch %s is not running", ErrDataAPIUnavailable, branchID)
 	case err != nil:
-		return "", err
+		return "", "", err
 	case inst.Addr == "":
 		// A rolling update keeps Addr while the old pod serves.
-		return "", fmt.Errorf("%w: postgrest of branch %s is %s", ErrDataAPIUnavailable, branchID, inst.Phase)
+		return "", "", fmt.Errorf("%w: postgrest of branch %s is %s", ErrDataAPIUnavailable, branchID, inst.Phase)
 	}
-	return inst.Addr, nil
+	return inst.Addr, projectID, nil
 }
 
 // ReapDataAPIs stops PostgREST instances whose Data API is disabled or

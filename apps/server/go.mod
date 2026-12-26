@@ -4,9 +4,9 @@ go 1.27
 
 require (
 	buf.build/go/protovalidate v1.4.1
-	connectrpc.com/connect v1.21.1
-	connectrpc.com/otelconnect v0.12.0
-	connectrpc.com/vanguard v0.4.0
+	connectrpc.com/connect/v2 v2.2.0
+	connectrpc.com/otelconnect v0.12.1
+	connectrpc.com/vanguard v0.6.0
 	github.com/caredai/pigeon/libs/cache v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/computeplan v0.0.0-00010101000000-000000000000
 	github.com/caredai/pigeon/libs/control v0.0.0-00010101000000-000000000000
@@ -53,12 +53,13 @@ require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2 // indirect
 	cel.dev/cel-go v0.33.2 // indirect
 	cel.dev/expr v0.25.3 // indirect
-	connectrpc.com/connect/v2 v2.0.0 // indirect
+	connectrpc.com/connect v1.21.1 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/coder/websocket v1.8.15 // indirect
 	github.com/containerd/errdefs v1.0.0 // indirect
 	github.com/containerd/errdefs/pkg v0.3.0 // indirect
 	github.com/davecgh/go-spew v1.1.1 // indirect

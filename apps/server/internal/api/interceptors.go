@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"buf.build/go/protovalidate"
-	"connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/caredai/pigeon/libs/control"
@@ -60,11 +60,27 @@ func collectTokens(primary string, extra []string) [][]byte {
 	return out
 }
 
+type recvCheckStream struct {
+	connect.ServerStream
+	check func(msg any) error
+}
+
+func (s *recvCheckStream) Receive(msg any) error {
+	if err := s.ServerStream.Receive(msg); err != nil {
+		return err
+	}
+	return s.check(msg)
+}
+
 // authInterceptor checks the static API keys first, then jwt if present.
-func authInterceptor(tokens [][]byte, jwt TokenVerifier, log *slog.Logger) connect.UnaryInterceptorFunc {
-	return func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			got, ok := strings.CutPrefix(req.Header().Get("Authorization"), "Bearer ")
+func authInterceptor(tokens [][]byte, jwt TokenVerifier, log *slog.Logger) connect.ServerInterceptor {
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			var authHeader string
+			if ci, ok := connect.CallInfoForServerContext(ctx); ok {
+				authHeader = ci.RequestHeader().Get("Authorization")
+			}
+			got, ok := strings.CutPrefix(authHeader, "Bearer ")
 			if ok && got != "" {
 				gotBytes := []byte(got)
 				matched := false
@@ -74,32 +90,38 @@ func authInterceptor(tokens [][]byte, jwt TokenVerifier, log *slog.Logger) conne
 					}
 				}
 				if matched {
-					return next(context.WithValue(ctx, principalKey{}, apiKeyPrincipal), req)
+					return next(context.WithValue(ctx, principalKey{}, apiKeyPrincipal), spec, stream)
 				}
 				if jwt != nil && strings.Count(got, ".") == 2 {
 					cert, _ := ctx.Value(peerCertKey{}).(*x509.Certificate)
 					claims, err := jwt.Verify(ctx, got, cert)
 					if err == nil {
-						return next(context.WithValue(ctx, principalKey{}, claims.Principal()), req)
+						return next(context.WithValue(ctx, principalKey{}, claims.Principal()), spec, stream)
 					}
-					log.InfoContext(ctx, "api: platform token rejected", "procedure", req.Spec().Procedure, "error", err)
+					log.InfoContext(ctx, "api: platform token rejected", "procedure", spec.Procedure, "error", err)
 				}
 			}
-			return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing or invalid API token"))
+			return connect.NewError(connect.CodeUnauthenticated, "missing or invalid API token")
 		}
 	}
 }
 
 // validateInterceptor checks the request against its protovalidate rules.
-func validateInterceptor(v protovalidate.Validator) connect.UnaryInterceptorFunc {
-	return func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			if m, ok := req.Any().(proto.Message); ok {
-				if err := v.Validate(m); err != nil {
-					return nil, connect.NewError(connect.CodeInvalidArgument, err)
-				}
+func validateInterceptor(v protovalidate.Validator) connect.ServerInterceptor {
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			wrapped := &recvCheckStream{
+				ServerStream: stream,
+				check: func(msg any) error {
+					if m, ok := msg.(proto.Message); ok {
+						if err := v.Validate(m); err != nil {
+							return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
+						}
+					}
+					return nil
+				},
 			}
-			return next(ctx, req)
+			return next(ctx, spec, wrapped)
 		}
 	}
 }
@@ -111,24 +133,30 @@ type projectScoped interface {
 // principalAuthzInterceptor enforces per-principal project isolation when
 // enabled: any project-scoped RPC called by a JWT principal (not the static
 // API key) must target a project owned by that principal.
-func principalAuthzInterceptor(enforce bool, svc *control.Service, log *slog.Logger) connect.UnaryInterceptorFunc {
-	return func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+func principalAuthzInterceptor(enforce bool, svc *control.Service, log *slog.Logger) connect.ServerInterceptor {
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			if !enforce {
-				return next(ctx, req)
+				return next(ctx, spec, stream)
 			}
 			p := callerPrincipal(ctx)
 			if p == "" || p == apiKeyPrincipal {
-				return next(ctx, req)
+				return next(ctx, spec, stream)
 			}
-			if ps, ok := req.Any().(projectScoped); ok {
-				if pid := ps.GetProjectId(); pid != "" {
-					if err := svc.AuthorizeProject(ctx, pid, p); err != nil {
-						return nil, toConnectError(ctx, log, req.Spec().Procedure, err)
+			wrapped := &recvCheckStream{
+				ServerStream: stream,
+				check: func(msg any) error {
+					if ps, ok := msg.(projectScoped); ok {
+						if pid := ps.GetProjectId(); pid != "" {
+							if err := svc.AuthorizeProject(ctx, pid, p); err != nil {
+								return toConnectError(ctx, log, spec.Procedure, err)
+							}
+						}
 					}
-				}
+					return nil
+				},
 			}
-			return next(ctx, req)
+			return next(ctx, spec, wrapped)
 		}
 	}
 }
@@ -139,14 +167,13 @@ func callerPrincipal(ctx context.Context) string {
 }
 
 // errorInterceptor maps the handlers' errors to Connect codes.
-func errorInterceptor(log *slog.Logger) connect.UnaryInterceptorFunc {
-	return func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			resp, err := next(ctx, req)
-			if err != nil {
-				return nil, toConnectError(ctx, log, req.Spec().Procedure, err)
+func errorInterceptor(log *slog.Logger) connect.ServerInterceptor {
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			if err := next(ctx, spec, stream); err != nil {
+				return toConnectError(ctx, log, spec.Procedure, err)
 			}
-			return resp, nil
+			return nil
 		}
 	}
 }
@@ -184,16 +211,16 @@ func toConnectError(ctx context.Context, log *slog.Logger, procedure string, err
 	}
 	if code == connect.CodeInternal {
 		log.ErrorContext(ctx, "api: internal error", "procedure", procedure, "error", err)
-		return connect.NewError(code, errors.New("internal error"))
+		return connect.NewError(code, "internal error")
 	}
-	return connect.NewError(code, err)
+	return connect.NewError(code, err.Error()).WithCause(err)
 }
 
 // idempotency returns the request's Idempotency-Key, scoped to the caller.
 func idempotency(ctx context.Context) control.Idempotency {
 	var idem control.Idempotency
 	idem.Principal, _ = ctx.Value(principalKey{}).(string)
-	if ci, ok := connect.CallInfoForHandlerContext(ctx); ok {
+	if ci, ok := connect.CallInfoForServerContext(ctx); ok {
 		idem.Key = ci.RequestHeader().Get(IdempotencyKeyHeader)
 	}
 	return idem

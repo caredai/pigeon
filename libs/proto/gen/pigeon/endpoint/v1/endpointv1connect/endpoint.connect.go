@@ -5,52 +5,90 @@
 package endpointv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/endpoint/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// EndpointServiceName is the fully-qualified name of the EndpointService service.
 	EndpointServiceName = "pigeon.endpoint.v1.EndpointService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// EndpointServiceCreateEndpointProcedure is the fully-qualified name of the EndpointService's
+	// EndpointServiceCreateEndpointProcedure is the procedure name of the EndpointService's
 	// CreateEndpoint RPC.
 	EndpointServiceCreateEndpointProcedure = "/pigeon.endpoint.v1.EndpointService/CreateEndpoint"
-	// EndpointServiceGetEndpointProcedure is the fully-qualified name of the EndpointService's
-	// GetEndpoint RPC.
+	// EndpointServiceGetEndpointProcedure is the procedure name of the EndpointService's GetEndpoint
+	// RPC.
 	EndpointServiceGetEndpointProcedure = "/pigeon.endpoint.v1.EndpointService/GetEndpoint"
-	// EndpointServiceListEndpointsProcedure is the fully-qualified name of the EndpointService's
+	// EndpointServiceListEndpointsProcedure is the procedure name of the EndpointService's
 	// ListEndpoints RPC.
 	EndpointServiceListEndpointsProcedure = "/pigeon.endpoint.v1.EndpointService/ListEndpoints"
-	// EndpointServiceUpdateEndpointProcedure is the fully-qualified name of the EndpointService's
+	// EndpointServiceUpdateEndpointProcedure is the procedure name of the EndpointService's
 	// UpdateEndpoint RPC.
 	EndpointServiceUpdateEndpointProcedure = "/pigeon.endpoint.v1.EndpointService/UpdateEndpoint"
-	// EndpointServiceRestartEndpointProcedure is the fully-qualified name of the EndpointService's
+	// EndpointServiceRestartEndpointProcedure is the procedure name of the EndpointService's
 	// RestartEndpoint RPC.
 	EndpointServiceRestartEndpointProcedure = "/pigeon.endpoint.v1.EndpointService/RestartEndpoint"
-	// EndpointServiceDeleteEndpointProcedure is the fully-qualified name of the EndpointService's
+	// EndpointServiceDeleteEndpointProcedure is the procedure name of the EndpointService's
 	// DeleteEndpoint RPC.
 	EndpointServiceDeleteEndpointProcedure = "/pigeon.endpoint.v1.EndpointService/DeleteEndpoint"
+)
+
+var (
+	endpointServiceCreateEndpointSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_endpoint_v1_endpoint_proto.Services().ByName("EndpointService").Methods().ByName("CreateEndpoint"),
+			Procedure:  EndpointServiceCreateEndpointProcedure,
+		}
+	})
+	endpointServiceGetEndpointSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_pigeon_endpoint_v1_endpoint_proto.Services().ByName("EndpointService").Methods().ByName("GetEndpoint"),
+			Procedure:        EndpointServiceGetEndpointProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	endpointServiceListEndpointsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_pigeon_endpoint_v1_endpoint_proto.Services().ByName("EndpointService").Methods().ByName("ListEndpoints"),
+			Procedure:        EndpointServiceListEndpointsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	endpointServiceUpdateEndpointSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_endpoint_v1_endpoint_proto.Services().ByName("EndpointService").Methods().ByName("UpdateEndpoint"),
+			Procedure:  EndpointServiceUpdateEndpointProcedure,
+		}
+	})
+	endpointServiceRestartEndpointSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_endpoint_v1_endpoint_proto.Services().ByName("EndpointService").Methods().ByName("RestartEndpoint"),
+			Procedure:  EndpointServiceRestartEndpointProcedure,
+		}
+	})
+	endpointServiceDeleteEndpointSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_endpoint_v1_endpoint_proto.Services().ByName("EndpointService").Methods().ByName("DeleteEndpoint"),
+			Procedure:  EndpointServiceDeleteEndpointProcedure,
+		}
+	})
 )
 
 // EndpointServiceClient is a client for the pigeon.endpoint.v1.EndpointService service.
@@ -77,119 +115,9 @@ type EndpointServiceClient interface {
 }
 
 // NewEndpointServiceClient constructs a client for the pigeon.endpoint.v1.EndpointService service.
-// By default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped
-// responses, and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
-// connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewEndpointServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) EndpointServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	endpointServiceMethods := v1.File_pigeon_endpoint_v1_endpoint_proto.Services().ByName("EndpointService").Methods()
-	return &endpointServiceClient{
-		createEndpoint: connect.NewClient[v1.CreateEndpointRequest, v1.CreateEndpointResponse](
-			httpClient,
-			baseURL+EndpointServiceCreateEndpointProcedure,
-			connect.WithSchema(endpointServiceMethods.ByName("CreateEndpoint")),
-			connect.WithClientOptions(opts...),
-		),
-		getEndpoint: connect.NewClient[v1.GetEndpointRequest, v1.GetEndpointResponse](
-			httpClient,
-			baseURL+EndpointServiceGetEndpointProcedure,
-			connect.WithSchema(endpointServiceMethods.ByName("GetEndpoint")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		listEndpoints: connect.NewClient[v1.ListEndpointsRequest, v1.ListEndpointsResponse](
-			httpClient,
-			baseURL+EndpointServiceListEndpointsProcedure,
-			connect.WithSchema(endpointServiceMethods.ByName("ListEndpoints")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		updateEndpoint: connect.NewClient[v1.UpdateEndpointRequest, v1.UpdateEndpointResponse](
-			httpClient,
-			baseURL+EndpointServiceUpdateEndpointProcedure,
-			connect.WithSchema(endpointServiceMethods.ByName("UpdateEndpoint")),
-			connect.WithClientOptions(opts...),
-		),
-		restartEndpoint: connect.NewClient[v1.RestartEndpointRequest, v1.RestartEndpointResponse](
-			httpClient,
-			baseURL+EndpointServiceRestartEndpointProcedure,
-			connect.WithSchema(endpointServiceMethods.ByName("RestartEndpoint")),
-			connect.WithClientOptions(opts...),
-		),
-		deleteEndpoint: connect.NewClient[v1.DeleteEndpointRequest, v1.DeleteEndpointResponse](
-			httpClient,
-			baseURL+EndpointServiceDeleteEndpointProcedure,
-			connect.WithSchema(endpointServiceMethods.ByName("DeleteEndpoint")),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// endpointServiceClient implements EndpointServiceClient.
-type endpointServiceClient struct {
-	createEndpoint  *connect.Client[v1.CreateEndpointRequest, v1.CreateEndpointResponse]
-	getEndpoint     *connect.Client[v1.GetEndpointRequest, v1.GetEndpointResponse]
-	listEndpoints   *connect.Client[v1.ListEndpointsRequest, v1.ListEndpointsResponse]
-	updateEndpoint  *connect.Client[v1.UpdateEndpointRequest, v1.UpdateEndpointResponse]
-	restartEndpoint *connect.Client[v1.RestartEndpointRequest, v1.RestartEndpointResponse]
-	deleteEndpoint  *connect.Client[v1.DeleteEndpointRequest, v1.DeleteEndpointResponse]
-}
-
-// CreateEndpoint calls pigeon.endpoint.v1.EndpointService.CreateEndpoint.
-func (c *endpointServiceClient) CreateEndpoint(ctx context.Context, req *v1.CreateEndpointRequest) (*v1.CreateEndpointResponse, error) {
-	response, err := c.createEndpoint.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// GetEndpoint calls pigeon.endpoint.v1.EndpointService.GetEndpoint.
-func (c *endpointServiceClient) GetEndpoint(ctx context.Context, req *v1.GetEndpointRequest) (*v1.GetEndpointResponse, error) {
-	response, err := c.getEndpoint.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// ListEndpoints calls pigeon.endpoint.v1.EndpointService.ListEndpoints.
-func (c *endpointServiceClient) ListEndpoints(ctx context.Context, req *v1.ListEndpointsRequest) (*v1.ListEndpointsResponse, error) {
-	response, err := c.listEndpoints.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// UpdateEndpoint calls pigeon.endpoint.v1.EndpointService.UpdateEndpoint.
-func (c *endpointServiceClient) UpdateEndpoint(ctx context.Context, req *v1.UpdateEndpointRequest) (*v1.UpdateEndpointResponse, error) {
-	response, err := c.updateEndpoint.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// RestartEndpoint calls pigeon.endpoint.v1.EndpointService.RestartEndpoint.
-func (c *endpointServiceClient) RestartEndpoint(ctx context.Context, req *v1.RestartEndpointRequest) (*v1.RestartEndpointResponse, error) {
-	response, err := c.restartEndpoint.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// DeleteEndpoint calls pigeon.endpoint.v1.EndpointService.DeleteEndpoint.
-func (c *endpointServiceClient) DeleteEndpoint(ctx context.Context, req *v1.DeleteEndpointRequest) (*v1.DeleteEndpointResponse, error) {
-	response, err := c.deleteEndpoint.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
+// Multiple service clients may share a single connect.Client.
+func NewEndpointServiceClient(client *connect.Client) EndpointServiceClient {
+	return &endpointServiceClient{client: client}
 }
 
 // EndpointServiceHandler is an implementation of the pigeon.endpoint.v1.EndpointService service.
@@ -215,94 +143,169 @@ type EndpointServiceHandler interface {
 	DeleteEndpoint(context.Context, *v1.DeleteEndpointRequest) (*v1.DeleteEndpointResponse, error)
 }
 
-// NewEndpointServiceHandler builds an HTTP handler from the service implementation. It returns the
-// path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewEndpointServiceHandler(svc EndpointServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	endpointServiceMethods := v1.File_pigeon_endpoint_v1_endpoint_proto.Services().ByName("EndpointService").Methods()
-	endpointServiceCreateEndpointHandler := connect.NewUnaryHandlerSimple(
-		EndpointServiceCreateEndpointProcedure,
-		svc.CreateEndpoint,
-		connect.WithSchema(endpointServiceMethods.ByName("CreateEndpoint")),
-		connect.WithHandlerOptions(opts...),
+// RegisterEndpointServiceHandler registers svc as the pigeon.endpoint.v1.EndpointService
+// implementation on server.
+func RegisterEndpointServiceHandler(server *connect.Server, svc EndpointServiceHandler) {
+	adapter := endpointServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: endpointServiceCreateEndpointSpec(), Handler: adapter.createEndpoint},
+		connect.Method{Spec: endpointServiceGetEndpointSpec(), Handler: adapter.getEndpoint},
+		connect.Method{Spec: endpointServiceListEndpointsSpec(), Handler: adapter.listEndpoints},
+		connect.Method{Spec: endpointServiceUpdateEndpointSpec(), Handler: adapter.updateEndpoint},
+		connect.Method{Spec: endpointServiceRestartEndpointSpec(), Handler: adapter.restartEndpoint},
+		connect.Method{Spec: endpointServiceDeleteEndpointSpec(), Handler: adapter.deleteEndpoint},
 	)
-	endpointServiceGetEndpointHandler := connect.NewUnaryHandlerSimple(
-		EndpointServiceGetEndpointProcedure,
-		svc.GetEndpoint,
-		connect.WithSchema(endpointServiceMethods.ByName("GetEndpoint")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	endpointServiceListEndpointsHandler := connect.NewUnaryHandlerSimple(
-		EndpointServiceListEndpointsProcedure,
-		svc.ListEndpoints,
-		connect.WithSchema(endpointServiceMethods.ByName("ListEndpoints")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	endpointServiceUpdateEndpointHandler := connect.NewUnaryHandlerSimple(
-		EndpointServiceUpdateEndpointProcedure,
-		svc.UpdateEndpoint,
-		connect.WithSchema(endpointServiceMethods.ByName("UpdateEndpoint")),
-		connect.WithHandlerOptions(opts...),
-	)
-	endpointServiceRestartEndpointHandler := connect.NewUnaryHandlerSimple(
-		EndpointServiceRestartEndpointProcedure,
-		svc.RestartEndpoint,
-		connect.WithSchema(endpointServiceMethods.ByName("RestartEndpoint")),
-		connect.WithHandlerOptions(opts...),
-	)
-	endpointServiceDeleteEndpointHandler := connect.NewUnaryHandlerSimple(
-		EndpointServiceDeleteEndpointProcedure,
-		svc.DeleteEndpoint,
-		connect.WithSchema(endpointServiceMethods.ByName("DeleteEndpoint")),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/pigeon.endpoint.v1.EndpointService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case EndpointServiceCreateEndpointProcedure:
-			endpointServiceCreateEndpointHandler.ServeHTTP(w, r)
-		case EndpointServiceGetEndpointProcedure:
-			endpointServiceGetEndpointHandler.ServeHTTP(w, r)
-		case EndpointServiceListEndpointsProcedure:
-			endpointServiceListEndpointsHandler.ServeHTTP(w, r)
-		case EndpointServiceUpdateEndpointProcedure:
-			endpointServiceUpdateEndpointHandler.ServeHTTP(w, r)
-		case EndpointServiceRestartEndpointProcedure:
-			endpointServiceRestartEndpointHandler.ServeHTTP(w, r)
-		case EndpointServiceDeleteEndpointProcedure:
-			endpointServiceDeleteEndpointHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
 }
 
 // UnimplementedEndpointServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedEndpointServiceHandler struct{}
 
 func (UnimplementedEndpointServiceHandler) CreateEndpoint(context.Context, *v1.CreateEndpointRequest) (*v1.CreateEndpointResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.endpoint.v1.EndpointService.CreateEndpoint is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.endpoint.v1.EndpointService.CreateEndpoint is not implemented")
 }
 
 func (UnimplementedEndpointServiceHandler) GetEndpoint(context.Context, *v1.GetEndpointRequest) (*v1.GetEndpointResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.endpoint.v1.EndpointService.GetEndpoint is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.endpoint.v1.EndpointService.GetEndpoint is not implemented")
 }
 
 func (UnimplementedEndpointServiceHandler) ListEndpoints(context.Context, *v1.ListEndpointsRequest) (*v1.ListEndpointsResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.endpoint.v1.EndpointService.ListEndpoints is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.endpoint.v1.EndpointService.ListEndpoints is not implemented")
 }
 
 func (UnimplementedEndpointServiceHandler) UpdateEndpoint(context.Context, *v1.UpdateEndpointRequest) (*v1.UpdateEndpointResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.endpoint.v1.EndpointService.UpdateEndpoint is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.endpoint.v1.EndpointService.UpdateEndpoint is not implemented")
 }
 
 func (UnimplementedEndpointServiceHandler) RestartEndpoint(context.Context, *v1.RestartEndpointRequest) (*v1.RestartEndpointResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.endpoint.v1.EndpointService.RestartEndpoint is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.endpoint.v1.EndpointService.RestartEndpoint is not implemented")
 }
 
 func (UnimplementedEndpointServiceHandler) DeleteEndpoint(context.Context, *v1.DeleteEndpointRequest) (*v1.DeleteEndpointResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.endpoint.v1.EndpointService.DeleteEndpoint is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.endpoint.v1.EndpointService.DeleteEndpoint is not implemented")
+}
+
+type endpointServiceClient struct {
+	client *connect.Client
+}
+
+func (c *endpointServiceClient) CreateEndpoint(ctx context.Context, req *v1.CreateEndpointRequest) (*v1.CreateEndpointResponse, error) {
+	var res v1.CreateEndpointResponse
+	if err := c.client.CallUnary(ctx, endpointServiceCreateEndpointSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *endpointServiceClient) GetEndpoint(ctx context.Context, req *v1.GetEndpointRequest) (*v1.GetEndpointResponse, error) {
+	var res v1.GetEndpointResponse
+	if err := c.client.CallUnary(ctx, endpointServiceGetEndpointSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *endpointServiceClient) ListEndpoints(ctx context.Context, req *v1.ListEndpointsRequest) (*v1.ListEndpointsResponse, error) {
+	var res v1.ListEndpointsResponse
+	if err := c.client.CallUnary(ctx, endpointServiceListEndpointsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *endpointServiceClient) UpdateEndpoint(ctx context.Context, req *v1.UpdateEndpointRequest) (*v1.UpdateEndpointResponse, error) {
+	var res v1.UpdateEndpointResponse
+	if err := c.client.CallUnary(ctx, endpointServiceUpdateEndpointSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *endpointServiceClient) RestartEndpoint(ctx context.Context, req *v1.RestartEndpointRequest) (*v1.RestartEndpointResponse, error) {
+	var res v1.RestartEndpointResponse
+	if err := c.client.CallUnary(ctx, endpointServiceRestartEndpointSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *endpointServiceClient) DeleteEndpoint(ctx context.Context, req *v1.DeleteEndpointRequest) (*v1.DeleteEndpointResponse, error) {
+	var res v1.DeleteEndpointResponse
+	if err := c.client.CallUnary(ctx, endpointServiceDeleteEndpointSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type endpointServiceHandler struct{ svc EndpointServiceHandler }
+
+func (h endpointServiceHandler) createEndpoint(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateEndpointRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateEndpoint(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h endpointServiceHandler) getEndpoint(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetEndpointRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetEndpoint(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h endpointServiceHandler) listEndpoints(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListEndpointsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListEndpoints(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h endpointServiceHandler) updateEndpoint(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateEndpointRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateEndpoint(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h endpointServiceHandler) restartEndpoint(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RestartEndpointRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RestartEndpoint(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h endpointServiceHandler) deleteEndpoint(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteEndpointRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteEndpoint(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

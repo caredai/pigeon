@@ -5,49 +5,80 @@
 package branchv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// DataAPIServiceName is the fully-qualified name of the DataAPIService service.
 	DataAPIServiceName = "pigeon.branch.v1.DataAPIService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// DataAPIServiceEnableDataAPIProcedure is the fully-qualified name of the DataAPIService's
-	// EnableDataAPI RPC.
-	DataAPIServiceEnableDataAPIProcedure = "/pigeon.branch.v1.DataAPIService/EnableDataAPI"
-	// DataAPIServiceGetDataAPIProcedure is the fully-qualified name of the DataAPIService's GetDataAPI
+	// DataAPIServiceEnableDataAPIProcedure is the procedure name of the DataAPIService's EnableDataAPI
 	// RPC.
+	DataAPIServiceEnableDataAPIProcedure = "/pigeon.branch.v1.DataAPIService/EnableDataAPI"
+	// DataAPIServiceGetDataAPIProcedure is the procedure name of the DataAPIService's GetDataAPI RPC.
 	DataAPIServiceGetDataAPIProcedure = "/pigeon.branch.v1.DataAPIService/GetDataAPI"
-	// DataAPIServiceDisableDataAPIProcedure is the fully-qualified name of the DataAPIService's
+	// DataAPIServiceDisableDataAPIProcedure is the procedure name of the DataAPIService's
 	// DisableDataAPI RPC.
 	DataAPIServiceDisableDataAPIProcedure = "/pigeon.branch.v1.DataAPIService/DisableDataAPI"
-	// DataAPIServiceRefreshDataAPIProcedure is the fully-qualified name of the DataAPIService's
+	// DataAPIServiceRefreshDataAPIProcedure is the procedure name of the DataAPIService's
 	// RefreshDataAPI RPC.
 	DataAPIServiceRefreshDataAPIProcedure = "/pigeon.branch.v1.DataAPIService/RefreshDataAPI"
-	// DataAPIServiceGetDataAPIAdvisorsProcedure is the fully-qualified name of the DataAPIService's
+	// DataAPIServiceGetDataAPIAdvisorsProcedure is the procedure name of the DataAPIService's
 	// GetDataAPIAdvisors RPC.
 	DataAPIServiceGetDataAPIAdvisorsProcedure = "/pigeon.branch.v1.DataAPIService/GetDataAPIAdvisors"
+)
+
+var (
+	dataAPIServiceEnableDataAPISpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_pigeon_branch_v1_data_api_proto.Services().ByName("DataAPIService").Methods().ByName("EnableDataAPI"),
+			Procedure:        DataAPIServiceEnableDataAPIProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
+	dataAPIServiceGetDataAPISpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_pigeon_branch_v1_data_api_proto.Services().ByName("DataAPIService").Methods().ByName("GetDataAPI"),
+			Procedure:        DataAPIServiceGetDataAPIProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	dataAPIServiceDisableDataAPISpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_branch_v1_data_api_proto.Services().ByName("DataAPIService").Methods().ByName("DisableDataAPI"),
+			Procedure:  DataAPIServiceDisableDataAPIProcedure,
+		}
+	})
+	dataAPIServiceRefreshDataAPISpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_branch_v1_data_api_proto.Services().ByName("DataAPIService").Methods().ByName("RefreshDataAPI"),
+			Procedure:  DataAPIServiceRefreshDataAPIProcedure,
+		}
+	})
+	dataAPIServiceGetDataAPIAdvisorsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_pigeon_branch_v1_data_api_proto.Services().ByName("DataAPIService").Methods().ByName("GetDataAPIAdvisors"),
+			Procedure:        DataAPIServiceGetDataAPIAdvisorsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 )
 
 // DataAPIServiceClient is a client for the pigeon.branch.v1.DataAPIService service.
@@ -71,105 +102,10 @@ type DataAPIServiceClient interface {
 	GetDataAPIAdvisors(context.Context, *v1.GetDataAPIAdvisorsRequest) (*v1.GetDataAPIAdvisorsResponse, error)
 }
 
-// NewDataAPIServiceClient constructs a client for the pigeon.branch.v1.DataAPIService service. By
-// default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses,
-// and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
-// connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewDataAPIServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) DataAPIServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	dataAPIServiceMethods := v1.File_pigeon_branch_v1_data_api_proto.Services().ByName("DataAPIService").Methods()
-	return &dataAPIServiceClient{
-		enableDataAPI: connect.NewClient[v1.EnableDataAPIRequest, v1.EnableDataAPIResponse](
-			httpClient,
-			baseURL+DataAPIServiceEnableDataAPIProcedure,
-			connect.WithSchema(dataAPIServiceMethods.ByName("EnableDataAPI")),
-			connect.WithIdempotency(connect.IdempotencyIdempotent),
-			connect.WithClientOptions(opts...),
-		),
-		getDataAPI: connect.NewClient[v1.GetDataAPIRequest, v1.GetDataAPIResponse](
-			httpClient,
-			baseURL+DataAPIServiceGetDataAPIProcedure,
-			connect.WithSchema(dataAPIServiceMethods.ByName("GetDataAPI")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		disableDataAPI: connect.NewClient[v1.DisableDataAPIRequest, v1.DisableDataAPIResponse](
-			httpClient,
-			baseURL+DataAPIServiceDisableDataAPIProcedure,
-			connect.WithSchema(dataAPIServiceMethods.ByName("DisableDataAPI")),
-			connect.WithClientOptions(opts...),
-		),
-		refreshDataAPI: connect.NewClient[v1.RefreshDataAPIRequest, v1.RefreshDataAPIResponse](
-			httpClient,
-			baseURL+DataAPIServiceRefreshDataAPIProcedure,
-			connect.WithSchema(dataAPIServiceMethods.ByName("RefreshDataAPI")),
-			connect.WithClientOptions(opts...),
-		),
-		getDataAPIAdvisors: connect.NewClient[v1.GetDataAPIAdvisorsRequest, v1.GetDataAPIAdvisorsResponse](
-			httpClient,
-			baseURL+DataAPIServiceGetDataAPIAdvisorsProcedure,
-			connect.WithSchema(dataAPIServiceMethods.ByName("GetDataAPIAdvisors")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// dataAPIServiceClient implements DataAPIServiceClient.
-type dataAPIServiceClient struct {
-	enableDataAPI      *connect.Client[v1.EnableDataAPIRequest, v1.EnableDataAPIResponse]
-	getDataAPI         *connect.Client[v1.GetDataAPIRequest, v1.GetDataAPIResponse]
-	disableDataAPI     *connect.Client[v1.DisableDataAPIRequest, v1.DisableDataAPIResponse]
-	refreshDataAPI     *connect.Client[v1.RefreshDataAPIRequest, v1.RefreshDataAPIResponse]
-	getDataAPIAdvisors *connect.Client[v1.GetDataAPIAdvisorsRequest, v1.GetDataAPIAdvisorsResponse]
-}
-
-// EnableDataAPI calls pigeon.branch.v1.DataAPIService.EnableDataAPI.
-func (c *dataAPIServiceClient) EnableDataAPI(ctx context.Context, req *v1.EnableDataAPIRequest) (*v1.EnableDataAPIResponse, error) {
-	response, err := c.enableDataAPI.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// GetDataAPI calls pigeon.branch.v1.DataAPIService.GetDataAPI.
-func (c *dataAPIServiceClient) GetDataAPI(ctx context.Context, req *v1.GetDataAPIRequest) (*v1.GetDataAPIResponse, error) {
-	response, err := c.getDataAPI.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// DisableDataAPI calls pigeon.branch.v1.DataAPIService.DisableDataAPI.
-func (c *dataAPIServiceClient) DisableDataAPI(ctx context.Context, req *v1.DisableDataAPIRequest) (*v1.DisableDataAPIResponse, error) {
-	response, err := c.disableDataAPI.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// RefreshDataAPI calls pigeon.branch.v1.DataAPIService.RefreshDataAPI.
-func (c *dataAPIServiceClient) RefreshDataAPI(ctx context.Context, req *v1.RefreshDataAPIRequest) (*v1.RefreshDataAPIResponse, error) {
-	response, err := c.refreshDataAPI.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// GetDataAPIAdvisors calls pigeon.branch.v1.DataAPIService.GetDataAPIAdvisors.
-func (c *dataAPIServiceClient) GetDataAPIAdvisors(ctx context.Context, req *v1.GetDataAPIAdvisorsRequest) (*v1.GetDataAPIAdvisorsResponse, error) {
-	response, err := c.getDataAPIAdvisors.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
+// NewDataAPIServiceClient constructs a client for the pigeon.branch.v1.DataAPIService service.
+// Multiple service clients may share a single connect.Client.
+func NewDataAPIServiceClient(client *connect.Client) DataAPIServiceClient {
+	return &dataAPIServiceClient{client: client}
 }
 
 // DataAPIServiceHandler is an implementation of the pigeon.branch.v1.DataAPIService service.
@@ -193,83 +129,144 @@ type DataAPIServiceHandler interface {
 	GetDataAPIAdvisors(context.Context, *v1.GetDataAPIAdvisorsRequest) (*v1.GetDataAPIAdvisorsResponse, error)
 }
 
-// NewDataAPIServiceHandler builds an HTTP handler from the service implementation. It returns the
-// path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewDataAPIServiceHandler(svc DataAPIServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	dataAPIServiceMethods := v1.File_pigeon_branch_v1_data_api_proto.Services().ByName("DataAPIService").Methods()
-	dataAPIServiceEnableDataAPIHandler := connect.NewUnaryHandlerSimple(
-		DataAPIServiceEnableDataAPIProcedure,
-		svc.EnableDataAPI,
-		connect.WithSchema(dataAPIServiceMethods.ByName("EnableDataAPI")),
-		connect.WithIdempotency(connect.IdempotencyIdempotent),
-		connect.WithHandlerOptions(opts...),
+// RegisterDataAPIServiceHandler registers svc as the pigeon.branch.v1.DataAPIService implementation
+// on server.
+func RegisterDataAPIServiceHandler(server *connect.Server, svc DataAPIServiceHandler) {
+	adapter := dataAPIServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: dataAPIServiceEnableDataAPISpec(), Handler: adapter.enableDataAPI},
+		connect.Method{Spec: dataAPIServiceGetDataAPISpec(), Handler: adapter.getDataAPI},
+		connect.Method{Spec: dataAPIServiceDisableDataAPISpec(), Handler: adapter.disableDataAPI},
+		connect.Method{Spec: dataAPIServiceRefreshDataAPISpec(), Handler: adapter.refreshDataAPI},
+		connect.Method{Spec: dataAPIServiceGetDataAPIAdvisorsSpec(), Handler: adapter.getDataAPIAdvisors},
 	)
-	dataAPIServiceGetDataAPIHandler := connect.NewUnaryHandlerSimple(
-		DataAPIServiceGetDataAPIProcedure,
-		svc.GetDataAPI,
-		connect.WithSchema(dataAPIServiceMethods.ByName("GetDataAPI")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	dataAPIServiceDisableDataAPIHandler := connect.NewUnaryHandlerSimple(
-		DataAPIServiceDisableDataAPIProcedure,
-		svc.DisableDataAPI,
-		connect.WithSchema(dataAPIServiceMethods.ByName("DisableDataAPI")),
-		connect.WithHandlerOptions(opts...),
-	)
-	dataAPIServiceRefreshDataAPIHandler := connect.NewUnaryHandlerSimple(
-		DataAPIServiceRefreshDataAPIProcedure,
-		svc.RefreshDataAPI,
-		connect.WithSchema(dataAPIServiceMethods.ByName("RefreshDataAPI")),
-		connect.WithHandlerOptions(opts...),
-	)
-	dataAPIServiceGetDataAPIAdvisorsHandler := connect.NewUnaryHandlerSimple(
-		DataAPIServiceGetDataAPIAdvisorsProcedure,
-		svc.GetDataAPIAdvisors,
-		connect.WithSchema(dataAPIServiceMethods.ByName("GetDataAPIAdvisors")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/pigeon.branch.v1.DataAPIService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case DataAPIServiceEnableDataAPIProcedure:
-			dataAPIServiceEnableDataAPIHandler.ServeHTTP(w, r)
-		case DataAPIServiceGetDataAPIProcedure:
-			dataAPIServiceGetDataAPIHandler.ServeHTTP(w, r)
-		case DataAPIServiceDisableDataAPIProcedure:
-			dataAPIServiceDisableDataAPIHandler.ServeHTTP(w, r)
-		case DataAPIServiceRefreshDataAPIProcedure:
-			dataAPIServiceRefreshDataAPIHandler.ServeHTTP(w, r)
-		case DataAPIServiceGetDataAPIAdvisorsProcedure:
-			dataAPIServiceGetDataAPIAdvisorsHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
 }
 
 // UnimplementedDataAPIServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedDataAPIServiceHandler struct{}
 
 func (UnimplementedDataAPIServiceHandler) EnableDataAPI(context.Context, *v1.EnableDataAPIRequest) (*v1.EnableDataAPIResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.DataAPIService.EnableDataAPI is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.DataAPIService.EnableDataAPI is not implemented")
 }
 
 func (UnimplementedDataAPIServiceHandler) GetDataAPI(context.Context, *v1.GetDataAPIRequest) (*v1.GetDataAPIResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.DataAPIService.GetDataAPI is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.DataAPIService.GetDataAPI is not implemented")
 }
 
 func (UnimplementedDataAPIServiceHandler) DisableDataAPI(context.Context, *v1.DisableDataAPIRequest) (*v1.DisableDataAPIResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.DataAPIService.DisableDataAPI is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.DataAPIService.DisableDataAPI is not implemented")
 }
 
 func (UnimplementedDataAPIServiceHandler) RefreshDataAPI(context.Context, *v1.RefreshDataAPIRequest) (*v1.RefreshDataAPIResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.DataAPIService.RefreshDataAPI is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.DataAPIService.RefreshDataAPI is not implemented")
 }
 
 func (UnimplementedDataAPIServiceHandler) GetDataAPIAdvisors(context.Context, *v1.GetDataAPIAdvisorsRequest) (*v1.GetDataAPIAdvisorsResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.DataAPIService.GetDataAPIAdvisors is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.DataAPIService.GetDataAPIAdvisors is not implemented")
+}
+
+type dataAPIServiceClient struct {
+	client *connect.Client
+}
+
+func (c *dataAPIServiceClient) EnableDataAPI(ctx context.Context, req *v1.EnableDataAPIRequest) (*v1.EnableDataAPIResponse, error) {
+	var res v1.EnableDataAPIResponse
+	if err := c.client.CallUnary(ctx, dataAPIServiceEnableDataAPISpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *dataAPIServiceClient) GetDataAPI(ctx context.Context, req *v1.GetDataAPIRequest) (*v1.GetDataAPIResponse, error) {
+	var res v1.GetDataAPIResponse
+	if err := c.client.CallUnary(ctx, dataAPIServiceGetDataAPISpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *dataAPIServiceClient) DisableDataAPI(ctx context.Context, req *v1.DisableDataAPIRequest) (*v1.DisableDataAPIResponse, error) {
+	var res v1.DisableDataAPIResponse
+	if err := c.client.CallUnary(ctx, dataAPIServiceDisableDataAPISpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *dataAPIServiceClient) RefreshDataAPI(ctx context.Context, req *v1.RefreshDataAPIRequest) (*v1.RefreshDataAPIResponse, error) {
+	var res v1.RefreshDataAPIResponse
+	if err := c.client.CallUnary(ctx, dataAPIServiceRefreshDataAPISpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *dataAPIServiceClient) GetDataAPIAdvisors(ctx context.Context, req *v1.GetDataAPIAdvisorsRequest) (*v1.GetDataAPIAdvisorsResponse, error) {
+	var res v1.GetDataAPIAdvisorsResponse
+	if err := c.client.CallUnary(ctx, dataAPIServiceGetDataAPIAdvisorsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type dataAPIServiceHandler struct{ svc DataAPIServiceHandler }
+
+func (h dataAPIServiceHandler) enableDataAPI(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EnableDataAPIRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.EnableDataAPI(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h dataAPIServiceHandler) getDataAPI(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetDataAPIRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetDataAPI(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h dataAPIServiceHandler) disableDataAPI(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DisableDataAPIRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DisableDataAPI(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h dataAPIServiceHandler) refreshDataAPI(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RefreshDataAPIRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RefreshDataAPI(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h dataAPIServiceHandler) getDataAPIAdvisors(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetDataAPIAdvisorsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetDataAPIAdvisors(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

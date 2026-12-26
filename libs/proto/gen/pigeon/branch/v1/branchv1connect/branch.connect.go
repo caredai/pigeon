@@ -5,54 +5,94 @@
 package branchv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// BranchServiceName is the fully-qualified name of the BranchService service.
 	BranchServiceName = "pigeon.branch.v1.BranchService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// BranchServiceCreateBranchProcedure is the fully-qualified name of the BranchService's
-	// CreateBranch RPC.
+	// BranchServiceCreateBranchProcedure is the procedure name of the BranchService's CreateBranch RPC.
 	BranchServiceCreateBranchProcedure = "/pigeon.branch.v1.BranchService/CreateBranch"
-	// BranchServiceGetBranchProcedure is the fully-qualified name of the BranchService's GetBranch RPC.
+	// BranchServiceGetBranchProcedure is the procedure name of the BranchService's GetBranch RPC.
 	BranchServiceGetBranchProcedure = "/pigeon.branch.v1.BranchService/GetBranch"
-	// BranchServiceListBranchesProcedure is the fully-qualified name of the BranchService's
-	// ListBranches RPC.
+	// BranchServiceListBranchesProcedure is the procedure name of the BranchService's ListBranches RPC.
 	BranchServiceListBranchesProcedure = "/pigeon.branch.v1.BranchService/ListBranches"
-	// BranchServiceUpdateBranchProcedure is the fully-qualified name of the BranchService's
-	// UpdateBranch RPC.
+	// BranchServiceUpdateBranchProcedure is the procedure name of the BranchService's UpdateBranch RPC.
 	BranchServiceUpdateBranchProcedure = "/pigeon.branch.v1.BranchService/UpdateBranch"
-	// BranchServiceDeleteBranchProcedure is the fully-qualified name of the BranchService's
-	// DeleteBranch RPC.
+	// BranchServiceDeleteBranchProcedure is the procedure name of the BranchService's DeleteBranch RPC.
 	BranchServiceDeleteBranchProcedure = "/pigeon.branch.v1.BranchService/DeleteBranch"
-	// BranchServiceRestoreBranchProcedure is the fully-qualified name of the BranchService's
-	// RestoreBranch RPC.
-	BranchServiceRestoreBranchProcedure = "/pigeon.branch.v1.BranchService/RestoreBranch"
-	// BranchServiceResetBranchProcedure is the fully-qualified name of the BranchService's ResetBranch
+	// BranchServiceRestoreBranchProcedure is the procedure name of the BranchService's RestoreBranch
 	// RPC.
+	BranchServiceRestoreBranchProcedure = "/pigeon.branch.v1.BranchService/RestoreBranch"
+	// BranchServiceResetBranchProcedure is the procedure name of the BranchService's ResetBranch RPC.
 	BranchServiceResetBranchProcedure = "/pigeon.branch.v1.BranchService/ResetBranch"
+)
+
+var (
+	branchServiceCreateBranchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_branch_v1_branch_proto.Services().ByName("BranchService").Methods().ByName("CreateBranch"),
+			Procedure:  BranchServiceCreateBranchProcedure,
+		}
+	})
+	branchServiceGetBranchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_pigeon_branch_v1_branch_proto.Services().ByName("BranchService").Methods().ByName("GetBranch"),
+			Procedure:        BranchServiceGetBranchProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	branchServiceListBranchesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_pigeon_branch_v1_branch_proto.Services().ByName("BranchService").Methods().ByName("ListBranches"),
+			Procedure:        BranchServiceListBranchesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	branchServiceUpdateBranchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_branch_v1_branch_proto.Services().ByName("BranchService").Methods().ByName("UpdateBranch"),
+			Procedure:  BranchServiceUpdateBranchProcedure,
+		}
+	})
+	branchServiceDeleteBranchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_branch_v1_branch_proto.Services().ByName("BranchService").Methods().ByName("DeleteBranch"),
+			Procedure:  BranchServiceDeleteBranchProcedure,
+		}
+	})
+	branchServiceRestoreBranchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_branch_v1_branch_proto.Services().ByName("BranchService").Methods().ByName("RestoreBranch"),
+			Procedure:  BranchServiceRestoreBranchProcedure,
+		}
+	})
+	branchServiceResetBranchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_branch_v1_branch_proto.Services().ByName("BranchService").Methods().ByName("ResetBranch"),
+			Procedure:  BranchServiceResetBranchProcedure,
+		}
+	})
 )
 
 // BranchServiceClient is a client for the pigeon.branch.v1.BranchService service.
@@ -85,136 +125,10 @@ type BranchServiceClient interface {
 	ResetBranch(context.Context, *v1.ResetBranchRequest) (*v1.ResetBranchResponse, error)
 }
 
-// NewBranchServiceClient constructs a client for the pigeon.branch.v1.BranchService service. By
-// default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses,
-// and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
-// connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewBranchServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) BranchServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	branchServiceMethods := v1.File_pigeon_branch_v1_branch_proto.Services().ByName("BranchService").Methods()
-	return &branchServiceClient{
-		createBranch: connect.NewClient[v1.CreateBranchRequest, v1.CreateBranchResponse](
-			httpClient,
-			baseURL+BranchServiceCreateBranchProcedure,
-			connect.WithSchema(branchServiceMethods.ByName("CreateBranch")),
-			connect.WithClientOptions(opts...),
-		),
-		getBranch: connect.NewClient[v1.GetBranchRequest, v1.GetBranchResponse](
-			httpClient,
-			baseURL+BranchServiceGetBranchProcedure,
-			connect.WithSchema(branchServiceMethods.ByName("GetBranch")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		listBranches: connect.NewClient[v1.ListBranchesRequest, v1.ListBranchesResponse](
-			httpClient,
-			baseURL+BranchServiceListBranchesProcedure,
-			connect.WithSchema(branchServiceMethods.ByName("ListBranches")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		updateBranch: connect.NewClient[v1.UpdateBranchRequest, v1.UpdateBranchResponse](
-			httpClient,
-			baseURL+BranchServiceUpdateBranchProcedure,
-			connect.WithSchema(branchServiceMethods.ByName("UpdateBranch")),
-			connect.WithClientOptions(opts...),
-		),
-		deleteBranch: connect.NewClient[v1.DeleteBranchRequest, v1.DeleteBranchResponse](
-			httpClient,
-			baseURL+BranchServiceDeleteBranchProcedure,
-			connect.WithSchema(branchServiceMethods.ByName("DeleteBranch")),
-			connect.WithClientOptions(opts...),
-		),
-		restoreBranch: connect.NewClient[v1.RestoreBranchRequest, v1.RestoreBranchResponse](
-			httpClient,
-			baseURL+BranchServiceRestoreBranchProcedure,
-			connect.WithSchema(branchServiceMethods.ByName("RestoreBranch")),
-			connect.WithClientOptions(opts...),
-		),
-		resetBranch: connect.NewClient[v1.ResetBranchRequest, v1.ResetBranchResponse](
-			httpClient,
-			baseURL+BranchServiceResetBranchProcedure,
-			connect.WithSchema(branchServiceMethods.ByName("ResetBranch")),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// branchServiceClient implements BranchServiceClient.
-type branchServiceClient struct {
-	createBranch  *connect.Client[v1.CreateBranchRequest, v1.CreateBranchResponse]
-	getBranch     *connect.Client[v1.GetBranchRequest, v1.GetBranchResponse]
-	listBranches  *connect.Client[v1.ListBranchesRequest, v1.ListBranchesResponse]
-	updateBranch  *connect.Client[v1.UpdateBranchRequest, v1.UpdateBranchResponse]
-	deleteBranch  *connect.Client[v1.DeleteBranchRequest, v1.DeleteBranchResponse]
-	restoreBranch *connect.Client[v1.RestoreBranchRequest, v1.RestoreBranchResponse]
-	resetBranch   *connect.Client[v1.ResetBranchRequest, v1.ResetBranchResponse]
-}
-
-// CreateBranch calls pigeon.branch.v1.BranchService.CreateBranch.
-func (c *branchServiceClient) CreateBranch(ctx context.Context, req *v1.CreateBranchRequest) (*v1.CreateBranchResponse, error) {
-	response, err := c.createBranch.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// GetBranch calls pigeon.branch.v1.BranchService.GetBranch.
-func (c *branchServiceClient) GetBranch(ctx context.Context, req *v1.GetBranchRequest) (*v1.GetBranchResponse, error) {
-	response, err := c.getBranch.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// ListBranches calls pigeon.branch.v1.BranchService.ListBranches.
-func (c *branchServiceClient) ListBranches(ctx context.Context, req *v1.ListBranchesRequest) (*v1.ListBranchesResponse, error) {
-	response, err := c.listBranches.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// UpdateBranch calls pigeon.branch.v1.BranchService.UpdateBranch.
-func (c *branchServiceClient) UpdateBranch(ctx context.Context, req *v1.UpdateBranchRequest) (*v1.UpdateBranchResponse, error) {
-	response, err := c.updateBranch.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// DeleteBranch calls pigeon.branch.v1.BranchService.DeleteBranch.
-func (c *branchServiceClient) DeleteBranch(ctx context.Context, req *v1.DeleteBranchRequest) (*v1.DeleteBranchResponse, error) {
-	response, err := c.deleteBranch.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// RestoreBranch calls pigeon.branch.v1.BranchService.RestoreBranch.
-func (c *branchServiceClient) RestoreBranch(ctx context.Context, req *v1.RestoreBranchRequest) (*v1.RestoreBranchResponse, error) {
-	response, err := c.restoreBranch.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// ResetBranch calls pigeon.branch.v1.BranchService.ResetBranch.
-func (c *branchServiceClient) ResetBranch(ctx context.Context, req *v1.ResetBranchRequest) (*v1.ResetBranchResponse, error) {
-	response, err := c.resetBranch.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
+// NewBranchServiceClient constructs a client for the pigeon.branch.v1.BranchService service.
+// Multiple service clients may share a single connect.Client.
+func NewBranchServiceClient(client *connect.Client) BranchServiceClient {
+	return &branchServiceClient{client: client}
 }
 
 // BranchServiceHandler is an implementation of the pigeon.branch.v1.BranchService service.
@@ -247,106 +161,194 @@ type BranchServiceHandler interface {
 	ResetBranch(context.Context, *v1.ResetBranchRequest) (*v1.ResetBranchResponse, error)
 }
 
-// NewBranchServiceHandler builds an HTTP handler from the service implementation. It returns the
-// path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewBranchServiceHandler(svc BranchServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	branchServiceMethods := v1.File_pigeon_branch_v1_branch_proto.Services().ByName("BranchService").Methods()
-	branchServiceCreateBranchHandler := connect.NewUnaryHandlerSimple(
-		BranchServiceCreateBranchProcedure,
-		svc.CreateBranch,
-		connect.WithSchema(branchServiceMethods.ByName("CreateBranch")),
-		connect.WithHandlerOptions(opts...),
+// RegisterBranchServiceHandler registers svc as the pigeon.branch.v1.BranchService implementation
+// on server.
+func RegisterBranchServiceHandler(server *connect.Server, svc BranchServiceHandler) {
+	adapter := branchServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: branchServiceCreateBranchSpec(), Handler: adapter.createBranch},
+		connect.Method{Spec: branchServiceGetBranchSpec(), Handler: adapter.getBranch},
+		connect.Method{Spec: branchServiceListBranchesSpec(), Handler: adapter.listBranches},
+		connect.Method{Spec: branchServiceUpdateBranchSpec(), Handler: adapter.updateBranch},
+		connect.Method{Spec: branchServiceDeleteBranchSpec(), Handler: adapter.deleteBranch},
+		connect.Method{Spec: branchServiceRestoreBranchSpec(), Handler: adapter.restoreBranch},
+		connect.Method{Spec: branchServiceResetBranchSpec(), Handler: adapter.resetBranch},
 	)
-	branchServiceGetBranchHandler := connect.NewUnaryHandlerSimple(
-		BranchServiceGetBranchProcedure,
-		svc.GetBranch,
-		connect.WithSchema(branchServiceMethods.ByName("GetBranch")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	branchServiceListBranchesHandler := connect.NewUnaryHandlerSimple(
-		BranchServiceListBranchesProcedure,
-		svc.ListBranches,
-		connect.WithSchema(branchServiceMethods.ByName("ListBranches")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	branchServiceUpdateBranchHandler := connect.NewUnaryHandlerSimple(
-		BranchServiceUpdateBranchProcedure,
-		svc.UpdateBranch,
-		connect.WithSchema(branchServiceMethods.ByName("UpdateBranch")),
-		connect.WithHandlerOptions(opts...),
-	)
-	branchServiceDeleteBranchHandler := connect.NewUnaryHandlerSimple(
-		BranchServiceDeleteBranchProcedure,
-		svc.DeleteBranch,
-		connect.WithSchema(branchServiceMethods.ByName("DeleteBranch")),
-		connect.WithHandlerOptions(opts...),
-	)
-	branchServiceRestoreBranchHandler := connect.NewUnaryHandlerSimple(
-		BranchServiceRestoreBranchProcedure,
-		svc.RestoreBranch,
-		connect.WithSchema(branchServiceMethods.ByName("RestoreBranch")),
-		connect.WithHandlerOptions(opts...),
-	)
-	branchServiceResetBranchHandler := connect.NewUnaryHandlerSimple(
-		BranchServiceResetBranchProcedure,
-		svc.ResetBranch,
-		connect.WithSchema(branchServiceMethods.ByName("ResetBranch")),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/pigeon.branch.v1.BranchService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case BranchServiceCreateBranchProcedure:
-			branchServiceCreateBranchHandler.ServeHTTP(w, r)
-		case BranchServiceGetBranchProcedure:
-			branchServiceGetBranchHandler.ServeHTTP(w, r)
-		case BranchServiceListBranchesProcedure:
-			branchServiceListBranchesHandler.ServeHTTP(w, r)
-		case BranchServiceUpdateBranchProcedure:
-			branchServiceUpdateBranchHandler.ServeHTTP(w, r)
-		case BranchServiceDeleteBranchProcedure:
-			branchServiceDeleteBranchHandler.ServeHTTP(w, r)
-		case BranchServiceRestoreBranchProcedure:
-			branchServiceRestoreBranchHandler.ServeHTTP(w, r)
-		case BranchServiceResetBranchProcedure:
-			branchServiceResetBranchHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
 }
 
 // UnimplementedBranchServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedBranchServiceHandler struct{}
 
 func (UnimplementedBranchServiceHandler) CreateBranch(context.Context, *v1.CreateBranchRequest) (*v1.CreateBranchResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.BranchService.CreateBranch is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.BranchService.CreateBranch is not implemented")
 }
 
 func (UnimplementedBranchServiceHandler) GetBranch(context.Context, *v1.GetBranchRequest) (*v1.GetBranchResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.BranchService.GetBranch is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.BranchService.GetBranch is not implemented")
 }
 
 func (UnimplementedBranchServiceHandler) ListBranches(context.Context, *v1.ListBranchesRequest) (*v1.ListBranchesResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.BranchService.ListBranches is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.BranchService.ListBranches is not implemented")
 }
 
 func (UnimplementedBranchServiceHandler) UpdateBranch(context.Context, *v1.UpdateBranchRequest) (*v1.UpdateBranchResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.BranchService.UpdateBranch is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.BranchService.UpdateBranch is not implemented")
 }
 
 func (UnimplementedBranchServiceHandler) DeleteBranch(context.Context, *v1.DeleteBranchRequest) (*v1.DeleteBranchResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.BranchService.DeleteBranch is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.BranchService.DeleteBranch is not implemented")
 }
 
 func (UnimplementedBranchServiceHandler) RestoreBranch(context.Context, *v1.RestoreBranchRequest) (*v1.RestoreBranchResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.BranchService.RestoreBranch is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.BranchService.RestoreBranch is not implemented")
 }
 
 func (UnimplementedBranchServiceHandler) ResetBranch(context.Context, *v1.ResetBranchRequest) (*v1.ResetBranchResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.BranchService.ResetBranch is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.BranchService.ResetBranch is not implemented")
+}
+
+type branchServiceClient struct {
+	client *connect.Client
+}
+
+func (c *branchServiceClient) CreateBranch(ctx context.Context, req *v1.CreateBranchRequest) (*v1.CreateBranchResponse, error) {
+	var res v1.CreateBranchResponse
+	if err := c.client.CallUnary(ctx, branchServiceCreateBranchSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *branchServiceClient) GetBranch(ctx context.Context, req *v1.GetBranchRequest) (*v1.GetBranchResponse, error) {
+	var res v1.GetBranchResponse
+	if err := c.client.CallUnary(ctx, branchServiceGetBranchSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *branchServiceClient) ListBranches(ctx context.Context, req *v1.ListBranchesRequest) (*v1.ListBranchesResponse, error) {
+	var res v1.ListBranchesResponse
+	if err := c.client.CallUnary(ctx, branchServiceListBranchesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *branchServiceClient) UpdateBranch(ctx context.Context, req *v1.UpdateBranchRequest) (*v1.UpdateBranchResponse, error) {
+	var res v1.UpdateBranchResponse
+	if err := c.client.CallUnary(ctx, branchServiceUpdateBranchSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *branchServiceClient) DeleteBranch(ctx context.Context, req *v1.DeleteBranchRequest) (*v1.DeleteBranchResponse, error) {
+	var res v1.DeleteBranchResponse
+	if err := c.client.CallUnary(ctx, branchServiceDeleteBranchSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *branchServiceClient) RestoreBranch(ctx context.Context, req *v1.RestoreBranchRequest) (*v1.RestoreBranchResponse, error) {
+	var res v1.RestoreBranchResponse
+	if err := c.client.CallUnary(ctx, branchServiceRestoreBranchSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *branchServiceClient) ResetBranch(ctx context.Context, req *v1.ResetBranchRequest) (*v1.ResetBranchResponse, error) {
+	var res v1.ResetBranchResponse
+	if err := c.client.CallUnary(ctx, branchServiceResetBranchSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type branchServiceHandler struct{ svc BranchServiceHandler }
+
+func (h branchServiceHandler) createBranch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateBranchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateBranch(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h branchServiceHandler) getBranch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetBranchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetBranch(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h branchServiceHandler) listBranches(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListBranchesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListBranches(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h branchServiceHandler) updateBranch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateBranchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateBranch(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h branchServiceHandler) deleteBranch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteBranchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteBranch(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h branchServiceHandler) restoreBranch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RestoreBranchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RestoreBranch(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h branchServiceHandler) resetBranch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ResetBranchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ResetBranch(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

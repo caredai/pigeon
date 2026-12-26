@@ -5,49 +5,80 @@
 package branchv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// AnonymizationServiceName is the fully-qualified name of the AnonymizationService service.
 	AnonymizationServiceName = "pigeon.branch.v1.AnonymizationService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// AnonymizationServiceCreateAnonymizedBranchProcedure is the fully-qualified name of the
+	// AnonymizationServiceCreateAnonymizedBranchProcedure is the procedure name of the
 	// AnonymizationService's CreateAnonymizedBranch RPC.
 	AnonymizationServiceCreateAnonymizedBranchProcedure = "/pigeon.branch.v1.AnonymizationService/CreateAnonymizedBranch"
-	// AnonymizationServiceGetAnonymizationStatusProcedure is the fully-qualified name of the
+	// AnonymizationServiceGetAnonymizationStatusProcedure is the procedure name of the
 	// AnonymizationService's GetAnonymizationStatus RPC.
 	AnonymizationServiceGetAnonymizationStatusProcedure = "/pigeon.branch.v1.AnonymizationService/GetAnonymizationStatus"
-	// AnonymizationServiceGetMaskingRulesProcedure is the fully-qualified name of the
-	// AnonymizationService's GetMaskingRules RPC.
+	// AnonymizationServiceGetMaskingRulesProcedure is the procedure name of the AnonymizationService's
+	// GetMaskingRules RPC.
 	AnonymizationServiceGetMaskingRulesProcedure = "/pigeon.branch.v1.AnonymizationService/GetMaskingRules"
-	// AnonymizationServiceUpdateMaskingRulesProcedure is the fully-qualified name of the
+	// AnonymizationServiceUpdateMaskingRulesProcedure is the procedure name of the
 	// AnonymizationService's UpdateMaskingRules RPC.
 	AnonymizationServiceUpdateMaskingRulesProcedure = "/pigeon.branch.v1.AnonymizationService/UpdateMaskingRules"
-	// AnonymizationServiceStartAnonymizationProcedure is the fully-qualified name of the
+	// AnonymizationServiceStartAnonymizationProcedure is the procedure name of the
 	// AnonymizationService's StartAnonymization RPC.
 	AnonymizationServiceStartAnonymizationProcedure = "/pigeon.branch.v1.AnonymizationService/StartAnonymization"
+)
+
+var (
+	anonymizationServiceCreateAnonymizedBranchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_branch_v1_anonymization_proto.Services().ByName("AnonymizationService").Methods().ByName("CreateAnonymizedBranch"),
+			Procedure:  AnonymizationServiceCreateAnonymizedBranchProcedure,
+		}
+	})
+	anonymizationServiceGetAnonymizationStatusSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_pigeon_branch_v1_anonymization_proto.Services().ByName("AnonymizationService").Methods().ByName("GetAnonymizationStatus"),
+			Procedure:        AnonymizationServiceGetAnonymizationStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	anonymizationServiceGetMaskingRulesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_pigeon_branch_v1_anonymization_proto.Services().ByName("AnonymizationService").Methods().ByName("GetMaskingRules"),
+			Procedure:        AnonymizationServiceGetMaskingRulesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	anonymizationServiceUpdateMaskingRulesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_branch_v1_anonymization_proto.Services().ByName("AnonymizationService").Methods().ByName("UpdateMaskingRules"),
+			Procedure:  AnonymizationServiceUpdateMaskingRulesProcedure,
+		}
+	})
+	anonymizationServiceStartAnonymizationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_branch_v1_anonymization_proto.Services().ByName("AnonymizationService").Methods().ByName("StartAnonymization"),
+			Procedure:  AnonymizationServiceStartAnonymizationProcedure,
+		}
+	})
 )
 
 // AnonymizationServiceClient is a client for the pigeon.branch.v1.AnonymizationService service.
@@ -76,103 +107,9 @@ type AnonymizationServiceClient interface {
 }
 
 // NewAnonymizationServiceClient constructs a client for the pigeon.branch.v1.AnonymizationService
-// service. By default, it uses the Connect protocol with the binary Protobuf Codec, asks for
-// gzipped responses, and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply
-// the connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewAnonymizationServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) AnonymizationServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	anonymizationServiceMethods := v1.File_pigeon_branch_v1_anonymization_proto.Services().ByName("AnonymizationService").Methods()
-	return &anonymizationServiceClient{
-		createAnonymizedBranch: connect.NewClient[v1.CreateAnonymizedBranchRequest, v1.CreateAnonymizedBranchResponse](
-			httpClient,
-			baseURL+AnonymizationServiceCreateAnonymizedBranchProcedure,
-			connect.WithSchema(anonymizationServiceMethods.ByName("CreateAnonymizedBranch")),
-			connect.WithClientOptions(opts...),
-		),
-		getAnonymizationStatus: connect.NewClient[v1.GetAnonymizationStatusRequest, v1.GetAnonymizationStatusResponse](
-			httpClient,
-			baseURL+AnonymizationServiceGetAnonymizationStatusProcedure,
-			connect.WithSchema(anonymizationServiceMethods.ByName("GetAnonymizationStatus")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		getMaskingRules: connect.NewClient[v1.GetMaskingRulesRequest, v1.GetMaskingRulesResponse](
-			httpClient,
-			baseURL+AnonymizationServiceGetMaskingRulesProcedure,
-			connect.WithSchema(anonymizationServiceMethods.ByName("GetMaskingRules")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		updateMaskingRules: connect.NewClient[v1.UpdateMaskingRulesRequest, v1.UpdateMaskingRulesResponse](
-			httpClient,
-			baseURL+AnonymizationServiceUpdateMaskingRulesProcedure,
-			connect.WithSchema(anonymizationServiceMethods.ByName("UpdateMaskingRules")),
-			connect.WithClientOptions(opts...),
-		),
-		startAnonymization: connect.NewClient[v1.StartAnonymizationRequest, v1.StartAnonymizationResponse](
-			httpClient,
-			baseURL+AnonymizationServiceStartAnonymizationProcedure,
-			connect.WithSchema(anonymizationServiceMethods.ByName("StartAnonymization")),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// anonymizationServiceClient implements AnonymizationServiceClient.
-type anonymizationServiceClient struct {
-	createAnonymizedBranch *connect.Client[v1.CreateAnonymizedBranchRequest, v1.CreateAnonymizedBranchResponse]
-	getAnonymizationStatus *connect.Client[v1.GetAnonymizationStatusRequest, v1.GetAnonymizationStatusResponse]
-	getMaskingRules        *connect.Client[v1.GetMaskingRulesRequest, v1.GetMaskingRulesResponse]
-	updateMaskingRules     *connect.Client[v1.UpdateMaskingRulesRequest, v1.UpdateMaskingRulesResponse]
-	startAnonymization     *connect.Client[v1.StartAnonymizationRequest, v1.StartAnonymizationResponse]
-}
-
-// CreateAnonymizedBranch calls pigeon.branch.v1.AnonymizationService.CreateAnonymizedBranch.
-func (c *anonymizationServiceClient) CreateAnonymizedBranch(ctx context.Context, req *v1.CreateAnonymizedBranchRequest) (*v1.CreateAnonymizedBranchResponse, error) {
-	response, err := c.createAnonymizedBranch.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// GetAnonymizationStatus calls pigeon.branch.v1.AnonymizationService.GetAnonymizationStatus.
-func (c *anonymizationServiceClient) GetAnonymizationStatus(ctx context.Context, req *v1.GetAnonymizationStatusRequest) (*v1.GetAnonymizationStatusResponse, error) {
-	response, err := c.getAnonymizationStatus.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// GetMaskingRules calls pigeon.branch.v1.AnonymizationService.GetMaskingRules.
-func (c *anonymizationServiceClient) GetMaskingRules(ctx context.Context, req *v1.GetMaskingRulesRequest) (*v1.GetMaskingRulesResponse, error) {
-	response, err := c.getMaskingRules.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// UpdateMaskingRules calls pigeon.branch.v1.AnonymizationService.UpdateMaskingRules.
-func (c *anonymizationServiceClient) UpdateMaskingRules(ctx context.Context, req *v1.UpdateMaskingRulesRequest) (*v1.UpdateMaskingRulesResponse, error) {
-	response, err := c.updateMaskingRules.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// StartAnonymization calls pigeon.branch.v1.AnonymizationService.StartAnonymization.
-func (c *anonymizationServiceClient) StartAnonymization(ctx context.Context, req *v1.StartAnonymizationRequest) (*v1.StartAnonymizationResponse, error) {
-	response, err := c.startAnonymization.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
+// service. Multiple service clients may share a single connect.Client.
+func NewAnonymizationServiceClient(client *connect.Client) AnonymizationServiceClient {
+	return &anonymizationServiceClient{client: client}
 }
 
 // AnonymizationServiceHandler is an implementation of the pigeon.branch.v1.AnonymizationService
@@ -201,82 +138,144 @@ type AnonymizationServiceHandler interface {
 	StartAnonymization(context.Context, *v1.StartAnonymizationRequest) (*v1.StartAnonymizationResponse, error)
 }
 
-// NewAnonymizationServiceHandler builds an HTTP handler from the service implementation. It returns
-// the path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewAnonymizationServiceHandler(svc AnonymizationServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	anonymizationServiceMethods := v1.File_pigeon_branch_v1_anonymization_proto.Services().ByName("AnonymizationService").Methods()
-	anonymizationServiceCreateAnonymizedBranchHandler := connect.NewUnaryHandlerSimple(
-		AnonymizationServiceCreateAnonymizedBranchProcedure,
-		svc.CreateAnonymizedBranch,
-		connect.WithSchema(anonymizationServiceMethods.ByName("CreateAnonymizedBranch")),
-		connect.WithHandlerOptions(opts...),
+// RegisterAnonymizationServiceHandler registers svc as the pigeon.branch.v1.AnonymizationService
+// implementation on server.
+func RegisterAnonymizationServiceHandler(server *connect.Server, svc AnonymizationServiceHandler) {
+	adapter := anonymizationServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: anonymizationServiceCreateAnonymizedBranchSpec(), Handler: adapter.createAnonymizedBranch},
+		connect.Method{Spec: anonymizationServiceGetAnonymizationStatusSpec(), Handler: adapter.getAnonymizationStatus},
+		connect.Method{Spec: anonymizationServiceGetMaskingRulesSpec(), Handler: adapter.getMaskingRules},
+		connect.Method{Spec: anonymizationServiceUpdateMaskingRulesSpec(), Handler: adapter.updateMaskingRules},
+		connect.Method{Spec: anonymizationServiceStartAnonymizationSpec(), Handler: adapter.startAnonymization},
 	)
-	anonymizationServiceGetAnonymizationStatusHandler := connect.NewUnaryHandlerSimple(
-		AnonymizationServiceGetAnonymizationStatusProcedure,
-		svc.GetAnonymizationStatus,
-		connect.WithSchema(anonymizationServiceMethods.ByName("GetAnonymizationStatus")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	anonymizationServiceGetMaskingRulesHandler := connect.NewUnaryHandlerSimple(
-		AnonymizationServiceGetMaskingRulesProcedure,
-		svc.GetMaskingRules,
-		connect.WithSchema(anonymizationServiceMethods.ByName("GetMaskingRules")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	anonymizationServiceUpdateMaskingRulesHandler := connect.NewUnaryHandlerSimple(
-		AnonymizationServiceUpdateMaskingRulesProcedure,
-		svc.UpdateMaskingRules,
-		connect.WithSchema(anonymizationServiceMethods.ByName("UpdateMaskingRules")),
-		connect.WithHandlerOptions(opts...),
-	)
-	anonymizationServiceStartAnonymizationHandler := connect.NewUnaryHandlerSimple(
-		AnonymizationServiceStartAnonymizationProcedure,
-		svc.StartAnonymization,
-		connect.WithSchema(anonymizationServiceMethods.ByName("StartAnonymization")),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/pigeon.branch.v1.AnonymizationService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case AnonymizationServiceCreateAnonymizedBranchProcedure:
-			anonymizationServiceCreateAnonymizedBranchHandler.ServeHTTP(w, r)
-		case AnonymizationServiceGetAnonymizationStatusProcedure:
-			anonymizationServiceGetAnonymizationStatusHandler.ServeHTTP(w, r)
-		case AnonymizationServiceGetMaskingRulesProcedure:
-			anonymizationServiceGetMaskingRulesHandler.ServeHTTP(w, r)
-		case AnonymizationServiceUpdateMaskingRulesProcedure:
-			anonymizationServiceUpdateMaskingRulesHandler.ServeHTTP(w, r)
-		case AnonymizationServiceStartAnonymizationProcedure:
-			anonymizationServiceStartAnonymizationHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
 }
 
 // UnimplementedAnonymizationServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedAnonymizationServiceHandler struct{}
 
 func (UnimplementedAnonymizationServiceHandler) CreateAnonymizedBranch(context.Context, *v1.CreateAnonymizedBranchRequest) (*v1.CreateAnonymizedBranchResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.AnonymizationService.CreateAnonymizedBranch is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.AnonymizationService.CreateAnonymizedBranch is not implemented")
 }
 
 func (UnimplementedAnonymizationServiceHandler) GetAnonymizationStatus(context.Context, *v1.GetAnonymizationStatusRequest) (*v1.GetAnonymizationStatusResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.AnonymizationService.GetAnonymizationStatus is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.AnonymizationService.GetAnonymizationStatus is not implemented")
 }
 
 func (UnimplementedAnonymizationServiceHandler) GetMaskingRules(context.Context, *v1.GetMaskingRulesRequest) (*v1.GetMaskingRulesResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.AnonymizationService.GetMaskingRules is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.AnonymizationService.GetMaskingRules is not implemented")
 }
 
 func (UnimplementedAnonymizationServiceHandler) UpdateMaskingRules(context.Context, *v1.UpdateMaskingRulesRequest) (*v1.UpdateMaskingRulesResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.AnonymizationService.UpdateMaskingRules is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.AnonymizationService.UpdateMaskingRules is not implemented")
 }
 
 func (UnimplementedAnonymizationServiceHandler) StartAnonymization(context.Context, *v1.StartAnonymizationRequest) (*v1.StartAnonymizationResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.branch.v1.AnonymizationService.StartAnonymization is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.branch.v1.AnonymizationService.StartAnonymization is not implemented")
+}
+
+type anonymizationServiceClient struct {
+	client *connect.Client
+}
+
+func (c *anonymizationServiceClient) CreateAnonymizedBranch(ctx context.Context, req *v1.CreateAnonymizedBranchRequest) (*v1.CreateAnonymizedBranchResponse, error) {
+	var res v1.CreateAnonymizedBranchResponse
+	if err := c.client.CallUnary(ctx, anonymizationServiceCreateAnonymizedBranchSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *anonymizationServiceClient) GetAnonymizationStatus(ctx context.Context, req *v1.GetAnonymizationStatusRequest) (*v1.GetAnonymizationStatusResponse, error) {
+	var res v1.GetAnonymizationStatusResponse
+	if err := c.client.CallUnary(ctx, anonymizationServiceGetAnonymizationStatusSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *anonymizationServiceClient) GetMaskingRules(ctx context.Context, req *v1.GetMaskingRulesRequest) (*v1.GetMaskingRulesResponse, error) {
+	var res v1.GetMaskingRulesResponse
+	if err := c.client.CallUnary(ctx, anonymizationServiceGetMaskingRulesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *anonymizationServiceClient) UpdateMaskingRules(ctx context.Context, req *v1.UpdateMaskingRulesRequest) (*v1.UpdateMaskingRulesResponse, error) {
+	var res v1.UpdateMaskingRulesResponse
+	if err := c.client.CallUnary(ctx, anonymizationServiceUpdateMaskingRulesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *anonymizationServiceClient) StartAnonymization(ctx context.Context, req *v1.StartAnonymizationRequest) (*v1.StartAnonymizationResponse, error) {
+	var res v1.StartAnonymizationResponse
+	if err := c.client.CallUnary(ctx, anonymizationServiceStartAnonymizationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type anonymizationServiceHandler struct{ svc AnonymizationServiceHandler }
+
+func (h anonymizationServiceHandler) createAnonymizedBranch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateAnonymizedBranchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateAnonymizedBranch(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h anonymizationServiceHandler) getAnonymizationStatus(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetAnonymizationStatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetAnonymizationStatus(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h anonymizationServiceHandler) getMaskingRules(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetMaskingRulesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetMaskingRules(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h anonymizationServiceHandler) updateMaskingRules(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateMaskingRulesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateMaskingRules(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h anonymizationServiceHandler) startAnonymization(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StartAnonymizationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.StartAnonymization(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

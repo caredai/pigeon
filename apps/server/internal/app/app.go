@@ -17,7 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	"connectrpc.com/otelconnect"
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -450,7 +450,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 			}
 			svc = control.New(coreStore, enqueuer, serviceConfig(cfg, invalidator, historyReader(cfg, signer), opMetrics))
 		}
-		otelInterceptor, err := otelconnect.NewInterceptor(
+		otelInterceptor, err := otelconnect.NewServerInterceptor(
 			otelconnect.WithTracerProvider(tel.TracerProvider),
 			otelconnect.WithMeterProvider(tel.MeterProvider),
 			otelconnect.WithPropagator(tel.Propagator),
@@ -461,7 +461,7 @@ func assemble(ctx context.Context, cfg Config, log *slog.Logger, opts assembly) 
 		acfg := api.Config{
 			Service: svc, Token: cfg.APIToken, Tokens: cfg.APITokens, EnforcePrincipalAuth: cfg.API.EnforcePrincipalAuth,
 			ProxyDomain: cfg.ProxyDomain, Log: log,
-			Interceptors: []connect.Interceptor{otelInterceptor},
+			Interceptors: []connect.ServerInterceptor{otelInterceptor},
 		}
 		if cfg.DataAPI.enabled() {
 			acfg.DataAPIAdvisors = computes

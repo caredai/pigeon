@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/caredai/pigeon/libs/control"
@@ -19,7 +19,7 @@ func TestGetCapabilities(t *testing.T) {
 	f.SetDataApi(true)
 	caps.SetFeatures(f)
 	c := newClientsWith(t, testToken, func(_ *control.Config, a *Config) { a.Capabilities = caps })
-	cl := capabilityv1connect.NewCapabilityServiceClient(c.hc, c.url)
+	cl := capabilityv1connect.NewCapabilityServiceClient(c.cc)
 	got, err := cl.GetCapabilities(context.Background(), &capabilityv1.GetCapabilitiesRequest{})
 	if err != nil || !got.GetCapabilities().GetFeatures().GetDataApi() {
 		t.Fatalf("connect: %v %v", got, err)
@@ -36,6 +36,6 @@ func TestGetCapabilities(t *testing.T) {
 	}
 
 	none := newClients(t, testToken)
-	_, err = capabilityv1connect.NewCapabilityServiceClient(none.hc, none.url).GetCapabilities(context.Background(), &capabilityv1.GetCapabilitiesRequest{})
+	_, err = capabilityv1connect.NewCapabilityServiceClient(none.cc).GetCapabilities(context.Background(), &capabilityv1.GetCapabilitiesRequest{})
 	wantCode(t, "unconfigured", err, connect.CodeUnimplemented)
 }

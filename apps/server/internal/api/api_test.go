@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -35,6 +36,7 @@ const testToken = "test-api-token"
 
 type clients struct {
 	store     *controltest.Store
+	cc        *connect.Client
 	projects  projectv1connect.ProjectServiceClient
 	branches  branchv1connect.BranchServiceClient
 	endpoints endpointv1connect.EndpointServiceClient
@@ -59,14 +61,14 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return b.next.RoundTrip(r)
 }
 
-func newClients(t *testing.T, token string, opts ...connect.ClientOption) *clients {
+func newClients(t *testing.T, token string, opts ...connecthttp.Option) *clients {
 	t.Helper()
 	return newClientsWith(t, token, nil, opts...)
 }
 
 // newClientsWith lets mod change the service's and the API's
 // configuration.
-func newClientsWith(t *testing.T, token string, mod func(*control.Config, *Config), opts ...connect.ClientOption) *clients {
+func newClientsWith(t *testing.T, token string, mod func(*control.Config, *Config), opts ...connecthttp.Option) *clients {
 	t.Helper()
 	st := controltest.NewStore()
 	n := 0
@@ -97,14 +99,16 @@ func newClientsWith(t *testing.T, token string, mod func(*control.Config, *Confi
 	// URLs; gRPC needs HTTP/2.
 	tr.Protocols.SetUnencryptedHTTP2(true)
 	hc := &http.Client{Transport: bearer{token, tr}}
+	cc := connect.NewClient(connecthttp.NewTransport(hc, srv.URL, opts...))
 	return &clients{
 		store:     st,
-		projects:  projectv1connect.NewProjectServiceClient(hc, srv.URL, opts...),
-		branches:  branchv1connect.NewBranchServiceClient(hc, srv.URL, opts...),
-		endpoints: endpointv1connect.NewEndpointServiceClient(hc, srv.URL, opts...),
-		ops:       operationv1connect.NewOperationServiceClient(hc, srv.URL, opts...),
-		access:    accessv1connect.NewAccessServiceClient(hc, srv.URL, opts...),
-		snapshots: snapshotv1connect.NewSnapshotServiceClient(hc, srv.URL, opts...),
+		cc:        cc,
+		projects:  projectv1connect.NewProjectServiceClient(cc),
+		branches:  branchv1connect.NewBranchServiceClient(cc),
+		endpoints: endpointv1connect.NewEndpointServiceClient(cc),
+		ops:       operationv1connect.NewOperationServiceClient(cc),
+		access:    accessv1connect.NewAccessServiceClient(cc),
+		snapshots: snapshotv1connect.NewSnapshotServiceClient(cc),
 		url:       srv.URL,
 		hc:        hc,
 	}
@@ -162,16 +166,16 @@ func TestAuthentication(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The same over gRPC (h2c).
-	g := newClients(t, testToken, connect.WithGRPC())
+	g := newClients(t, testToken, connecthttp.WithGRPC())
 	if _, err := g.projects.ListProjects(ctx, req); err != nil {
 		t.Fatalf("grpc: %v", err)
 	}
-	// And over gRPC-Web, through the same transcoder.
-	w := newClients(t, testToken, connect.WithGRPCWeb())
+	// And over gRPC-Web, through the same server.
+	w := newClients(t, testToken, connecthttp.WithGRPCWeb())
 	if _, err := w.projects.ListProjects(ctx, req); err != nil {
 		t.Fatalf("grpc-web: %v", err)
 	}
-	_, err := newClients(t, "", connect.WithGRPC()).projects.ListProjects(ctx, req)
+	_, err := newClients(t, "", connecthttp.WithGRPC()).projects.ListProjects(ctx, req)
 	wantCode(t, "grpc without token", err, connect.CodeUnauthenticated)
 }
 
@@ -669,7 +673,7 @@ func TestToConnectError(t *testing.T) {
 		{core.ErrLimitExceeded, connect.CodeFailedPrecondition},
 		{core.ErrFailedPrecondition, connect.CodeFailedPrecondition},
 		{context.DeadlineExceeded, connect.CodeDeadlineExceeded},
-		{connect.NewError(connect.CodeUnavailable, errors.New("x")), connect.CodeUnavailable},
+		{connect.NewError(connect.CodeUnavailable, "x"), connect.CodeUnavailable},
 	} {
 		if got := connect.CodeOf(toConnectError(ctx, log, "/p", tc.err)); got != tc.code {
 			t.Errorf("%v: %v, want %v", tc.err, got, tc.code)

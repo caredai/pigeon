@@ -15,7 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 	"k8s.io/client-go/dynamic"
@@ -214,21 +215,26 @@ func newStack(t *testing.T) *stack {
 	}
 	s.waitReady(t)
 	token := env("PIGEON_API_TOKEN", "dev-api-token")
-	auth := connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			req.Header().Set("Authorization", "Bearer "+token)
-			return next(ctx, req)
+	auth := connect.ClientInterceptor(func(next connect.ClientFunc) connect.ClientFunc {
+		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+			ci, ok := connect.CallInfoForClientContext(ctx)
+			if !ok {
+				ctx, ci = connect.NewClientContext(ctx)
+			}
+			ci.RequestHeader().Set("Authorization", "Bearer "+token)
+			return next(ctx, spec)
 		}
-	}))
+	})
 	hc := &http.Client{Timeout: time.Minute}
-	s.projects = projectv1connect.NewProjectServiceClient(hc, s.api, auth)
-	s.access = accessv1connect.NewAccessServiceClient(hc, s.api, auth)
-	s.branches = branchv1connect.NewBranchServiceClient(hc, s.api, auth)
-	s.endpoints = endpointv1connect.NewEndpointServiceClient(hc, s.api, auth)
-	s.ops = operationv1connect.NewOperationServiceClient(hc, s.api, auth)
-	s.snapshots = snapshotv1connect.NewSnapshotServiceClient(hc, s.api, auth)
-	s.anonymization = branchv1connect.NewAnonymizationServiceClient(hc, s.api, auth)
-	s.telemetry = projectv1connect.NewTelemetryServiceClient(hc, s.api, auth)
+	cc := connect.NewClient(connecthttp.NewTransport(hc, s.api), auth)
+	s.projects = projectv1connect.NewProjectServiceClient(cc)
+	s.access = accessv1connect.NewAccessServiceClient(cc)
+	s.branches = branchv1connect.NewBranchServiceClient(cc)
+	s.endpoints = endpointv1connect.NewEndpointServiceClient(cc)
+	s.ops = operationv1connect.NewOperationServiceClient(cc)
+	s.snapshots = snapshotv1connect.NewSnapshotServiceClient(cc)
+	s.anonymization = branchv1connect.NewAnonymizationServiceClient(cc)
+	s.telemetry = projectv1connect.NewTelemetryServiceClient(cc)
 	return s
 }
 

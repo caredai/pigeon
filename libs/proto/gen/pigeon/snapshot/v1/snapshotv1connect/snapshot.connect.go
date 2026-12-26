@@ -5,58 +5,111 @@
 package snapshotv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/snapshot/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// SnapshotServiceName is the fully-qualified name of the SnapshotService service.
 	SnapshotServiceName = "pigeon.snapshot.v1.SnapshotService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// SnapshotServiceCreateSnapshotProcedure is the fully-qualified name of the SnapshotService's
+	// SnapshotServiceCreateSnapshotProcedure is the procedure name of the SnapshotService's
 	// CreateSnapshot RPC.
 	SnapshotServiceCreateSnapshotProcedure = "/pigeon.snapshot.v1.SnapshotService/CreateSnapshot"
-	// SnapshotServiceGetSnapshotProcedure is the fully-qualified name of the SnapshotService's
-	// GetSnapshot RPC.
+	// SnapshotServiceGetSnapshotProcedure is the procedure name of the SnapshotService's GetSnapshot
+	// RPC.
 	SnapshotServiceGetSnapshotProcedure = "/pigeon.snapshot.v1.SnapshotService/GetSnapshot"
-	// SnapshotServiceListSnapshotsProcedure is the fully-qualified name of the SnapshotService's
+	// SnapshotServiceListSnapshotsProcedure is the procedure name of the SnapshotService's
 	// ListSnapshots RPC.
 	SnapshotServiceListSnapshotsProcedure = "/pigeon.snapshot.v1.SnapshotService/ListSnapshots"
-	// SnapshotServiceUpdateSnapshotProcedure is the fully-qualified name of the SnapshotService's
+	// SnapshotServiceUpdateSnapshotProcedure is the procedure name of the SnapshotService's
 	// UpdateSnapshot RPC.
 	SnapshotServiceUpdateSnapshotProcedure = "/pigeon.snapshot.v1.SnapshotService/UpdateSnapshot"
-	// SnapshotServiceDeleteSnapshotProcedure is the fully-qualified name of the SnapshotService's
+	// SnapshotServiceDeleteSnapshotProcedure is the procedure name of the SnapshotService's
 	// DeleteSnapshot RPC.
 	SnapshotServiceDeleteSnapshotProcedure = "/pigeon.snapshot.v1.SnapshotService/DeleteSnapshot"
-	// SnapshotServiceRestoreSnapshotProcedure is the fully-qualified name of the SnapshotService's
+	// SnapshotServiceRestoreSnapshotProcedure is the procedure name of the SnapshotService's
 	// RestoreSnapshot RPC.
 	SnapshotServiceRestoreSnapshotProcedure = "/pigeon.snapshot.v1.SnapshotService/RestoreSnapshot"
-	// SnapshotServiceGetBackupScheduleProcedure is the fully-qualified name of the SnapshotService's
+	// SnapshotServiceGetBackupScheduleProcedure is the procedure name of the SnapshotService's
 	// GetBackupSchedule RPC.
 	SnapshotServiceGetBackupScheduleProcedure = "/pigeon.snapshot.v1.SnapshotService/GetBackupSchedule"
-	// SnapshotServiceUpdateBackupScheduleProcedure is the fully-qualified name of the SnapshotService's
+	// SnapshotServiceUpdateBackupScheduleProcedure is the procedure name of the SnapshotService's
 	// UpdateBackupSchedule RPC.
 	SnapshotServiceUpdateBackupScheduleProcedure = "/pigeon.snapshot.v1.SnapshotService/UpdateBackupSchedule"
+)
+
+var (
+	snapshotServiceCreateSnapshotSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_snapshot_v1_snapshot_proto.Services().ByName("SnapshotService").Methods().ByName("CreateSnapshot"),
+			Procedure:  SnapshotServiceCreateSnapshotProcedure,
+		}
+	})
+	snapshotServiceGetSnapshotSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_pigeon_snapshot_v1_snapshot_proto.Services().ByName("SnapshotService").Methods().ByName("GetSnapshot"),
+			Procedure:        SnapshotServiceGetSnapshotProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	snapshotServiceListSnapshotsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_pigeon_snapshot_v1_snapshot_proto.Services().ByName("SnapshotService").Methods().ByName("ListSnapshots"),
+			Procedure:        SnapshotServiceListSnapshotsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	snapshotServiceUpdateSnapshotSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_snapshot_v1_snapshot_proto.Services().ByName("SnapshotService").Methods().ByName("UpdateSnapshot"),
+			Procedure:  SnapshotServiceUpdateSnapshotProcedure,
+		}
+	})
+	snapshotServiceDeleteSnapshotSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_snapshot_v1_snapshot_proto.Services().ByName("SnapshotService").Methods().ByName("DeleteSnapshot"),
+			Procedure:  SnapshotServiceDeleteSnapshotProcedure,
+		}
+	})
+	snapshotServiceRestoreSnapshotSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_snapshot_v1_snapshot_proto.Services().ByName("SnapshotService").Methods().ByName("RestoreSnapshot"),
+			Procedure:  SnapshotServiceRestoreSnapshotProcedure,
+		}
+	})
+	snapshotServiceGetBackupScheduleSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_pigeon_snapshot_v1_snapshot_proto.Services().ByName("SnapshotService").Methods().ByName("GetBackupSchedule"),
+			Procedure:        SnapshotServiceGetBackupScheduleProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	snapshotServiceUpdateBackupScheduleSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_pigeon_snapshot_v1_snapshot_proto.Services().ByName("SnapshotService").Methods().ByName("UpdateBackupSchedule"),
+			Procedure:  SnapshotServiceUpdateBackupScheduleProcedure,
+		}
+	})
 )
 
 // SnapshotServiceClient is a client for the pigeon.snapshot.v1.SnapshotService service.
@@ -86,152 +139,9 @@ type SnapshotServiceClient interface {
 }
 
 // NewSnapshotServiceClient constructs a client for the pigeon.snapshot.v1.SnapshotService service.
-// By default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped
-// responses, and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
-// connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewSnapshotServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) SnapshotServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	snapshotServiceMethods := v1.File_pigeon_snapshot_v1_snapshot_proto.Services().ByName("SnapshotService").Methods()
-	return &snapshotServiceClient{
-		createSnapshot: connect.NewClient[v1.CreateSnapshotRequest, v1.CreateSnapshotResponse](
-			httpClient,
-			baseURL+SnapshotServiceCreateSnapshotProcedure,
-			connect.WithSchema(snapshotServiceMethods.ByName("CreateSnapshot")),
-			connect.WithClientOptions(opts...),
-		),
-		getSnapshot: connect.NewClient[v1.GetSnapshotRequest, v1.GetSnapshotResponse](
-			httpClient,
-			baseURL+SnapshotServiceGetSnapshotProcedure,
-			connect.WithSchema(snapshotServiceMethods.ByName("GetSnapshot")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		listSnapshots: connect.NewClient[v1.ListSnapshotsRequest, v1.ListSnapshotsResponse](
-			httpClient,
-			baseURL+SnapshotServiceListSnapshotsProcedure,
-			connect.WithSchema(snapshotServiceMethods.ByName("ListSnapshots")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		updateSnapshot: connect.NewClient[v1.UpdateSnapshotRequest, v1.UpdateSnapshotResponse](
-			httpClient,
-			baseURL+SnapshotServiceUpdateSnapshotProcedure,
-			connect.WithSchema(snapshotServiceMethods.ByName("UpdateSnapshot")),
-			connect.WithClientOptions(opts...),
-		),
-		deleteSnapshot: connect.NewClient[v1.DeleteSnapshotRequest, v1.DeleteSnapshotResponse](
-			httpClient,
-			baseURL+SnapshotServiceDeleteSnapshotProcedure,
-			connect.WithSchema(snapshotServiceMethods.ByName("DeleteSnapshot")),
-			connect.WithClientOptions(opts...),
-		),
-		restoreSnapshot: connect.NewClient[v1.RestoreSnapshotRequest, v1.RestoreSnapshotResponse](
-			httpClient,
-			baseURL+SnapshotServiceRestoreSnapshotProcedure,
-			connect.WithSchema(snapshotServiceMethods.ByName("RestoreSnapshot")),
-			connect.WithClientOptions(opts...),
-		),
-		getBackupSchedule: connect.NewClient[v1.GetBackupScheduleRequest, v1.GetBackupScheduleResponse](
-			httpClient,
-			baseURL+SnapshotServiceGetBackupScheduleProcedure,
-			connect.WithSchema(snapshotServiceMethods.ByName("GetBackupSchedule")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		updateBackupSchedule: connect.NewClient[v1.UpdateBackupScheduleRequest, v1.UpdateBackupScheduleResponse](
-			httpClient,
-			baseURL+SnapshotServiceUpdateBackupScheduleProcedure,
-			connect.WithSchema(snapshotServiceMethods.ByName("UpdateBackupSchedule")),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// snapshotServiceClient implements SnapshotServiceClient.
-type snapshotServiceClient struct {
-	createSnapshot       *connect.Client[v1.CreateSnapshotRequest, v1.CreateSnapshotResponse]
-	getSnapshot          *connect.Client[v1.GetSnapshotRequest, v1.GetSnapshotResponse]
-	listSnapshots        *connect.Client[v1.ListSnapshotsRequest, v1.ListSnapshotsResponse]
-	updateSnapshot       *connect.Client[v1.UpdateSnapshotRequest, v1.UpdateSnapshotResponse]
-	deleteSnapshot       *connect.Client[v1.DeleteSnapshotRequest, v1.DeleteSnapshotResponse]
-	restoreSnapshot      *connect.Client[v1.RestoreSnapshotRequest, v1.RestoreSnapshotResponse]
-	getBackupSchedule    *connect.Client[v1.GetBackupScheduleRequest, v1.GetBackupScheduleResponse]
-	updateBackupSchedule *connect.Client[v1.UpdateBackupScheduleRequest, v1.UpdateBackupScheduleResponse]
-}
-
-// CreateSnapshot calls pigeon.snapshot.v1.SnapshotService.CreateSnapshot.
-func (c *snapshotServiceClient) CreateSnapshot(ctx context.Context, req *v1.CreateSnapshotRequest) (*v1.CreateSnapshotResponse, error) {
-	response, err := c.createSnapshot.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// GetSnapshot calls pigeon.snapshot.v1.SnapshotService.GetSnapshot.
-func (c *snapshotServiceClient) GetSnapshot(ctx context.Context, req *v1.GetSnapshotRequest) (*v1.GetSnapshotResponse, error) {
-	response, err := c.getSnapshot.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// ListSnapshots calls pigeon.snapshot.v1.SnapshotService.ListSnapshots.
-func (c *snapshotServiceClient) ListSnapshots(ctx context.Context, req *v1.ListSnapshotsRequest) (*v1.ListSnapshotsResponse, error) {
-	response, err := c.listSnapshots.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// UpdateSnapshot calls pigeon.snapshot.v1.SnapshotService.UpdateSnapshot.
-func (c *snapshotServiceClient) UpdateSnapshot(ctx context.Context, req *v1.UpdateSnapshotRequest) (*v1.UpdateSnapshotResponse, error) {
-	response, err := c.updateSnapshot.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// DeleteSnapshot calls pigeon.snapshot.v1.SnapshotService.DeleteSnapshot.
-func (c *snapshotServiceClient) DeleteSnapshot(ctx context.Context, req *v1.DeleteSnapshotRequest) (*v1.DeleteSnapshotResponse, error) {
-	response, err := c.deleteSnapshot.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// RestoreSnapshot calls pigeon.snapshot.v1.SnapshotService.RestoreSnapshot.
-func (c *snapshotServiceClient) RestoreSnapshot(ctx context.Context, req *v1.RestoreSnapshotRequest) (*v1.RestoreSnapshotResponse, error) {
-	response, err := c.restoreSnapshot.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// GetBackupSchedule calls pigeon.snapshot.v1.SnapshotService.GetBackupSchedule.
-func (c *snapshotServiceClient) GetBackupSchedule(ctx context.Context, req *v1.GetBackupScheduleRequest) (*v1.GetBackupScheduleResponse, error) {
-	response, err := c.getBackupSchedule.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
-}
-
-// UpdateBackupSchedule calls pigeon.snapshot.v1.SnapshotService.UpdateBackupSchedule.
-func (c *snapshotServiceClient) UpdateBackupSchedule(ctx context.Context, req *v1.UpdateBackupScheduleRequest) (*v1.UpdateBackupScheduleResponse, error) {
-	response, err := c.updateBackupSchedule.CallUnary(ctx, connect.NewRequest(req))
-	if response != nil {
-		return response.Msg, err
-	}
-	return nil, err
+// Multiple service clients may share a single connect.Client.
+func NewSnapshotServiceClient(client *connect.Client) SnapshotServiceClient {
+	return &snapshotServiceClient{client: client}
 }
 
 // SnapshotServiceHandler is an implementation of the pigeon.snapshot.v1.SnapshotService service.
@@ -260,119 +170,219 @@ type SnapshotServiceHandler interface {
 	UpdateBackupSchedule(context.Context, *v1.UpdateBackupScheduleRequest) (*v1.UpdateBackupScheduleResponse, error)
 }
 
-// NewSnapshotServiceHandler builds an HTTP handler from the service implementation. It returns the
-// path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewSnapshotServiceHandler(svc SnapshotServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	snapshotServiceMethods := v1.File_pigeon_snapshot_v1_snapshot_proto.Services().ByName("SnapshotService").Methods()
-	snapshotServiceCreateSnapshotHandler := connect.NewUnaryHandlerSimple(
-		SnapshotServiceCreateSnapshotProcedure,
-		svc.CreateSnapshot,
-		connect.WithSchema(snapshotServiceMethods.ByName("CreateSnapshot")),
-		connect.WithHandlerOptions(opts...),
+// RegisterSnapshotServiceHandler registers svc as the pigeon.snapshot.v1.SnapshotService
+// implementation on server.
+func RegisterSnapshotServiceHandler(server *connect.Server, svc SnapshotServiceHandler) {
+	adapter := snapshotServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: snapshotServiceCreateSnapshotSpec(), Handler: adapter.createSnapshot},
+		connect.Method{Spec: snapshotServiceGetSnapshotSpec(), Handler: adapter.getSnapshot},
+		connect.Method{Spec: snapshotServiceListSnapshotsSpec(), Handler: adapter.listSnapshots},
+		connect.Method{Spec: snapshotServiceUpdateSnapshotSpec(), Handler: adapter.updateSnapshot},
+		connect.Method{Spec: snapshotServiceDeleteSnapshotSpec(), Handler: adapter.deleteSnapshot},
+		connect.Method{Spec: snapshotServiceRestoreSnapshotSpec(), Handler: adapter.restoreSnapshot},
+		connect.Method{Spec: snapshotServiceGetBackupScheduleSpec(), Handler: adapter.getBackupSchedule},
+		connect.Method{Spec: snapshotServiceUpdateBackupScheduleSpec(), Handler: adapter.updateBackupSchedule},
 	)
-	snapshotServiceGetSnapshotHandler := connect.NewUnaryHandlerSimple(
-		SnapshotServiceGetSnapshotProcedure,
-		svc.GetSnapshot,
-		connect.WithSchema(snapshotServiceMethods.ByName("GetSnapshot")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	snapshotServiceListSnapshotsHandler := connect.NewUnaryHandlerSimple(
-		SnapshotServiceListSnapshotsProcedure,
-		svc.ListSnapshots,
-		connect.WithSchema(snapshotServiceMethods.ByName("ListSnapshots")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	snapshotServiceUpdateSnapshotHandler := connect.NewUnaryHandlerSimple(
-		SnapshotServiceUpdateSnapshotProcedure,
-		svc.UpdateSnapshot,
-		connect.WithSchema(snapshotServiceMethods.ByName("UpdateSnapshot")),
-		connect.WithHandlerOptions(opts...),
-	)
-	snapshotServiceDeleteSnapshotHandler := connect.NewUnaryHandlerSimple(
-		SnapshotServiceDeleteSnapshotProcedure,
-		svc.DeleteSnapshot,
-		connect.WithSchema(snapshotServiceMethods.ByName("DeleteSnapshot")),
-		connect.WithHandlerOptions(opts...),
-	)
-	snapshotServiceRestoreSnapshotHandler := connect.NewUnaryHandlerSimple(
-		SnapshotServiceRestoreSnapshotProcedure,
-		svc.RestoreSnapshot,
-		connect.WithSchema(snapshotServiceMethods.ByName("RestoreSnapshot")),
-		connect.WithHandlerOptions(opts...),
-	)
-	snapshotServiceGetBackupScheduleHandler := connect.NewUnaryHandlerSimple(
-		SnapshotServiceGetBackupScheduleProcedure,
-		svc.GetBackupSchedule,
-		connect.WithSchema(snapshotServiceMethods.ByName("GetBackupSchedule")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	snapshotServiceUpdateBackupScheduleHandler := connect.NewUnaryHandlerSimple(
-		SnapshotServiceUpdateBackupScheduleProcedure,
-		svc.UpdateBackupSchedule,
-		connect.WithSchema(snapshotServiceMethods.ByName("UpdateBackupSchedule")),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/pigeon.snapshot.v1.SnapshotService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case SnapshotServiceCreateSnapshotProcedure:
-			snapshotServiceCreateSnapshotHandler.ServeHTTP(w, r)
-		case SnapshotServiceGetSnapshotProcedure:
-			snapshotServiceGetSnapshotHandler.ServeHTTP(w, r)
-		case SnapshotServiceListSnapshotsProcedure:
-			snapshotServiceListSnapshotsHandler.ServeHTTP(w, r)
-		case SnapshotServiceUpdateSnapshotProcedure:
-			snapshotServiceUpdateSnapshotHandler.ServeHTTP(w, r)
-		case SnapshotServiceDeleteSnapshotProcedure:
-			snapshotServiceDeleteSnapshotHandler.ServeHTTP(w, r)
-		case SnapshotServiceRestoreSnapshotProcedure:
-			snapshotServiceRestoreSnapshotHandler.ServeHTTP(w, r)
-		case SnapshotServiceGetBackupScheduleProcedure:
-			snapshotServiceGetBackupScheduleHandler.ServeHTTP(w, r)
-		case SnapshotServiceUpdateBackupScheduleProcedure:
-			snapshotServiceUpdateBackupScheduleHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
 }
 
 // UnimplementedSnapshotServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedSnapshotServiceHandler struct{}
 
 func (UnimplementedSnapshotServiceHandler) CreateSnapshot(context.Context, *v1.CreateSnapshotRequest) (*v1.CreateSnapshotResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.snapshot.v1.SnapshotService.CreateSnapshot is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.snapshot.v1.SnapshotService.CreateSnapshot is not implemented")
 }
 
 func (UnimplementedSnapshotServiceHandler) GetSnapshot(context.Context, *v1.GetSnapshotRequest) (*v1.GetSnapshotResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.snapshot.v1.SnapshotService.GetSnapshot is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.snapshot.v1.SnapshotService.GetSnapshot is not implemented")
 }
 
 func (UnimplementedSnapshotServiceHandler) ListSnapshots(context.Context, *v1.ListSnapshotsRequest) (*v1.ListSnapshotsResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.snapshot.v1.SnapshotService.ListSnapshots is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.snapshot.v1.SnapshotService.ListSnapshots is not implemented")
 }
 
 func (UnimplementedSnapshotServiceHandler) UpdateSnapshot(context.Context, *v1.UpdateSnapshotRequest) (*v1.UpdateSnapshotResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.snapshot.v1.SnapshotService.UpdateSnapshot is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.snapshot.v1.SnapshotService.UpdateSnapshot is not implemented")
 }
 
 func (UnimplementedSnapshotServiceHandler) DeleteSnapshot(context.Context, *v1.DeleteSnapshotRequest) (*v1.DeleteSnapshotResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.snapshot.v1.SnapshotService.DeleteSnapshot is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.snapshot.v1.SnapshotService.DeleteSnapshot is not implemented")
 }
 
 func (UnimplementedSnapshotServiceHandler) RestoreSnapshot(context.Context, *v1.RestoreSnapshotRequest) (*v1.RestoreSnapshotResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.snapshot.v1.SnapshotService.RestoreSnapshot is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.snapshot.v1.SnapshotService.RestoreSnapshot is not implemented")
 }
 
 func (UnimplementedSnapshotServiceHandler) GetBackupSchedule(context.Context, *v1.GetBackupScheduleRequest) (*v1.GetBackupScheduleResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.snapshot.v1.SnapshotService.GetBackupSchedule is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.snapshot.v1.SnapshotService.GetBackupSchedule is not implemented")
 }
 
 func (UnimplementedSnapshotServiceHandler) UpdateBackupSchedule(context.Context, *v1.UpdateBackupScheduleRequest) (*v1.UpdateBackupScheduleResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("pigeon.snapshot.v1.SnapshotService.UpdateBackupSchedule is not implemented"))
+	return nil, connect.NewError(connect.CodeUnimplemented, "pigeon.snapshot.v1.SnapshotService.UpdateBackupSchedule is not implemented")
+}
+
+type snapshotServiceClient struct {
+	client *connect.Client
+}
+
+func (c *snapshotServiceClient) CreateSnapshot(ctx context.Context, req *v1.CreateSnapshotRequest) (*v1.CreateSnapshotResponse, error) {
+	var res v1.CreateSnapshotResponse
+	if err := c.client.CallUnary(ctx, snapshotServiceCreateSnapshotSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *snapshotServiceClient) GetSnapshot(ctx context.Context, req *v1.GetSnapshotRequest) (*v1.GetSnapshotResponse, error) {
+	var res v1.GetSnapshotResponse
+	if err := c.client.CallUnary(ctx, snapshotServiceGetSnapshotSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *snapshotServiceClient) ListSnapshots(ctx context.Context, req *v1.ListSnapshotsRequest) (*v1.ListSnapshotsResponse, error) {
+	var res v1.ListSnapshotsResponse
+	if err := c.client.CallUnary(ctx, snapshotServiceListSnapshotsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *snapshotServiceClient) UpdateSnapshot(ctx context.Context, req *v1.UpdateSnapshotRequest) (*v1.UpdateSnapshotResponse, error) {
+	var res v1.UpdateSnapshotResponse
+	if err := c.client.CallUnary(ctx, snapshotServiceUpdateSnapshotSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *snapshotServiceClient) DeleteSnapshot(ctx context.Context, req *v1.DeleteSnapshotRequest) (*v1.DeleteSnapshotResponse, error) {
+	var res v1.DeleteSnapshotResponse
+	if err := c.client.CallUnary(ctx, snapshotServiceDeleteSnapshotSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *snapshotServiceClient) RestoreSnapshot(ctx context.Context, req *v1.RestoreSnapshotRequest) (*v1.RestoreSnapshotResponse, error) {
+	var res v1.RestoreSnapshotResponse
+	if err := c.client.CallUnary(ctx, snapshotServiceRestoreSnapshotSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *snapshotServiceClient) GetBackupSchedule(ctx context.Context, req *v1.GetBackupScheduleRequest) (*v1.GetBackupScheduleResponse, error) {
+	var res v1.GetBackupScheduleResponse
+	if err := c.client.CallUnary(ctx, snapshotServiceGetBackupScheduleSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *snapshotServiceClient) UpdateBackupSchedule(ctx context.Context, req *v1.UpdateBackupScheduleRequest) (*v1.UpdateBackupScheduleResponse, error) {
+	var res v1.UpdateBackupScheduleResponse
+	if err := c.client.CallUnary(ctx, snapshotServiceUpdateBackupScheduleSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type snapshotServiceHandler struct{ svc SnapshotServiceHandler }
+
+func (h snapshotServiceHandler) createSnapshot(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateSnapshotRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateSnapshot(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h snapshotServiceHandler) getSnapshot(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetSnapshotRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetSnapshot(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h snapshotServiceHandler) listSnapshots(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListSnapshotsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListSnapshots(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h snapshotServiceHandler) updateSnapshot(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateSnapshotRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateSnapshot(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h snapshotServiceHandler) deleteSnapshot(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteSnapshotRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteSnapshot(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h snapshotServiceHandler) restoreSnapshot(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RestoreSnapshotRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RestoreSnapshot(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h snapshotServiceHandler) getBackupSchedule(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetBackupScheduleRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetBackupSchedule(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h snapshotServiceHandler) updateBackupSchedule(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateBackupScheduleRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateBackupSchedule(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

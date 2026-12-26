@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 
 	endpointv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/endpoint/v1"
 	projectv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1"
@@ -16,7 +16,7 @@ import (
 func TestTelemetryExportAPI(t *testing.T) {
 	c := newClients(t, testToken)
 	ctx := context.Background()
-	tc := projectv1connect.NewTelemetryServiceClient(c.hc, c.url)
+	tc := projectv1connect.NewTelemetryServiceClient(c.cc)
 	res, err := c.projects.CreateProject(ctx, createProjectRequest("demo"))
 	if err != nil {
 		t.Fatal(err)

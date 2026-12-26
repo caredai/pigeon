@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 
 	accessv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/access/v1"
 )

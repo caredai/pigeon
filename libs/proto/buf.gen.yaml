@@ -18,7 +18,6 @@ plugins:
     out: gen
     opt:
       - paths=source_relative
-      - simple
   # The OpenAPI document of the REST surface, from the google.api.http
   # annotations only (Connect paths are documented by the protos), merged
   # into one file. buf-gen-check regenerates it and fails on drift.

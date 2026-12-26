@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/core"
@@ -32,7 +32,7 @@ func TestDataAPIAPI(t *testing.T) {
 		a.DataAPIAdvisors = fakeAdvisors{{Lint: "rls_disabled_in_public", Level: core.AdvisorError, Schema: "public", Object: "todos"}}
 	})
 	ctx := context.Background()
-	dc := branchv1connect.NewDataAPIServiceClient(c.hc, c.url)
+	dc := branchv1connect.NewDataAPIServiceClient(c.cc)
 	res, err := c.projects.CreateProject(ctx, createProjectRequest("demo"))
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestDataAPIAPI(t *testing.T) {
 func TestDataAPIUnconfigured(t *testing.T) {
 	c := newClients(t, testToken)
 	ctx := context.Background()
-	dc := branchv1connect.NewDataAPIServiceClient(c.hc, c.url)
+	dc := branchv1connect.NewDataAPIServiceClient(c.cc)
 	res, err := c.projects.CreateProject(ctx, createProjectRequest("demo"))
 	if err != nil {
 		t.Fatal(err)

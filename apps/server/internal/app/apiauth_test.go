@@ -20,7 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 
 	"github.com/caredai/pigeon/libs/crypto"
 	projectv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1"
@@ -202,17 +203,23 @@ func TestPublicAPIListener(t *testing.T) {
 		}
 	}
 	// gRPC over TLS (HTTP/2 by ALPN) with the platform token.
-	g := projectv1connect.NewProjectServiceClient(mtls, apiURL, connect.WithGRPC())
+	g := projectv1connect.NewProjectServiceClient(connect.NewClient(connecthttp.NewTransport(mtls, apiURL, connecthttp.WithGRPC())))
 	if _, err := g.ListProjects(ctx, &projectv1.ListProjectsRequest{}); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Errorf("gRPC without a token: %v", err)
 	}
-	gt := projectv1connect.NewProjectServiceClient(mtls, apiURL, connect.WithGRPC(), connect.WithInterceptors(connect.UnaryInterceptorFunc(
-		func(next connect.UnaryFunc) connect.UnaryFunc {
-			return func(ctx context.Context, r connect.AnyRequest) (connect.AnyResponse, error) {
-				r.Header().Set("Authorization", "Bearer "+token(nil))
-				return next(ctx, r)
+	gt := projectv1connect.NewProjectServiceClient(connect.NewClient(
+		connecthttp.NewTransport(mtls, apiURL, connecthttp.WithGRPC()),
+		func(next connect.ClientFunc) connect.ClientFunc {
+			return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+				ci, ok := connect.CallInfoForClientContext(ctx)
+				if !ok {
+					ctx, ci = connect.NewClientContext(ctx)
+				}
+				ci.RequestHeader().Set("Authorization", "Bearer "+token(nil))
+				return next(ctx, spec)
 			}
-		})))
+		},
+	))
 	if _, err := gt.ListProjects(ctx, &projectv1.ListProjectsRequest{}); err != nil {
 		t.Errorf("gRPC with a bound token: %v", err)
 	}

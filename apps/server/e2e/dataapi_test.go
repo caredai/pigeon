@@ -13,7 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/caredai/pigeon/libs/dockertest"
@@ -46,13 +47,19 @@ func TestDataAPI(t *testing.T) {
 	}
 	hc := &http.Client{Timeout: time.Minute}
 	token := env("PIGEON_API_TOKEN", "dev-api-token")
-	dataAPI := branchv1connect.NewDataAPIServiceClient(hc, s.api, connect.WithInterceptors(
-		connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
-			return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-				req.Header().Set("Authorization", "Bearer "+token)
-				return next(ctx, req)
+	dataAPI := branchv1connect.NewDataAPIServiceClient(connect.NewClient(
+		connecthttp.NewTransport(hc, s.api),
+		func(next connect.ClientFunc) connect.ClientFunc {
+			return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+				ci, ok := connect.CallInfoForClientContext(ctx)
+				if !ok {
+					ctx, ci = connect.NewClientContext(ctx)
+				}
+				ci.RequestHeader().Set("Authorization", "Bearer "+token)
+				return next(ctx, spec)
 			}
-		})))
+		},
+	))
 
 	created, err := s.projects.CreateProject(ctx, projectv1.CreateProjectRequest_builder{
 		Name:      proto.String(fmt.Sprintf("e2e-data-api-%d", time.Now().Unix())),

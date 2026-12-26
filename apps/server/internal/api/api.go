@@ -16,7 +16,8 @@ import (
 	"slices"
 
 	"buf.build/go/protovalidate"
-	"connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"connectrpc.com/vanguard"
 
 	"github.com/caredai/pigeon/libs/control"
@@ -61,7 +62,20 @@ type Config struct {
 	Log *slog.Logger
 	// Interceptors run before the API's own, outermost first (the
 	// OpenTelemetry interceptor), so they also see rejected calls.
-	Interceptors []connect.Interceptor
+	Interceptors []connect.ServerInterceptor
+}
+
+type route struct {
+	pattern string
+	handler http.Handler
+}
+
+type routeRecorder struct {
+	routes []route
+}
+
+func (r *routeRecorder) Handle(pattern string, handler http.Handler) {
+	r.routes = append(r.routes, route{pattern: pattern, handler: handler})
 }
 
 // Handler serves the Connect services.
@@ -73,10 +87,7 @@ type Handler struct {
 	capabilities         *capabilityv1.Capabilities
 	enforcePrincipalAuth bool
 	log                  *slog.Logger
-	opts                 []connect.HandlerOption
-	// routes maps mux patterns to the Connect handlers and the REST
-	// transcoder.
-	routes map[string]http.Handler
+	routes               []route
 }
 
 // New checks cfg and returns a Handler.
@@ -101,61 +112,42 @@ func New(cfg Config) (*Handler, error) {
 	}
 	// Order: the caller's, then authenticate, then validate, then authorize
 	// project ownership, then map errors from the handler.
-	interceptors := slices.Concat(cfg.Interceptors, []connect.Interceptor{
+	interceptors := slices.Concat(cfg.Interceptors, []connect.ServerInterceptor{
 		authInterceptor(tokens, cfg.JWT, cfg.Log),
 		validateInterceptor(v),
 		principalAuthzInterceptor(cfg.EnforcePrincipalAuth, cfg.Service, cfg.Log),
 		errorInterceptor(cfg.Log),
 	})
-	h.opts = []connect.HandlerOption{connect.WithInterceptors(interceptors...)}
-	type service struct {
-		path    string
-		handler http.Handler
-	}
-	services := []service{}
-	add := func(path string, handler http.Handler) { services = append(services, service{path, handler}) }
-	add(projectv1connect.NewProjectServiceHandler(projectServer{h}, h.opts...))
-	add(projectv1connect.NewTelemetryServiceHandler(telemetryServer{h}, h.opts...))
-	add(branchv1connect.NewBranchServiceHandler(branchServer{h}, h.opts...))
-	add(branchv1connect.NewAnonymizationServiceHandler(anonymizationServer{h}, h.opts...))
-	add(branchv1connect.NewDataAPIServiceHandler(dataAPIServer{h}, h.opts...))
-	add(endpointv1connect.NewEndpointServiceHandler(endpointServer{h}, h.opts...))
-	add(operationv1connect.NewOperationServiceHandler(operationServer{h}, h.opts...))
-	add(accessv1connect.NewAccessServiceHandler(accessServer{h}, h.opts...))
-	add(snapshotv1connect.NewSnapshotServiceHandler(snapshotServer{h}, h.opts...))
-	add(capabilityv1connect.NewCapabilityServiceHandler(capabilityServer{h}, h.opts...))
-	vs := make([]*vanguard.Service, 0, len(services))
-	h.routes = map[string]http.Handler{}
-	for _, svc := range services {
-		vs = append(vs, vanguard.NewService(svc.path, svc.handler))
-		h.routes[svc.path] = svc.handler
-	}
+	srv := connect.NewServer(interceptors...)
+	projectv1connect.RegisterProjectServiceHandler(srv, projectServer{h})
+	projectv1connect.RegisterTelemetryServiceHandler(srv, telemetryServer{h})
+	branchv1connect.RegisterBranchServiceHandler(srv, branchServer{h})
+	branchv1connect.RegisterAnonymizationServiceHandler(srv, anonymizationServer{h})
+	branchv1connect.RegisterDataAPIServiceHandler(srv, dataAPIServer{h})
+	endpointv1connect.RegisterEndpointServiceHandler(srv, endpointServer{h})
+	operationv1connect.RegisterOperationServiceHandler(srv, operationServer{h})
+	accessv1connect.RegisterAccessServiceHandler(srv, accessServer{h})
+	snapshotv1connect.RegisterSnapshotServiceHandler(srv, snapshotServer{h})
+	capabilityv1connect.RegisterCapabilityServiceHandler(srv, capabilityServer{h})
+
+	var rec routeRecorder
+	connecthttp.Mount(&rec, srv)
 	// Unknown query parameters are ignored, as unknown JSON fields in a
-	// body are. Vanguard v0.4.0 would otherwise answer them with
-	// INTERNAL (500).
-	t, err := vanguard.NewTranscoder(vs, vanguard.WithDefaultServiceOptions(
-		vanguard.WithRESTUnmarshalOptions(vanguard.RESTUnmarshalOptions{DiscardUnknownQueryParams: true}),
-	))
-	if err != nil {
+	// body are.
+	if err := vanguard.Mount(&rec, srv, vanguard.WithDiscardUnknownQueryParams(true)); err != nil {
 		return nil, fmt.Errorf("api: REST transcoding: %w", err)
 	}
-	// Every google.api.http path in libs/proto lives under /v1/projects,
-	// except GetCapabilities'.
-	h.routes["/v1/projects"], h.routes["/v1/projects/"], h.routes["/v1/capabilities"] = t, t, t
+	h.routes = rec.routes
 	return h, nil
 }
 
-// Register adds the services to mux. Connect, gRPC and gRPC-Web reach the
-// Connect handlers directly under "/<service>/", as before. REST requests
-// under /v1/projects go to the Vanguard transcoder, which matches them
-// against the google.api.http rules and calls the same handlers over
-// Connect, so they pass the same interceptors. REST errors become a
-// google.rpc.Status JSON body with Vanguard's HTTP status for the code (for
-// example NOT_FOUND 404, ABORTED 409, UNAUTHENTICATED 401). On a TLS
-// listener the client certificate reaches the JWT check for RFC 8705
-// certificate binding.
+// Register adds the services to mux. Connect, gRPC and gRPC-Web are served
+// by connecthttp under "/<service>/<method>", and REST/JSON by Vanguard
+// under each method's google.api.http rule, both backed by the same
+// connect.Server and interceptors. On a TLS listener the client
+// certificate reaches the JWT check for RFC 8705 certificate binding.
 func (h *Handler) Register(mux *http.ServeMux) {
-	for path, handler := range h.routes {
-		mux.Handle(path, withPeerCert(handler))
+	for _, r := range h.routes {
+		mux.Handle(r.pattern, withPeerCert(r.handler))
 	}
 }

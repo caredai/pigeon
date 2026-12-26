@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 
 	branchv1 "github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1"
 	"github.com/caredai/pigeon/libs/proto/gen/pigeon/branch/v1/branchv1connect"
@@ -16,7 +16,7 @@ import (
 func TestAnonymization(t *testing.T) {
 	c := newClients(t, testToken)
 	ctx := context.Background()
-	anon := branchv1connect.NewAnonymizationServiceClient(c.hc, c.url)
+	anon := branchv1connect.NewAnonymizationServiceClient(c.cc)
 	res, err := c.projects.CreateProject(ctx, createProjectRequest("demo"))
 	if err != nil {
 		t.Fatal(err)

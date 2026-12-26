@@ -18,7 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 
 	"github.com/caredai/pigeon/libs/control"
 	"github.com/caredai/pigeon/libs/control/controltest"
@@ -63,7 +64,9 @@ func newAuthServer(t *testing.T, token string, jwt TokenVerifier) (*httptest.Ser
 }
 
 func projectClient(srv *httptest.Server, hc *http.Client, token string) projectv1connect.ProjectServiceClient {
-	return projectv1connect.NewProjectServiceClient(&http.Client{Transport: bearer{token, hc.Transport}}, srv.URL)
+	return projectv1connect.NewProjectServiceClient(connect.NewClient(
+		connecthttp.NewTransport(&http.Client{Transport: bearer{token, hc.Transport}}, srv.URL),
+	))
 }
 
 func TestNewNeedsACredential(t *testing.T) {
@@ -150,7 +153,9 @@ func TestJWTSeesClientCertificate(t *testing.T) {
 	if _, err := projectClient(srv, hc, "jwt.org-1.ok").ListProjects(ctx, &projectv1.ListProjectsRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	g := projectv1connect.NewProjectServiceClient(&http.Client{Transport: bearer{"jwt.org-1.ok", tr}}, srv.URL, connect.WithGRPC())
+	g := projectv1connect.NewProjectServiceClient(connect.NewClient(
+		connecthttp.NewTransport(&http.Client{Transport: bearer{"jwt.org-1.ok", tr}}, srv.URL, connecthttp.WithGRPC()),
+	))
 	if _, err := g.ListProjects(ctx, &projectv1.ListProjectsRequest{}); err != nil {
 		t.Fatalf("grpc: %v", err)
 	}

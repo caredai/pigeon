@@ -263,7 +263,7 @@ func (r *Runtime) startCompute(ctx context.Context, c core.ComputeLaunch) (core.
 			return core.ComputeInstance{}, err
 		}
 	}
-	if r.cfg.WarmPoolSize > 0 {
+	if r.cfg.WarmPoolSize > 0 && !c.SkipWarmPool {
 		if inst, claimed, err := r.claimWarmVM(ctx, c); err != nil {
 			r.log.WarnContext(ctx, "neonvm: warm pool claim failed; falling back to cold boot", "endpoint_id", c.EndpointID, "err", err)
 		} else if claimed {

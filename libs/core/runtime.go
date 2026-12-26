@@ -65,6 +65,10 @@ type ComputeLaunch struct {
 	// Image overrides the runtime's default compute image; empty uses the
 	// default.
 	Image string
+	// SkipWarmPool disables claiming a pre-booted warm-pool VM for this
+	// start (used when a secondary waiter joins an already-starting
+	// compute so at most one caller claims from the warm pool).
+	SkipWarmPool bool
 }
 
 // ErrComputeUnavailable is wrapped by StartCompute when the compute cannot be

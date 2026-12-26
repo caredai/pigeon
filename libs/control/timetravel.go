@@ -168,6 +168,7 @@ func (c *Computes) wakeTimeTravel(ctx context.Context, ep core.Endpoint, timelin
 	launch := core.ComputeLaunch{
 		EndpointID: tt.RuntimeKey, ProjectID: tt.ProjectID, BranchID: tt.BranchID, ComputeID: tt.ComputeID,
 		Bounds: TimeTravelBounds, SpecURL: c.cfg.SpecURL, Image: c.cfg.Image,
+		SkipWarmPool: !cold,
 	}
 	if c.cfg.SpecToken != nil {
 		tok, err := c.cfg.SpecToken(tt.ComputeID)
@@ -177,6 +178,12 @@ func (c *Computes) wakeTimeTravel(ctx context.Context, ep core.Endpoint, timelin
 		launch.SpecToken = tok
 	}
 	inst, err = c.runtime.StartCompute(ctx, launch)
+	if err == nil && inst.WarmClaimed && c.cfg.Configure != nil {
+		var cc ComputeConfig
+		if cc, err = c.ComputeConfig(ctx, tt.ComputeID); err == nil {
+			err = c.cfg.Configure(ctx, inst, cc)
+		}
+	}
 	if err == nil {
 		var failed bool
 		inst, failed, err = c.pollReady(ctx, tt.RuntimeKey, tt.ComputeID, inst)

@@ -505,13 +505,17 @@ func (c *Computes) wake(ctx context.Context, endpointID string) (Wake, error) {
 			continue
 
 		case core.ComputeStarting:
-			// Someone else started it, or a wake-up died between the
-			// state change and the runtime call; StartCompute is
-			// idempotent for the same ComputeID.
+			// Someone else won claim() and is starting (or claiming a warm
+			// VM for) this ComputeID. Wait briefly for its compute to appear
+			// in the runtime before falling back to StartCompute (without
+			// warm-pool claiming) in case the winner crashed mid-start.
 			if b.Archived {
 				if err := c.unarchiveBranch(ctx, &p, &b); err != nil {
 					return Wake{}, err
 				}
+			}
+			if inst, ok := c.awaitStarted(ctx, ep); ok {
+				return c.finishWait(ctx, ep, inst, false)
 			}
 			return c.startAndWait(ctx, ep, false)
 
@@ -626,6 +630,7 @@ func (c *Computes) startAndWait(ctx context.Context, ep core.Endpoint, cold bool
 	launch := core.ComputeLaunch{
 		EndpointID: ep.ID, ProjectID: ep.ProjectID, BranchID: ep.BranchID, ComputeID: ep.ComputeID,
 		Bounds: ep.Bounds, SpecURL: c.cfg.SpecURL, Image: c.cfg.Image,
+		SkipWarmPool: !cold,
 	}
 	if c.cfg.SpecToken != nil {
 		tok, err := c.cfg.SpecToken(ep.ComputeID)
@@ -652,6 +657,11 @@ func (c *Computes) startAndWait(ctx context.Context, ep core.Endpoint, cold bool
 			return Wake{}, fmt.Errorf("%w: configure warm %s: %w", ErrComputeNotReady, ep.ID, err)
 		}
 	}
+	return c.finishWait(ctx, ep, inst, cold)
+}
+
+func (c *Computes) finishWait(ctx context.Context, ep core.Endpoint, inst core.ComputeInstance, cold bool) (Wake, error) {
+	var err error
 	inst, err = c.waitReady(ctx, ep, inst)
 	if err != nil {
 		return Wake{}, err
@@ -669,6 +679,33 @@ func (c *Computes) startAndWait(ctx context.Context, ep core.Endpoint, cold bool
 		ep.State, ep.Generation = core.ComputeActive, ep.Generation+1
 	}
 	return Wake{Endpoint: ep, Compute: inst, Cold: cold}, nil
+}
+
+// awaitStarted waits briefly after another caller transitioned ep to
+// ComputeStarting so its StartCompute / warm-pool claim becomes visible in
+// the runtime before a joining waiter falls back to StartCompute.
+func (c *Computes) awaitStarted(ctx context.Context, ep core.Endpoint) (core.ComputeInstance, bool) {
+	const startGrace = 1500 * time.Millisecond
+	deadline := ep.UpdatedAt.Add(startGrace)
+	for {
+		if inst, err := c.runtime.InspectCompute(ctx, ep.ID); err == nil && inst.ComputeID == ep.ComputeID {
+			return inst, true
+		}
+		if !now().Before(deadline) {
+			return core.ComputeInstance{}, false
+		}
+		wait := c.cfg.PollInterval
+		if wait <= 0 {
+			wait = 100 * time.Millisecond
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return core.ComputeInstance{}, false
+		case <-t.C:
+		}
+	}
 }
 
 // awaitReplaced polls the runtime until it no longer runs a compute of ep

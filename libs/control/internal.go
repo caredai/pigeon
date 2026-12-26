@@ -48,6 +48,15 @@ func (c *Computes) startInternal(ctx context.Context, launches ...internalLaunch
 		if insts[i], err = c.runtime.StartCompute(ctx, launch); err != nil {
 			return nil, fmt.Errorf("control: start %s: %w", l.key, err)
 		}
+		if insts[i].WarmClaimed && c.cfg.Configure != nil {
+			cc, err := c.ComputeConfig(ctx, l.computeID)
+			if err != nil {
+				return nil, fmt.Errorf("control: warm config %s: %w", l.key, err)
+			}
+			if err := c.cfg.Configure(ctx, insts[i], cc); err != nil {
+				return nil, fmt.Errorf("control: configure warm %s: %w", l.key, err)
+			}
+		}
 	}
 	for i, l := range launches {
 		var err error

@@ -47,6 +47,14 @@ func dynamicClient(kubeconfig string) (dynamic.Interface, error) {
 	if err != nil {
 		return nil, fmt.Errorf("neonvm: Kubernetes config: %w", err)
 	}
+	// client-go defaults to 5 QPS / 10 burst, which throttles warm-pool
+	// reconciliation, compute readiness polling, and Data API watches.
+	if rc.QPS == 0 {
+		rc.QPS = 50
+	}
+	if rc.Burst == 0 {
+		rc.Burst = 100
+	}
 	dc, err := dynamic.NewForConfig(rc)
 	if err != nil {
 		return nil, fmt.Errorf("neonvm: %w", err)

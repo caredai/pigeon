@@ -12,13 +12,14 @@ type telemetryServer struct{ *Handler }
 
 func (s telemetryServer) SetTelemetryExport(ctx context.Context, req *projectv1.SetTelemetryExportRequest) (*projectv1.SetTelemetryExportResponse, error) {
 	res, err := s.svc.SetTelemetryExport(ctx, idempotency(ctx), control.SetTelemetryExportInput{
-		ProjectID:    req.GetProjectId(),
-		OTLPEndpoint: req.GetOtlpEndpoint(),
-		Protocol:     telemetryProtocolFromProto(req.GetProtocol()),
-		Headers:      req.GetHeaders(),
-		KeepHeaders:  req.GetKeepHeaders(),
-		Metrics:      req.GetMetrics(),
-		Logs:         req.GetLogs(),
+		ProjectID:          req.GetProjectId(),
+		OTLPEndpoint:       req.GetOtlpEndpoint(),
+		Protocol:           telemetryProtocolFromProto(req.GetProtocol()),
+		Headers:            req.GetHeaders(),
+		KeepHeaders:        req.GetKeepHeaders(),
+		ResourceAttributes: req.GetResourceAttributes(),
+		Metrics:            req.GetMetrics(),
+		Logs:               req.GetLogs(),
 	})
 	if err != nil {
 		return nil, err
@@ -60,6 +61,9 @@ func telemetryExportToProto(e *core.TelemetryExport) *projectv1.TelemetryExport 
 	out.SetMetrics(e.Metrics)
 	out.SetLogs(e.Logs)
 	out.SetProtocol(telemetryProtocolToProto(e.Protocol))
+	if len(e.ResourceAttributes) > 0 {
+		out.SetResourceAttributes(e.ResourceAttributes)
+	}
 	out.SetCreateTime(timestamp(e.CreatedAt))
 	out.SetUpdateTime(timestamp(e.UpdatedAt))
 	return out

@@ -17,6 +17,7 @@ func addTenantTelemetryFlags(f *pflag.FlagSet, cfg *app.Config) {
 	f.StringVar(&t.LogsExportHost, "tenant-logs-export-host", "", "that receiver as computes reach it, host:port; computes of projects that export logs forward there (needs --runtime neonvm; empty: off)")
 	f.StringVar(&t.LogsTLSCertFile, "tenant-logs-tls-cert-file", "", "TLS certificate (PEM) for --tenant-logs-addr; reloaded when the file changes")
 	f.StringVar(&t.LogsTLSKeyFile, "tenant-logs-tls-key-file", "", "TLS private key (PEM) for --tenant-logs-addr")
+	f.StringVar(&t.LogsClientCAFile, "tenant-logs-client-ca-file", "", "CA bundle (PEM) that authenticates syslog client certificates (mTLS) on --tenant-logs-addr")
 	f.Float64Var(&t.LogsMaxPerSecond, "tenant-logs-max-per-second", 1000, "maximum sustained syslog lines per second per project (-1: unlimited)")
 	f.IntVar(&t.LogsBurst, "tenant-logs-burst", 2000, "maximum burst syslog lines per project")
 	f.BoolVar(&t.AllowInsecure, "tenant-telemetry-allow-insecure", false, "let projects export to http receivers and to private or loopback addresses (local stacks only)")

@@ -2744,6 +2744,17 @@ components:
           title: protocol
           description: Wire protocol; unspecified defaults to TELEMETRY_PROTOCOL_OTLP_HTTP.
           $ref: '#/components/schemas/pigeon.project.v1.TelemetryProtocol'
+        resourceAttributes:
+          type: object
+          title: resource_attributes
+          maxProperties: 16
+          additionalProperties:
+            type: string
+            title: value
+            maxLength: 256
+          description: |-
+            Optional custom resource attributes (up to 16 entries) merged into
+             exported metrics and logs.
       title: SetTelemetryExportRequest
       required:
         - projectId
@@ -2797,6 +2808,16 @@ components:
           title: protocol
           description: Wire protocol; defaults to TELEMETRY_PROTOCOL_OTLP_HTTP.
           $ref: '#/components/schemas/pigeon.project.v1.TelemetryProtocol'
+        resourceAttributes:
+          type: object
+          title: resource_attributes
+          additionalProperties:
+            type: string
+            title: value
+          description: |-
+            Custom OTLP resource attributes (or Datadog tags) added to exported
+             metrics and logs; reserved keys (project_id, branch_id, endpoint_id,
+             compute_id, service.name) are forbidden.
       title: TelemetryExport
       additionalProperties: false
       description: |-
@@ -5651,6 +5672,17 @@ paths:
                   title: protocol
                   description: Wire protocol; unspecified defaults to TELEMETRY_PROTOCOL_OTLP_HTTP.
                   $ref: '#/components/schemas/pigeon.project.v1.TelemetryProtocol'
+                resourceAttributes:
+                  type: object
+                  title: resource_attributes
+                  maxProperties: 16
+                  additionalProperties:
+                    type: string
+                    title: value
+                    maxLength: 256
+                  description: |-
+                    Optional custom resource attributes (up to 16 entries) merged into
+                     exported metrics and logs.
               title: SetTelemetryExportRequest
               required:
                 - otlpEndpoint

@@ -245,7 +245,12 @@ func (r *Receiver) refresh(ctx context.Context) error {
 		if !t.Export.Logs || t.Err != nil {
 			continue
 		}
-		dests[t.Export.ProjectID] = dest{endpoint: t.Export.OTLPEndpoint, protocol: t.Export.Protocol, headers: t.Headers}
+		dests[t.Export.ProjectID] = dest{
+			endpoint:      t.Export.OTLPEndpoint,
+			protocol:      t.Export.Protocol,
+			headers:       t.Headers,
+			resourceAttrs: t.Export.ResourceAttributes,
+		}
 		for _, ep := range t.Endpoints {
 			want[ep.ID+"/"+ep.ComputeID] = true
 		}
@@ -348,9 +353,17 @@ func (r *Receiver) closeConns() {
 	}
 }
 
-// serve reads one compute's messages, one per line.
+// serve reads one compute's messages, one per line, reassembling
+// PostgreSQL split-syslog chunks ([<seq>-<chunk>] <body>) per connection.
 func (r *Receiver) serve(ctx context.Context, conn net.Conn, addr netip.Addr, src core.ComputeInstance) {
 	br := bufio.NewReaderSize(conn, 16<<10)
+	reasm := &pgSyslogReassembler{maxBytes: r.cfg.MaxLineBytes}
+	flushPending := func() {
+		for _, rec := range reasm.flushAll() {
+			r.add(ctx, src, rec)
+		}
+	}
+	defer flushPending()
 	for {
 		line, err := readLine(br, r.cfg.MaxLineBytes)
 		if len(line) > 0 {
@@ -361,12 +374,114 @@ func (r *Receiver) serve(ctx context.Context, conn net.Conn, addr netip.Addr, sr
 				r.m.conn(ctx, resultRejected)
 				return
 			}
-			r.add(ctx, src, parseSyslog(line, r.cfg.Now()))
+			for _, rec := range reasm.push(parseSyslog(line, r.cfg.Now())) {
+				r.add(ctx, src, rec)
+			}
 		}
 		if err != nil {
 			return
 		}
 	}
+}
+
+// pgSyslogReassembler reassembles consecutive PostgreSQL split-syslog chunks
+// emitted by write_syslog() (src/backend/utils/error/elog.c):
+//   "[<seq>-1] <first chunk>"
+//   "[<seq>-2] <second chunk>"
+// Messages without a [<seq>-<chunk>] prefix pass through immediately after
+// flushing any pending split message for the same procid.
+type pgSyslogReassembler struct {
+	maxBytes int
+	pending  map[string]*pgPendingMsg // keyed by syslog.procid (or "")
+	order    []string
+}
+
+type pgPendingMsg struct {
+	seq       string
+	lastChunk int
+	rec       *logspb.LogRecord
+	body      strings.Builder
+}
+
+func (a *pgSyslogReassembler) push(rec *logspb.LogRecord) []*logspb.LogRecord {
+	var out []*logspb.LogRecord
+	proc := attrString(rec.GetAttributes(), "syslog.procid")
+	seq, chunk, text, split := parsePGChunkPrefix(rec.GetBody().GetStringValue())
+	if a.pending == nil {
+		a.pending = map[string]*pgPendingMsg{}
+	}
+	cur := a.pending[proc]
+	if !split {
+		if cur != nil {
+			out = append(out, a.finish(proc))
+		}
+		return append(out, rec)
+	}
+	if cur != nil && cur.seq == seq && chunk == cur.lastChunk+1 {
+		if cur.body.Len()+1+len(text) <= a.maxBytes {
+			cur.body.WriteByte('\n')
+			cur.body.WriteString(text)
+		}
+		cur.lastChunk = chunk
+		return out
+	}
+	if cur != nil {
+		out = append(out, a.finish(proc))
+	}
+	p := &pgPendingMsg{seq: seq, lastChunk: chunk, rec: rec}
+	p.body.WriteString(text)
+	a.pending[proc] = p
+	a.order = append(a.order, proc)
+	return out
+}
+
+func (a *pgSyslogReassembler) finish(proc string) *logspb.LogRecord {
+	p := a.pending[proc]
+	delete(a.pending, proc)
+	if idx := slices.Index(a.order, proc); idx >= 0 {
+		a.order = slices.Delete(a.order, idx, idx+1)
+	}
+	p.rec.Body = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: p.body.String()}}
+	return p.rec
+}
+
+func (a *pgSyslogReassembler) flushAll() []*logspb.LogRecord {
+	if len(a.order) == 0 {
+		return nil
+	}
+	keys := slices.Clone(a.order)
+	out := make([]*logspb.LogRecord, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, a.finish(k))
+	}
+	return out
+}
+
+// parsePGChunkPrefix parses PostgreSQL's "[<seq>-<chunk>] <body>" prefix.
+func parsePGChunkPrefix(s string) (seq string, chunk int, body string, ok bool) {
+	if !strings.HasPrefix(s, "[") {
+		return "", 0, s, false
+	}
+	closeIdx := strings.IndexByte(s, ']')
+	if closeIdx < 4 || closeIdx > 32 || closeIdx+1 >= len(s) || s[closeIdx+1] != ' ' {
+		return "", 0, s, false
+	}
+	inner := s[1:closeIdx]
+	dash := strings.IndexByte(inner, '-')
+	if dash <= 0 || dash >= len(inner)-1 {
+		return "", 0, s, false
+	}
+	seqPart, chunkPart := inner[:dash], inner[dash+1:]
+	for _, c := range seqPart {
+		if c < '0' || c > '9' {
+			return "", 0, s, false
+		}
+	}
+	n, err := strconv.Atoi(chunkPart)
+	if err != nil || n <= 0 {
+		return "", 0, s, false
+	}
+	return seqPart, n, s[closeIdx+2:], true
 }
 
 // readLine reads up to '\n', keeping at most max bytes of the line.
@@ -475,7 +590,7 @@ func (r *Receiver) flush(ctx context.Context) {
 func (r *Receiver) export(ctx context.Context, projectID string, d dest, recs []logEntry) {
 	for len(recs) > 0 {
 		n := min(len(recs), r.cfg.MaxBatch)
-		if err := r.out.add(ctx, projectID, logsRequest(recs[:n])); err != nil {
+		if err := r.out.add(ctx, projectID, logsRequest(recs[:n], d.resourceAttrs)); err != nil {
 			r.cfg.Log.WarnContext(ctx, "tenant logs: encode failed", "project_id", projectID, "error", err)
 			r.m.record(ctx, resultDropped, n)
 		}
@@ -485,7 +600,7 @@ func (r *Receiver) export(ctx context.Context, projectID string, d dest, recs []
 }
 
 // logsRequest groups records by compute.
-func logsRequest(recs []logEntry) *collogspb.ExportLogsServiceRequest {
+func logsRequest(recs []logEntry, extraAttrs map[string]string) *collogspb.ExportLogsServiceRequest {
 	req := &collogspb.ExportLogsServiceRequest{}
 	byCompute := map[string]*logspb.ScopeLogs{}
 	for _, e := range recs {
@@ -494,7 +609,7 @@ func logsRequest(recs []logEntry) *collogspb.ExportLogsServiceRequest {
 			sl = &logspb.ScopeLogs{Scope: &commonpb.InstrumentationScope{Name: "pigeon/postgres"}}
 			byCompute[e.src.ComputeID] = sl
 			req.ResourceLogs = append(req.ResourceLogs, &logspb.ResourceLogs{
-				Resource: instanceResource(&e.src), ScopeLogs: []*logspb.ScopeLogs{sl},
+				Resource: instanceResource(&e.src, extraAttrs), ScopeLogs: []*logspb.ScopeLogs{sl},
 			})
 		}
 		sl.LogRecords = append(sl.LogRecords, e.rec)

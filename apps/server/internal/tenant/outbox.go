@@ -87,9 +87,10 @@ func (c *RetryConfig) defaults() {
 
 // dest is a project's receiver.
 type dest struct {
-	endpoint string
-	protocol core.TelemetryProtocol
-	headers  map[string]string
+	endpoint      string
+	protocol      core.TelemetryProtocol
+	headers       map[string]string
+	resourceAttrs map[string]string
 }
 
 // outbox sends one signal's batches per project, retries the ones that

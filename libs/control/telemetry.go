@@ -32,8 +32,11 @@ type SetTelemetryExportInput struct {
 	// is refused when OTLPEndpoint changes, so stored credentials are
 	// never sent to a URL they were not given for.
 	KeepHeaders bool
-	Metrics     bool
-	Logs        bool
+	// ResourceAttributes are optional custom OTLP resource attributes (or
+	// Datadog tags) merged into exported metrics and logs.
+	ResourceAttributes map[string]string
+	Metrics            bool
+	Logs               bool
 }
 
 // TelemetryExportResult is a project's export and the Operations a change
@@ -84,6 +87,9 @@ func (in *SetTelemetryExportInput) validate(allowInsecure bool) error {
 	if in.KeepHeaders && len(in.Headers) > 0 {
 		return invalidf("keep_headers and headers are exclusive")
 	}
+	if err := core.ValidateResourceAttributes(in.ResourceAttributes); err != nil {
+		return err
+	}
 	return core.ValidateTelemetryHeaders(in.Headers)
 }
 
@@ -119,14 +125,39 @@ func (s *Service) SetTelemetryExport(ctx context.Context, idem Idempotency, in S
 			return TelemetryExportResult{}, fmt.Errorf("control: seal telemetry headers: %w", err)
 		}
 	}
-	return mutate(s, ctx, idem, "SetTelemetryExport", in, func(tx core.Tx, at time.Time) (TelemetryExportResult, error) {
+	// Exclude raw secret header values from the idempotency request hash;
+	// keep only the sorted canonical header names alongside the other fields.
+	idemIn := struct {
+		ProjectID          string
+		OTLPEndpoint       string
+		Protocol           core.TelemetryProtocol
+		HeaderNames        []string
+		KeepHeaders        bool
+		ResourceAttributes map[string]string
+		Metrics            bool
+		Logs               bool
+	}{
+		ProjectID:          in.ProjectID,
+		OTLPEndpoint:       in.OTLPEndpoint,
+		Protocol:           in.Protocol.Effective(),
+		HeaderNames:        names,
+		KeepHeaders:        in.KeepHeaders,
+		ResourceAttributes: in.ResourceAttributes,
+		Metrics:            in.Metrics,
+		Logs:               in.Logs,
+	}
+	return mutate(s, ctx, idem, "SetTelemetryExport", idemIn, func(tx core.Tx, at time.Time) (TelemetryExportResult, error) {
 		p, err := lockLiveProject(ctx, tx, in.ProjectID)
 		if err != nil {
 			return TelemetryExportResult{}, err
 		}
+		var resAttrs map[string]string
+		if len(in.ResourceAttributes) > 0 {
+			resAttrs = maps.Clone(in.ResourceAttributes)
+		}
 		e := core.TelemetryExport{
 			ProjectID: p.ID, OTLPEndpoint: in.OTLPEndpoint, Protocol: in.Protocol.Effective(), HeaderNames: names, SealedHeaders: sealed,
-			Metrics: in.Metrics, Logs: in.Logs, CreatedAt: at, UpdatedAt: at,
+			ResourceAttributes: resAttrs, Metrics: in.Metrics, Logs: in.Logs, CreatedAt: at, UpdatedAt: at,
 		}
 		if len(names) == 0 {
 			e.HeaderNames = nil

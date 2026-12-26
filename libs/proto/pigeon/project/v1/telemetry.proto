@@ -60,6 +60,10 @@ message TelemetryExport {
   google.protobuf.Timestamp update_time = 7;
   // Wire protocol; defaults to TELEMETRY_PROTOCOL_OTLP_HTTP.
   TelemetryProtocol protocol = 8;
+  // Custom OTLP resource attributes (or Datadog tags) added to exported
+  // metrics and logs; reserved keys (project_id, branch_id, endpoint_id,
+  // compute_id, service.name) are forbidden.
+  map<string, string> resource_attributes = 9;
 }
 
 message SetTelemetryExportRequest {
@@ -94,6 +98,17 @@ message SetTelemetryExportRequest {
   bool logs = 6;
   // Wire protocol; unspecified defaults to TELEMETRY_PROTOCOL_OTLP_HTTP.
   TelemetryProtocol protocol = 7 [(buf.validate.field).enum.defined_only = true];
+  // Optional custom resource attributes (up to 16 entries) merged into
+  // exported metrics and logs.
+  map<string, string> resource_attributes = 8 [
+    (buf.validate.field).map.max_pairs = 16,
+    (buf.validate.field).map.keys.string = {
+      min_len: 1
+      max_len: 64
+      pattern: "^[A-Za-z0-9._-]+$"
+    },
+    (buf.validate.field).map.values.string.max_len = 256
+  ];
 
   option (buf.validate.message).cel = {
     id: "set_telemetry_export.signals"

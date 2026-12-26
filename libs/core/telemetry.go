@@ -54,6 +54,9 @@ type TelemetryExport struct {
 	// sealed by a SecretBox with the project ID as associated data. Nil
 	// when there are none.
 	SealedHeaders []byte
+	// ResourceAttributes are custom OTLP resource attributes (or Datadog
+	// tags) merged into exported metrics and logs.
+	ResourceAttributes map[string]string
 	// Metrics and Logs select the signals; at least one is set.
 	Metrics   bool
 	Logs      bool
@@ -146,6 +149,43 @@ func ValidateTelemetryHeaders(h map[string]string) error {
 		for _, r := range v {
 			if r < 0x20 && r != '\t' || r == 0x7f {
 				return invalidf("header %q contains a control character", name)
+			}
+		}
+	}
+	return nil
+}
+
+// Limits of custom tenant telemetry resource attributes.
+const (
+	MaxTelemetryResourceAttributes = 16
+	maxResourceAttrKeyLen          = 64
+	maxResourceAttrValueLen        = 256
+)
+
+var (
+	resourceAttrKey      = regexp.MustCompile("^[A-Za-z0-9._-]+$")
+	reservedResourceKeys = []string{"project_id", "branch_id", "endpoint_id", "compute_id", "service.name"}
+)
+
+// ValidateResourceAttributes checks custom OTLP resource attributes on a
+// TelemetryExport.
+func ValidateResourceAttributes(attrs map[string]string) error {
+	if len(attrs) > MaxTelemetryResourceAttributes {
+		return invalidf("at most %d resource_attributes", MaxTelemetryResourceAttributes)
+	}
+	for k, v := range attrs {
+		if k == "" || len(k) > maxResourceAttrKeyLen || !resourceAttrKey.MatchString(k) {
+			return invalidf("resource attribute key %q is invalid", k)
+		}
+		if slices.Contains(reservedResourceKeys, k) {
+			return invalidf("resource attribute key %q is reserved by Pigeon", k)
+		}
+		if len(v) > maxResourceAttrValueLen {
+			return invalidf("resource attribute %q is longer than %d bytes", k, maxResourceAttrValueLen)
+		}
+		for _, r := range v {
+			if r < 0x20 || r == 0x7f {
+				return invalidf("resource attribute %q contains a control character", k)
 			}
 		}
 	}

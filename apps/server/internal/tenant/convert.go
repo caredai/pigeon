@@ -22,19 +22,32 @@ const (
 	serviceName    = "pigeon-compute"
 )
 
-// computeResource is the OTLP resource of one compute.
-func computeResource(projectID, branchID, endpointID, computeID string) *resourcepb.Resource {
-	return &resourcepb.Resource{Attributes: []*commonpb.KeyValue{
+// computeResource is the OTLP resource of one compute, with optional custom
+// per-project resource attributes appended in sorted key order.
+func computeResource(projectID, branchID, endpointID, computeID string, extra map[string]string) *resourcepb.Resource {
+	attrs := make([]*commonpb.KeyValue, 0, 5+len(extra))
+	attrs = append(attrs,
 		strAttr("service.name", serviceName),
 		strAttr(attrProjectID, projectID),
 		strAttr(attrBranchID, branchID),
 		strAttr(attrEndpointID, endpointID),
 		strAttr(attrComputeID, computeID),
-	}}
+	)
+	if len(extra) > 0 {
+		keys := make([]string, 0, len(extra))
+		for k := range extra {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			attrs = append(attrs, strAttr(k, extra[k]))
+		}
+	}
+	return &resourcepb.Resource{Attributes: attrs}
 }
 
-func instanceResource(c *core.ComputeInstance) *resourcepb.Resource {
-	return computeResource(c.ProjectID, c.BranchID, c.EndpointID, c.ComputeID)
+func instanceResource(c *core.ComputeInstance, extra map[string]string) *resourcepb.Resource {
+	return computeResource(c.ProjectID, c.BranchID, c.EndpointID, c.ComputeID, extra)
 }
 
 func strAttr(k, v string) *commonpb.KeyValue {

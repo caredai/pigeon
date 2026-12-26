@@ -39,9 +39,11 @@ type TenantTelemetryConfig struct {
 	// fails to start without one.
 	LogsExportHost string
 	// LogsTLSCertFile and LogsTLSKeyFile enable TLS on the syslog receiver
-	// (reloaded automatically when files change).
-	LogsTLSCertFile string
-	LogsTLSKeyFile  string
+	// (reloaded automatically when files change). LogsClientCAFile enables
+	// client certificate authentication (mTLS) on the syslog receiver.
+	LogsTLSCertFile  string
+	LogsTLSKeyFile   string
+	LogsClientCAFile string
 	// LogsMaxPerSecond and LogsBurst bound per-project syslog ingestion
 	// rate (defaults: 1000/s and 2000 burst; negative rate disables).
 	LogsMaxPerSecond float64
@@ -71,6 +73,9 @@ func (t *TenantTelemetryConfig) validate(c *Config) []error {
 	}
 	if t.LogsTLSCertFile != "" && t.LogsAddr == "" {
 		errs = append(errs, errors.New("tenant logs TLS needs --tenant-logs-addr"))
+	}
+	if t.LogsClientCAFile != "" && t.LogsTLSCertFile == "" {
+		errs = append(errs, errors.New("tenant logs client CA (--tenant-logs-client-ca-file) needs --tenant-logs-tls-cert-file and --tenant-logs-tls-key-file"))
 	}
 	if t.LogsExportHost != "" {
 		if err := computespec.ValidateHostPort(t.LogsExportHost); err != nil {
@@ -126,10 +131,15 @@ func tenantTelemetry(cfg TenantTelemetryConfig, p *process, svc func() *control.
 	if cfg.LogsAddr != "" {
 		var logsTLS *tls.Config
 		if cfg.LogsTLSCertFile != "" {
+			clientAuth := tls.NoClientCert
+			if cfg.LogsClientCAFile != "" {
+				clientAuth = tls.RequireAndVerifyClientCert
+			}
 			st := &crypto.ServerTLS{
-				CertFile:   cfg.LogsTLSCertFile,
-				KeyFile:    cfg.LogsTLSKeyFile,
-				ClientAuth: tls.NoClientCert,
+				CertFile:     cfg.LogsTLSCertFile,
+				KeyFile:      cfg.LogsTLSKeyFile,
+				ClientCAFile: cfg.LogsClientCAFile,
+				ClientAuth:   clientAuth,
 				OnReloadError: func(err error) {
 					log.Warn("tenant logs: TLS files changed but did not load; keeping previous ones", "error", err)
 				},

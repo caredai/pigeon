@@ -190,15 +190,16 @@ type Project struct {
 }
 
 type ProjectTelemetryExport struct {
-	ProjectID     uuid.UUID
-	OtlpEndpoint  string
-	Protocol      string
-	HeaderNames   []string
-	SealedHeaders []byte
-	Metrics       bool
-	Logs          bool
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ProjectID          uuid.UUID
+	OtlpEndpoint       string
+	Protocol           string
+	HeaderNames        []string
+	SealedHeaders      []byte
+	ResourceAttributes []byte
+	Metrics            bool
+	Logs               bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 type Role struct {

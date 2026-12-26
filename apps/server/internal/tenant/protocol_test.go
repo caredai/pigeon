@@ -292,3 +292,41 @@ func TestSyslogTLSSecondaryIPAndRateLimit(t *testing.T) {
 		t.Errorf("delivered %d log records through TLS+SecondaryIP+rate-limit, want 3", total)
 	}
 }
+
+func TestPGSyslogReassemblyAndCustomResourceAttrs(t *testing.T) {
+	reasm := &pgSyslogReassembler{maxBytes: 4096}
+	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+	lines := []string{
+		`<134>1 2026-12-26T08:00:00Z pg postgres 42 - - [7-1] ERROR: syntax error`,
+		`<134>1 2026-12-26T08:00:00Z pg postgres 42 - - [7-2] DETAIL: near "FROM"`,
+		`<134>1 2026-12-26T08:00:00Z pg postgres 42 - - [7-3] STATEMENT: SELECT FROM`,
+		`<134>1 2026-12-26T08:00:01Z pg postgres 42 - - [8-1] LOG: checkpoint complete`,
+		`<134>1 2026-12-26T08:00:02Z pg postgres 42 - - plain message`,
+	}
+	var out []*logspb.LogRecord
+	for _, l := range lines {
+		out = append(out, reasm.push(parseSyslog([]byte(l), now))...)
+	}
+	out = append(out, reasm.flushAll()...)
+	if len(out) != 3 {
+		t.Fatalf("got %d reassembled records, want 3", len(out))
+	}
+	wantFirst := "ERROR: syntax error\nDETAIL: near \"FROM\"\nSTATEMENT: SELECT FROM"
+	if got := out[0].GetBody().GetStringValue(); got != wantFirst {
+		t.Errorf("record 0 = %q, want %q", got, wantFirst)
+	}
+	if got := out[1].GetBody().GetStringValue(); got != "LOG: checkpoint complete" {
+		t.Errorf("record 1 = %q", got)
+	}
+	if got := out[2].GetBody().GetStringValue(); got != "plain message" {
+		t.Errorf("record 2 = %q", got)
+	}
+
+	res := instanceResource(&core.ComputeInstance{
+		ProjectID: "p1", BranchID: "b1", EndpointID: "ep1", ComputeID: "c1",
+	}, map[string]string{"env": "prod", "team": "core"})
+	attrs := resourceAttrs(res.GetAttributes())
+	if attrs["env"] != "prod" || attrs["team"] != "core" || attrs["project_id"] != "p1" {
+		t.Errorf("resource attrs = %v", attrs)
+	}
+}

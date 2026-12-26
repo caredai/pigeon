@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 
 	"github.com/google/uuid"
@@ -24,6 +25,12 @@ func toTelemetryExport(r db.ProjectTelemetryExport) core.TelemetryExport {
 	}
 	if len(e.HeaderNames) == 0 {
 		e.HeaderNames = nil
+	}
+	if len(r.ResourceAttributes) > 0 {
+		var attrs map[string]string
+		if json.Unmarshal(r.ResourceAttributes, &attrs) == nil && len(attrs) > 0 {
+			e.ResourceAttributes = attrs
+		}
 	}
 	return e
 }
@@ -51,9 +58,15 @@ func (t *Tx) PutTelemetryExport(ctx context.Context, e *core.TelemetryExport) er
 	if names == nil {
 		names = []string{}
 	}
+	attrs := []byte("{}")
+	if len(e.ResourceAttributes) > 0 {
+		if b, err := json.Marshal(e.ResourceAttributes); err == nil {
+			attrs = b
+		}
+	}
 	return mapErr(t.q.PutTelemetryExport(ctx, db.PutTelemetryExportParams{
 		ProjectID: pid, OtlpEndpoint: e.OTLPEndpoint, Protocol: string(e.Protocol.Effective()),
-		HeaderNames: names, SealedHeaders: e.SealedHeaders,
+		HeaderNames: names, SealedHeaders: e.SealedHeaders, ResourceAttributes: attrs,
 		Metrics: e.Metrics, Logs: e.Logs, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
 	}), "put telemetry export of project %s", e.ProjectID)
 }

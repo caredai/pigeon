@@ -87,4 +87,13 @@ var DefaultSources = []Source{
 		Name: "pgbouncer_exporter", Port: 9127, Path: "/metrics",
 		Prefixes: []string{"pgbouncer_"},
 	},
+	{
+		// Host-level metrics exposed by Vector in vm-builder NeonVM images
+		// (neon-autoscaling pkg/agent/config.go). Unavailable on Docker
+		// computes, where a failed scrape is silently skipped.
+		Name: "host_metrics", Port: 9100, Path: "/metrics",
+		Prefixes: []string{
+			"host_cpu_", "host_load", "host_memory_", "host_filesystem_", "host_disk_", "host_network_",
+		},
+	},
 }

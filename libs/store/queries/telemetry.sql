@@ -2,11 +2,11 @@
 SELECT * FROM project_telemetry_exports WHERE project_id = @project_id;
 
 -- name: PutTelemetryExport :exec
-INSERT INTO project_telemetry_exports (project_id, otlp_endpoint, protocol, header_names, sealed_headers, metrics, logs, created_at, updated_at)
-VALUES (@project_id, @otlp_endpoint, @protocol, @header_names, @sealed_headers, @metrics, @logs, @created_at, @updated_at)
+INSERT INTO project_telemetry_exports (project_id, otlp_endpoint, protocol, header_names, sealed_headers, resource_attributes, metrics, logs, created_at, updated_at)
+VALUES (@project_id, @otlp_endpoint, @protocol, @header_names, @sealed_headers, @resource_attributes, @metrics, @logs, @created_at, @updated_at)
 ON CONFLICT (project_id) DO UPDATE
 SET otlp_endpoint = excluded.otlp_endpoint, protocol = excluded.protocol, header_names = excluded.header_names, sealed_headers = excluded.sealed_headers,
-    metrics = excluded.metrics, logs = excluded.logs, updated_at = excluded.updated_at;
+    resource_attributes = excluded.resource_attributes, metrics = excluded.metrics, logs = excluded.logs, updated_at = excluded.updated_at;
 
 -- name: DeleteTelemetryExport :execrows
 DELETE FROM project_telemetry_exports WHERE project_id = @project_id;

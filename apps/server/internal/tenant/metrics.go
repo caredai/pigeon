@@ -187,9 +187,10 @@ func runningComputes(cs []core.ComputeInstance) map[string]core.ComputeInstance 
 // project scrapes one project's computes and exports the result.
 func (s *Scraper) project(ctx context.Context, w *projectScrape) {
 	req := &collmetricspb.ExportMetricsServiceRequest{}
+	extraAttrs := w.target.Export.ResourceAttributes
 	for i := range w.computes {
 		c := &w.computes[i]
-		rm := &metricspb.ResourceMetrics{Resource: instanceResource(c)}
+		rm := &metricspb.ResourceMetrics{Resource: instanceResource(c, extraAttrs)}
 		budget := s.cfg.MaxPoints
 		for j := range s.cfg.Sources {
 			src := &s.cfg.Sources[j]

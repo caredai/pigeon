@@ -78,19 +78,20 @@ func (x TelemetryProtocol) Number() protoreflect.EnumNumber {
 // A project's telemetry export. Header values are write-only: only their
 // names are returned.
 type TelemetryExport struct {
-	state                   protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_ProjectId    *string                `protobuf:"bytes,1,opt,name=project_id,json=projectId"`
-	xxx_hidden_OtlpEndpoint *string                `protobuf:"bytes,2,opt,name=otlp_endpoint,json=otlpEndpoint"`
-	xxx_hidden_HeaderNames  []string               `protobuf:"bytes,3,rep,name=header_names,json=headerNames"`
-	xxx_hidden_Metrics      bool                   `protobuf:"varint,4,opt,name=metrics"`
-	xxx_hidden_Logs         bool                   `protobuf:"varint,5,opt,name=logs"`
-	xxx_hidden_CreateTime   *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=create_time,json=createTime"`
-	xxx_hidden_UpdateTime   *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=update_time,json=updateTime"`
-	xxx_hidden_Protocol     TelemetryProtocol      `protobuf:"varint,8,opt,name=protocol,enum=pigeon.project.v1.TelemetryProtocol"`
-	XXX_raceDetectHookData  protoimpl.RaceDetectHookData
-	XXX_presence            [1]uint32
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	state                         protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_ProjectId          *string                `protobuf:"bytes,1,opt,name=project_id,json=projectId"`
+	xxx_hidden_OtlpEndpoint       *string                `protobuf:"bytes,2,opt,name=otlp_endpoint,json=otlpEndpoint"`
+	xxx_hidden_HeaderNames        []string               `protobuf:"bytes,3,rep,name=header_names,json=headerNames"`
+	xxx_hidden_Metrics            bool                   `protobuf:"varint,4,opt,name=metrics"`
+	xxx_hidden_Logs               bool                   `protobuf:"varint,5,opt,name=logs"`
+	xxx_hidden_CreateTime         *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=create_time,json=createTime"`
+	xxx_hidden_UpdateTime         *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=update_time,json=updateTime"`
+	xxx_hidden_Protocol           TelemetryProtocol      `protobuf:"varint,8,opt,name=protocol,enum=pigeon.project.v1.TelemetryProtocol"`
+	xxx_hidden_ResourceAttributes map[string]string      `protobuf:"bytes,9,rep,name=resource_attributes,json=resourceAttributes" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	XXX_raceDetectHookData        protoimpl.RaceDetectHookData
+	XXX_presence                  [1]uint32
+	unknownFields                 protoimpl.UnknownFields
+	sizeCache                     protoimpl.SizeCache
 }
 
 func (x *TelemetryExport) Reset() {
@@ -182,14 +183,21 @@ func (x *TelemetryExport) GetProtocol() TelemetryProtocol {
 	return TelemetryProtocol_TELEMETRY_PROTOCOL_UNSPECIFIED
 }
 
+func (x *TelemetryExport) GetResourceAttributes() map[string]string {
+	if x != nil {
+		return x.xxx_hidden_ResourceAttributes
+	}
+	return nil
+}
+
 func (x *TelemetryExport) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 9)
 }
 
 func (x *TelemetryExport) SetOtlpEndpoint(v string) {
 	x.xxx_hidden_OtlpEndpoint = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 9)
 }
 
 func (x *TelemetryExport) SetHeaderNames(v []string) {
@@ -198,12 +206,12 @@ func (x *TelemetryExport) SetHeaderNames(v []string) {
 
 func (x *TelemetryExport) SetMetrics(v bool) {
 	x.xxx_hidden_Metrics = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 9)
 }
 
 func (x *TelemetryExport) SetLogs(v bool) {
 	x.xxx_hidden_Logs = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 9)
 }
 
 func (x *TelemetryExport) SetCreateTime(v *timestamppb.Timestamp) {
@@ -216,7 +224,11 @@ func (x *TelemetryExport) SetUpdateTime(v *timestamppb.Timestamp) {
 
 func (x *TelemetryExport) SetProtocol(v TelemetryProtocol) {
 	x.xxx_hidden_Protocol = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 9)
+}
+
+func (x *TelemetryExport) SetResourceAttributes(v map[string]string) {
+	x.xxx_hidden_ResourceAttributes = v
 }
 
 func (x *TelemetryExport) HasProjectId() bool {
@@ -315,6 +327,10 @@ type TelemetryExport_builder struct {
 	UpdateTime  *timestamppb.Timestamp
 	// Wire protocol; defaults to TELEMETRY_PROTOCOL_OTLP_HTTP.
 	Protocol *TelemetryProtocol
+	// Custom OTLP resource attributes (or Datadog tags) added to exported
+	// metrics and logs; reserved keys (project_id, branch_id, endpoint_id,
+	// compute_id, service.name) are forbidden.
+	ResourceAttributes map[string]string
 }
 
 func (b0 TelemetryExport_builder) Build() *TelemetryExport {
@@ -322,44 +338,46 @@ func (b0 TelemetryExport_builder) Build() *TelemetryExport {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 9)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	if b.OtlpEndpoint != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 9)
 		x.xxx_hidden_OtlpEndpoint = b.OtlpEndpoint
 	}
 	x.xxx_hidden_HeaderNames = b.HeaderNames
 	if b.Metrics != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 9)
 		x.xxx_hidden_Metrics = *b.Metrics
 	}
 	if b.Logs != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 9)
 		x.xxx_hidden_Logs = *b.Logs
 	}
 	x.xxx_hidden_CreateTime = b.CreateTime
 	x.xxx_hidden_UpdateTime = b.UpdateTime
 	if b.Protocol != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 9)
 		x.xxx_hidden_Protocol = *b.Protocol
 	}
+	x.xxx_hidden_ResourceAttributes = b.ResourceAttributes
 	return m0
 }
 
 type SetTelemetryExportRequest struct {
-	state                   protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_ProjectId    *string                `protobuf:"bytes,1,opt,name=project_id,json=projectId"`
-	xxx_hidden_OtlpEndpoint *string                `protobuf:"bytes,2,opt,name=otlp_endpoint,json=otlpEndpoint"`
-	xxx_hidden_Headers      map[string]string      `protobuf:"bytes,3,rep,name=headers" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	xxx_hidden_KeepHeaders  bool                   `protobuf:"varint,4,opt,name=keep_headers,json=keepHeaders"`
-	xxx_hidden_Metrics      bool                   `protobuf:"varint,5,opt,name=metrics"`
-	xxx_hidden_Logs         bool                   `protobuf:"varint,6,opt,name=logs"`
-	xxx_hidden_Protocol     TelemetryProtocol      `protobuf:"varint,7,opt,name=protocol,enum=pigeon.project.v1.TelemetryProtocol"`
-	XXX_raceDetectHookData  protoimpl.RaceDetectHookData
-	XXX_presence            [1]uint32
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	state                         protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_ProjectId          *string                `protobuf:"bytes,1,opt,name=project_id,json=projectId"`
+	xxx_hidden_OtlpEndpoint       *string                `protobuf:"bytes,2,opt,name=otlp_endpoint,json=otlpEndpoint"`
+	xxx_hidden_Headers            map[string]string      `protobuf:"bytes,3,rep,name=headers" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	xxx_hidden_KeepHeaders        bool                   `protobuf:"varint,4,opt,name=keep_headers,json=keepHeaders"`
+	xxx_hidden_Metrics            bool                   `protobuf:"varint,5,opt,name=metrics"`
+	xxx_hidden_Logs               bool                   `protobuf:"varint,6,opt,name=logs"`
+	xxx_hidden_Protocol           TelemetryProtocol      `protobuf:"varint,7,opt,name=protocol,enum=pigeon.project.v1.TelemetryProtocol"`
+	xxx_hidden_ResourceAttributes map[string]string      `protobuf:"bytes,8,rep,name=resource_attributes,json=resourceAttributes" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	XXX_raceDetectHookData        protoimpl.RaceDetectHookData
+	XXX_presence                  [1]uint32
+	unknownFields                 protoimpl.UnknownFields
+	sizeCache                     protoimpl.SizeCache
 }
 
 func (x *SetTelemetryExportRequest) Reset() {
@@ -444,14 +462,21 @@ func (x *SetTelemetryExportRequest) GetProtocol() TelemetryProtocol {
 	return TelemetryProtocol_TELEMETRY_PROTOCOL_UNSPECIFIED
 }
 
+func (x *SetTelemetryExportRequest) GetResourceAttributes() map[string]string {
+	if x != nil {
+		return x.xxx_hidden_ResourceAttributes
+	}
+	return nil
+}
+
 func (x *SetTelemetryExportRequest) SetProjectId(v string) {
 	x.xxx_hidden_ProjectId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
 }
 
 func (x *SetTelemetryExportRequest) SetOtlpEndpoint(v string) {
 	x.xxx_hidden_OtlpEndpoint = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
 }
 
 func (x *SetTelemetryExportRequest) SetHeaders(v map[string]string) {
@@ -460,22 +485,26 @@ func (x *SetTelemetryExportRequest) SetHeaders(v map[string]string) {
 
 func (x *SetTelemetryExportRequest) SetKeepHeaders(v bool) {
 	x.xxx_hidden_KeepHeaders = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 8)
 }
 
 func (x *SetTelemetryExportRequest) SetMetrics(v bool) {
 	x.xxx_hidden_Metrics = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 8)
 }
 
 func (x *SetTelemetryExportRequest) SetLogs(v bool) {
 	x.xxx_hidden_Logs = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 8)
 }
 
 func (x *SetTelemetryExportRequest) SetProtocol(v TelemetryProtocol) {
 	x.xxx_hidden_Protocol = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+}
+
+func (x *SetTelemetryExportRequest) SetResourceAttributes(v map[string]string) {
+	x.xxx_hidden_ResourceAttributes = v
 }
 
 func (x *SetTelemetryExportRequest) HasProjectId() bool {
@@ -568,6 +597,9 @@ type SetTelemetryExportRequest_builder struct {
 	Logs        *bool
 	// Wire protocol; unspecified defaults to TELEMETRY_PROTOCOL_OTLP_HTTP.
 	Protocol *TelemetryProtocol
+	// Optional custom resource attributes (up to 16 entries) merged into
+	// exported metrics and logs.
+	ResourceAttributes map[string]string
 }
 
 func (b0 SetTelemetryExportRequest_builder) Build() *SetTelemetryExportRequest {
@@ -575,30 +607,31 @@ func (b0 SetTelemetryExportRequest_builder) Build() *SetTelemetryExportRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.ProjectId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
 		x.xxx_hidden_ProjectId = b.ProjectId
 	}
 	if b.OtlpEndpoint != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
 		x.xxx_hidden_OtlpEndpoint = b.OtlpEndpoint
 	}
 	x.xxx_hidden_Headers = b.Headers
 	if b.KeepHeaders != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 8)
 		x.xxx_hidden_KeepHeaders = *b.KeepHeaders
 	}
 	if b.Metrics != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 8)
 		x.xxx_hidden_Metrics = *b.Metrics
 	}
 	if b.Logs != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 8)
 		x.xxx_hidden_Logs = *b.Logs
 	}
 	if b.Protocol != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
 		x.xxx_hidden_Protocol = *b.Protocol
 	}
+	x.xxx_hidden_ResourceAttributes = b.ResourceAttributes
 	return m0
 }
 
@@ -998,7 +1031,7 @@ var File_pigeon_project_v1_telemetry_proto protoreflect.FileDescriptor
 
 const file_pigeon_project_v1_telemetry_proto_rawDesc = "" +
 	"\n" +
-	"!pigeon/project/v1/telemetry.proto\x12\x11pigeon.project.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a#pigeon/operation/v1/operation.proto\"\xe2\x02\n" +
+	"!pigeon/project/v1/telemetry.proto\x12\x11pigeon.project.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a#pigeon/operation/v1/operation.proto\"\x96\x04\n" +
 	"\x0fTelemetryExport\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12#\n" +
@@ -1010,7 +1043,11 @@ const file_pigeon_project_v1_telemetry_proto_rawDesc = "" +
 	"createTime\x12;\n" +
 	"\vupdate_time\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"updateTime\x12@\n" +
-	"\bprotocol\x18\b \x01(\x0e2$.pigeon.project.v1.TelemetryProtocolR\bprotocol\"\xc3\x05\n" +
+	"\bprotocol\x18\b \x01(\x0e2$.pigeon.project.v1.TelemetryProtocolR\bprotocol\x12k\n" +
+	"\x13resource_attributes\x18\t \x03(\v2:.pigeon.project.v1.TelemetryExport.ResourceAttributesEntryR\x12resourceAttributes\x1aE\n" +
+	"\x17ResourceAttributesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xae\a\n" +
 	"\x19SetTelemetryExportRequest\x12*\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tB\v\xbaH\b\xc8\x01\x01r\x03\xb0\x01\x01R\tprojectId\x123\n" +
@@ -1019,8 +1056,12 @@ const file_pigeon_project_v1_telemetry_proto_rawDesc = "" +
 	"\fkeep_headers\x18\x04 \x01(\bR\vkeepHeaders\x12\x18\n" +
 	"\ametrics\x18\x05 \x01(\bR\ametrics\x12\x12\n" +
 	"\x04logs\x18\x06 \x01(\bR\x04logs\x12J\n" +
-	"\bprotocol\x18\a \x01(\x0e2$.pigeon.project.v1.TelemetryProtocolB\b\xbaH\x05\x82\x01\x02\x10\x01R\bprotocol\x1a:\n" +
+	"\bprotocol\x18\a \x01(\x0e2$.pigeon.project.v1.TelemetryProtocolB\b\xbaH\x05\x82\x01\x02\x10\x01R\bprotocol\x12\xa1\x01\n" +
+	"\x13resource_attributes\x18\b \x03(\v2D.pigeon.project.v1.SetTelemetryExportRequest.ResourceAttributesEntryB*\xbaH'\x9a\x01$\x10\x10\"\x19r\x17\x10\x01\x18@2\x11^[A-Za-z0-9._-]+$*\x05r\x03\x18\x80\x02R\x12resourceAttributes\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aE\n" +
+	"\x17ResourceAttributesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01:\xd9\x01\xbaH\xd5\x01\x1aW\n" +
 	"\x1cset_telemetry_export.signals\x12\x1cexport metrics, logs or both\x1a\x19this.metrics || this.logs\x1az\n" +
@@ -1055,7 +1096,7 @@ const file_pigeon_project_v1_telemetry_proto_rawDesc = "" +
 	"\x15com.pigeon.project.v1B\x0eTelemetryProtoP\x01ZDgithub.com/caredai/pigeon/libs/proto/gen/pigeon/project/v1;projectv1\xa2\x02\x03PPX\xaa\x02\x11Pigeon.Project.V1\xca\x02\x11Pigeon\\Project\\V1\xe2\x02\x1dPigeon\\Project\\V1\\GPBMetadata\xea\x02\x13Pigeon::Project::V1b\beditionsp\xe8\a"
 
 var file_pigeon_project_v1_telemetry_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_pigeon_project_v1_telemetry_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_pigeon_project_v1_telemetry_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_pigeon_project_v1_telemetry_proto_goTypes = []any{
 	(TelemetryProtocol)(0),                // 0: pigeon.project.v1.TelemetryProtocol
 	(*TelemetryExport)(nil),               // 1: pigeon.project.v1.TelemetryExport
@@ -1065,32 +1106,36 @@ var file_pigeon_project_v1_telemetry_proto_goTypes = []any{
 	(*GetTelemetryExportResponse)(nil),    // 5: pigeon.project.v1.GetTelemetryExportResponse
 	(*DeleteTelemetryExportRequest)(nil),  // 6: pigeon.project.v1.DeleteTelemetryExportRequest
 	(*DeleteTelemetryExportResponse)(nil), // 7: pigeon.project.v1.DeleteTelemetryExportResponse
-	nil,                                   // 8: pigeon.project.v1.SetTelemetryExportRequest.HeadersEntry
-	(*timestamppb.Timestamp)(nil),         // 9: google.protobuf.Timestamp
-	(*v1.Operation)(nil),                  // 10: pigeon.operation.v1.Operation
+	nil,                                   // 8: pigeon.project.v1.TelemetryExport.ResourceAttributesEntry
+	nil,                                   // 9: pigeon.project.v1.SetTelemetryExportRequest.HeadersEntry
+	nil,                                   // 10: pigeon.project.v1.SetTelemetryExportRequest.ResourceAttributesEntry
+	(*timestamppb.Timestamp)(nil),         // 11: google.protobuf.Timestamp
+	(*v1.Operation)(nil),                  // 12: pigeon.operation.v1.Operation
 }
 var file_pigeon_project_v1_telemetry_proto_depIdxs = []int32{
-	9,  // 0: pigeon.project.v1.TelemetryExport.create_time:type_name -> google.protobuf.Timestamp
-	9,  // 1: pigeon.project.v1.TelemetryExport.update_time:type_name -> google.protobuf.Timestamp
+	11, // 0: pigeon.project.v1.TelemetryExport.create_time:type_name -> google.protobuf.Timestamp
+	11, // 1: pigeon.project.v1.TelemetryExport.update_time:type_name -> google.protobuf.Timestamp
 	0,  // 2: pigeon.project.v1.TelemetryExport.protocol:type_name -> pigeon.project.v1.TelemetryProtocol
-	8,  // 3: pigeon.project.v1.SetTelemetryExportRequest.headers:type_name -> pigeon.project.v1.SetTelemetryExportRequest.HeadersEntry
-	0,  // 4: pigeon.project.v1.SetTelemetryExportRequest.protocol:type_name -> pigeon.project.v1.TelemetryProtocol
-	1,  // 5: pigeon.project.v1.SetTelemetryExportResponse.export:type_name -> pigeon.project.v1.TelemetryExport
-	10, // 6: pigeon.project.v1.SetTelemetryExportResponse.operations:type_name -> pigeon.operation.v1.Operation
-	1,  // 7: pigeon.project.v1.GetTelemetryExportResponse.export:type_name -> pigeon.project.v1.TelemetryExport
-	1,  // 8: pigeon.project.v1.DeleteTelemetryExportResponse.export:type_name -> pigeon.project.v1.TelemetryExport
-	10, // 9: pigeon.project.v1.DeleteTelemetryExportResponse.operations:type_name -> pigeon.operation.v1.Operation
-	2,  // 10: pigeon.project.v1.TelemetryService.SetTelemetryExport:input_type -> pigeon.project.v1.SetTelemetryExportRequest
-	4,  // 11: pigeon.project.v1.TelemetryService.GetTelemetryExport:input_type -> pigeon.project.v1.GetTelemetryExportRequest
-	6,  // 12: pigeon.project.v1.TelemetryService.DeleteTelemetryExport:input_type -> pigeon.project.v1.DeleteTelemetryExportRequest
-	3,  // 13: pigeon.project.v1.TelemetryService.SetTelemetryExport:output_type -> pigeon.project.v1.SetTelemetryExportResponse
-	5,  // 14: pigeon.project.v1.TelemetryService.GetTelemetryExport:output_type -> pigeon.project.v1.GetTelemetryExportResponse
-	7,  // 15: pigeon.project.v1.TelemetryService.DeleteTelemetryExport:output_type -> pigeon.project.v1.DeleteTelemetryExportResponse
-	13, // [13:16] is the sub-list for method output_type
-	10, // [10:13] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	8,  // 3: pigeon.project.v1.TelemetryExport.resource_attributes:type_name -> pigeon.project.v1.TelemetryExport.ResourceAttributesEntry
+	9,  // 4: pigeon.project.v1.SetTelemetryExportRequest.headers:type_name -> pigeon.project.v1.SetTelemetryExportRequest.HeadersEntry
+	0,  // 5: pigeon.project.v1.SetTelemetryExportRequest.protocol:type_name -> pigeon.project.v1.TelemetryProtocol
+	10, // 6: pigeon.project.v1.SetTelemetryExportRequest.resource_attributes:type_name -> pigeon.project.v1.SetTelemetryExportRequest.ResourceAttributesEntry
+	1,  // 7: pigeon.project.v1.SetTelemetryExportResponse.export:type_name -> pigeon.project.v1.TelemetryExport
+	12, // 8: pigeon.project.v1.SetTelemetryExportResponse.operations:type_name -> pigeon.operation.v1.Operation
+	1,  // 9: pigeon.project.v1.GetTelemetryExportResponse.export:type_name -> pigeon.project.v1.TelemetryExport
+	1,  // 10: pigeon.project.v1.DeleteTelemetryExportResponse.export:type_name -> pigeon.project.v1.TelemetryExport
+	12, // 11: pigeon.project.v1.DeleteTelemetryExportResponse.operations:type_name -> pigeon.operation.v1.Operation
+	2,  // 12: pigeon.project.v1.TelemetryService.SetTelemetryExport:input_type -> pigeon.project.v1.SetTelemetryExportRequest
+	4,  // 13: pigeon.project.v1.TelemetryService.GetTelemetryExport:input_type -> pigeon.project.v1.GetTelemetryExportRequest
+	6,  // 14: pigeon.project.v1.TelemetryService.DeleteTelemetryExport:input_type -> pigeon.project.v1.DeleteTelemetryExportRequest
+	3,  // 15: pigeon.project.v1.TelemetryService.SetTelemetryExport:output_type -> pigeon.project.v1.SetTelemetryExportResponse
+	5,  // 16: pigeon.project.v1.TelemetryService.GetTelemetryExport:output_type -> pigeon.project.v1.GetTelemetryExportResponse
+	7,  // 17: pigeon.project.v1.TelemetryService.DeleteTelemetryExport:output_type -> pigeon.project.v1.DeleteTelemetryExportResponse
+	15, // [15:18] is the sub-list for method output_type
+	12, // [12:15] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_pigeon_project_v1_telemetry_proto_init() }
@@ -1104,7 +1149,7 @@ func file_pigeon_project_v1_telemetry_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pigeon_project_v1_telemetry_proto_rawDesc), len(file_pigeon_project_v1_telemetry_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   8,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
